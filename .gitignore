@@ -20,3 +20,7 @@ public/config.js
 
 # brainstorming visual companion sessions
 .superpowers/
+
+# ESP32 desk display: the site address stays out of the public repo
+esp32-desk/config.local.h
+esp32-desk/backup/
