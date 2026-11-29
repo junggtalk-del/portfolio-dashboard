@@ -147,6 +147,19 @@ function sameSeries(a, b) {
   desk[BASE + "/api/bitcoin"] = { status: 200, body: MERGED };
   desk[BASE + "/api/bitcoin?lt=history"] = { status: 200, body: histRes };
   Object.keys(BG).forEach(function (k) { var s = BG[k]; desk[BASE + "/api/bitcoin?lt=bgeo&m=" + k] = { status: 200, body: { ok: true, key: k, value: s[s.length - 1][1], date: s[s.length - 1][0], series: s } }; });
+  // the Nasdaq block (2026-11-29): 5 index series through our /api/ohlc + 7 months of put/call through /api/market-risk
+  var NQ_SYMS = [["ndx", "^NDX"], ["vix", "^VIX"], ["vxn", "^VXN"], ["vvix", "^VVIX"], ["vix3m", "^VIX3M"]];
+  function nqBars(fn) { var out = []; for (var k = 400; k >= 0; k--) out.push({ date: ymd(Date.now() - k * DAY), close: fn(k) }); return out; }
+  var NQ = { ndx: nqBars(function (k) { return 26000 + 3 * (400 - k) + 300 * Math.sin(k / 11); }), vix: nqBars(function (k) { return 18 + 3 * Math.sin(k / 13); }),
+    vxn: nqBars(function (k) { return 24 + 4 * Math.sin(k / 13); }), vvix: nqBars(function (k) { return 95 + 8 * Math.sin(k / 7); }), vix3m: nqBars(function (k) { return 19 + 2 * Math.sin(k / 20); }) };
+  NQ_SYMS.forEach(function (s) { desk[BASE + "/api/ohlc?symbol=" + encodeURIComponent(s[1]) + "&days=520"] = { status: 200, body: { bars: NQ[s[0]] } }; });
+  var pcMonths = [], PC = [];
+  (function () { var dd = new Date(), y = dd.getUTCFullYear(), m = dd.getUTCMonth(); for (var i = 0; i < 7; i++) { pcMonths.push(y + "-" + String(m + 1).padStart(2, "0")); m--; if (m < 0) { m = 11; y--; } } })();
+  pcMonths.forEach(function (mo) {
+    var days = NQ.ndx.filter(function (b) { return b.date.slice(0, 7) === mo; }).map(function (b, i) { return [b.date, Math.round((0.55 + 0.1 * Math.sin(i / 3)) * 1000) / 1000]; });
+    PC = PC.concat(days);
+    desk[BASE + "/api/market-risk?mode=pc&m=" + mo] = { status: 200, body: { ok: true, month: mo, days: days, errors: 0 } };
+  });
   function callMode(mode) {
     return new Promise(function (resolve) {
       var res = { statusCode: 200, headers: {}, setHeader: function (k, v) { this.headers[String(k).toLowerCase()] = v; },
@@ -167,9 +180,15 @@ function sameSeries(a, b) {
     livePrice: { value: 59603.71, at: TODAY, source: "Binance" }, valuationZone: { key: "accum", thai: "โซนสะสม" }, intelCycle: null, today: TODAY });
   var d = r.body || {};
   t("200 · CDN-cached 10 min · stale up to a day (the fresh price rides on top — ?lt=desk)", r.status === 200 && r.headers["cache-control"] === "public, s-maxage=600, stale-while-revalidate=86400", { status: r.status, cc: r.headers["cache-control"], body: String(r.body).slice(0, 200) });
-  t("reads only OUR cached endpoints (merged · history · 4 LTH metrics) — never an upstream site directly",
-    calls.length === 6 && calls.every(function (u) { return u.indexOf(BASE + "/api/bitcoin") === 0; }) && ["lthRealizedPrice", "activeInvestorPrice", "lthSopr", "lthSupply"].every(function (k) { return calls.indexOf(BASE + "/api/bitcoin?lt=bgeo&m=" + k) >= 0; }), calls);
-  t("small enough for the ESP32 (< 4 KB)", typeof r.raw === "string" && r.raw.length < 4096, r.raw && r.raw.length);
+  t("reads only OUR cached endpoints (merged · history · 4 LTH metrics · 5 index series · 7 put/call months) — never an upstream site directly",
+    calls.length === 18 && calls.every(function (u) { return u.indexOf(BASE + "/api/") === 0; }) && ["lthRealizedPrice", "activeInvestorPrice", "lthSopr", "lthSupply"].every(function (k) { return calls.indexOf(BASE + "/api/bitcoin?lt=bgeo&m=" + k) >= 0; }) &&
+    NQ_SYMS.every(function (s) { return calls.indexOf(BASE + "/api/ohlc?symbol=" + encodeURIComponent(s[1]) + "&days=520") >= 0; }) && pcMonths.every(function (mo) { return calls.indexOf(BASE + "/api/market-risk?mode=pc&m=" + mo) >= 0; }), calls);
+  t("small enough for the ESP32 even with the Nasdaq block (< 8 KB)", typeof r.raw === "string" && r.raw.length < 8192, r.raw && r.raw.length);
+  var NTE = require(path.join(ROOT, "public/nasdaq-trend-engine.js"));
+  var expNq = NTE.deskBlock(NTE.align({ ndx: NTE.fromBars(NQ.ndx), vix: NTE.fromBars(NQ.vix), vxn: NTE.fromBars(NQ.vxn), vvix: NTE.fromBars(NQ.vvix), vix3m: NTE.fromBars(NQ.vix3m), pc: PC }), 126);
+  t("Nasdaq block nq = the Nasdaq Trend engine on the same data (126 points · d = the last date)",
+    r.body && r.body.nq && r.body.nq.n === 126 && JSON.stringify(r.body.nq) === JSON.stringify(expNq),
+    { got: r.body && r.body.nq && { n: r.body.nq.n, d: r.body.nq.d, ndx: r.body.nq.ndx.slice(-2), pc5: r.body.nq.pc5.slice(-2) }, exp: { n: expNq.n, d: expNq.d, ndx: expNq.ndx.slice(-2), pc5: expNq.pc5.slice(-2) } });
   t("BTC: price · its time (when the merged data was fetched) · % vs the last close · 60 whole-dollar closes for the sparkline · low/high · SMA 200",
     d.btc && d.btc.p === 59603.71 && d.btc.t === Math.floor(Date.parse(MERGED.fetchedAt) / 1000) && Math.abs(d.btc.ch - Math.round((59603.71 / closes[68] - 1) * 10000) / 100) < 1e-9 &&
     d.btc.sp.length === 60 && d.btc.sp.every(function (x) { return x === Math.round(x); }) && d.btc.lo === Math.min.apply(null, d.btc.sp) && d.btc.hi === Math.max.apply(null, d.btc.sp) &&
@@ -191,13 +210,21 @@ function sameSeries(a, b) {
   reset(noHist);
   r = await callDesk();
   t("history down → still 200 with price + 5 answers, the picture is null (never made up)", r.status === 200 && r.body.btc && r.body.btc.p === 59603.71 && Array.isArray(r.body.q) && r.body.q.length === 5 && r.body.acc === null, r.body);
+  var noNdx = Object.assign({}, desk); noNdx[BASE + "/api/ohlc?symbol=%5ENDX&days=520"] = { status: 502, body: { bars: [] } };
+  reset(noNdx);
+  r = await callDesk();
+  t("NDX unreadable → nq null · the Bitcoin parts unchanged", r.status === 200 && r.body.nq === null && r.body.btc && r.body.btc.p === 59603.71 && JSON.stringify(r.body.lt) === JSON.stringify(d.lt) && JSON.stringify(r.body.acc) === JSON.stringify(d.acc), r.body && r.body.nq);
+  var shortNdx = Object.assign({}, desk); shortNdx[BASE + "/api/ohlc?symbol=%5ENDX&days=520"] = { status: 200, body: { bars: NQ.ndx.slice(-300) } };
+  reset(shortNdx);
+  r = await callDesk();
+  t("fewer than 326 NDX bars (the 200-day line can't cover 126 days) → nq null", r.status === 200 && r.body.nq === null, r.body && r.body.nq && r.body.nq.n);
   process.env.VERCEL_PROJECT_PRODUCTION_URL = "prod.example.test";
   reset({});
   r = await new Promise(function (resolve) {
     var res = { statusCode: 200, headers: {}, setHeader: function () {}, end: function () { resolve(this.statusCode); } };
     handler({ url: "/api/bitcoin?lt=deskcore", method: "GET", headers: { host: "evil.example" } }, res);
   });
-  t("on Vercel the desk reads from the production domain — never from a forged Host header", calls.length === 6 && calls.every(function (u) { return u.indexOf("https://prod.example.test/api/bitcoin") === 0; }), calls);
+  t("on Vercel the desk reads from the production domain — never from a forged Host header", calls.length === 18 && calls.every(function (u) { return u.indexOf("https://prod.example.test/api/") === 0; }), calls);
   delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
   reset({});
   r = await callDesk();
@@ -250,6 +277,7 @@ function sameSeries(a, b) {
   t("vs 200-day follows the fresh price", lv.vs200 === Math.round((60123.45 / core.sma - 1) * 100 * 10) / 10, { live: lv.vs200, sma: core.sma });
   function rest(x) { return JSON.stringify([x.lt, x.q, x.acc, x.zone, x.fg, x.mz, x.nupl, x.rsi, x.btc && x.btc.sp, x.btc && x.btc.lo, x.btc && x.btc.hi, x.asOf]); }
   t("everything else is the core's, untouched (signal · 5 answers · picture · market · sparkline)", rest(lv) === rest(core));
+  t("the Nasdaq block rides through unchanged", core.nq && JSON.stringify(lv.nq) === JSON.stringify(core.nq));
   reset(liveRoutes({ status: 451, body: { msg: "restricted location" } }, { status: 200, body: TICK }));
   r = await callMode("desk");
   t("binance.com geo-blocked (451) → binance.us, like the main Binance fetch", r.status === 200 && r.body.btc && r.body.btc.p === 60123.45 && calls.indexOf(TICK_US) >= 0, { calls: calls, btc: r.body && r.body.btc });
