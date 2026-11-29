@@ -1,6 +1,7 @@
 "use strict";
 
 const { getHistoricalBars } = require("../lib/backtest/marketDataProvider");
+const { fetchPutCallMonth, monthOk } = require("../lib/data-providers/cboePutCallProvider");
 
 const SYMBOLS = {
   spx: "^GSPC",
@@ -10,10 +11,10 @@ const SYMBOLS = {
   vixeq: "^VIXEQ"
 };
 
-function send(res, status, payload) {
+function send(res, status, payload, cacheControl) {
   res.statusCode = status;
   res.setHeader("content-type", "application/json; charset=utf-8");
-  res.setHeader("cache-control", "no-store");
+  res.setHeader("cache-control", cacheControl || "no-store");
   res.end(JSON.stringify(payload));
 }
 
@@ -164,11 +165,25 @@ function calculateRisk(series) {
   };
 }
 
+// ?mode=pc&m=YYYY-MM — CBOE Equity Put/Call for one month (Nasdaq Trend page + ESP32 desk, 2026-11-29).
+// A finished month with no errors never changes → CDN 30 days (+1 year stale) · the current month or one with errors →
+// 1 h · nothing readable → 502 no-store · a month outside 2019-11 … this month → 400.
+async function putCall(m, res) {
+  if (!monthOk(m)) return send(res, 400, { ok: false, error: "m must be YYYY-MM, from 2019-11 to this month" });
+  const r = await fetchPutCallMonth(m);
+  if (!r.days.length && r.errors > 0) return send(res, 502, { ok: false, month: m, days: [], errors: r.errors, error: "CBOE unreachable" });
+  return send(res, 200, { ok: true, month: r.month, days: r.days, errors: r.errors, fetchedAt: r.fetchedAt },
+    r.complete ? "public, s-maxage=2592000, stale-while-revalidate=31536000" : "public, s-maxage=3600, stale-while-revalidate=86400");
+}
+
 module.exports = async function handler(req, res) {
   if (req.method !== "GET") {
     send(res, 405, { error: "Method not allowed." });
     return;
   }
+  let params = null;
+  try { params = new URL(req.url || "/", "http://local").searchParams; } catch (e) { params = new URLSearchParams(""); }
+  if (params.get("mode") === "pc") return putCall(String(params.get("m") || ""), res);
   const endDate = new Date().toISOString().slice(0, 10);
   const startDate = new Date(Date.now() - 120 * 86_400_000).toISOString().slice(0, 10);
   const entries = await Promise.all(
