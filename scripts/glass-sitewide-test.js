@@ -30,7 +30,7 @@ var path = require("path");
 // ---- edit here when a page joins or the file is bumped ----
 var PAGES = ["market-risk", "home", "portfolio-manager", "portfolio", "thesis",
   "index", "action-center", "accumulation-center", "asset", "bitcoin-monitor", "smart-dca", "thai-dr-monitor",
-  "ai-cycle", "scanner", "backtest", "wave3", "adaptive-position", "catalyst-hunter", "decision-journal"];
+  "ai-cycle", "scanner", "backtest", "wave3", "adaptive-position", "catalyst-hunter", "decision-journal", "nasdaq-trend"];
 var GC_V = "20261121-gc-2";
 
 // shell / infrastructure scripts every page loads — never count as "the page renders glass cards"

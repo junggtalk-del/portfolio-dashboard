@@ -563,6 +563,7 @@
   const SIDEBAR = [
     { label: "Mission Control", items: [
       { p: "/home", i: "🛰️", t: "Home" },
+      { p: "/nasdaq-trend", i: "📈", t: "Nasdaq Trend" },
       { p: "/market-risk", i: "🌐", t: "Macro Dashboard" }
     ] },
     // ผู้ใช้สั่ง 2026-11-11: รวมกลุ่ม AI Portfolio Manager + Portfolio เป็นกลุ่มเดียวชื่อ "Portfolio" ตามลำดับนี้
@@ -585,7 +586,6 @@
     ] },
     { label: "Strategic Intelligence", items: [
       { p: "/ai-cycle", i: "🧭", t: "AI Cycle Intelligence" },
-      { p: "/adaptive-position", i: "🎛️", t: "Adaptive Position" },
       { p: "/accumulation-center", i: "🧺", t: "Accumulation Center" }
     ] },
     { label: "Signals", items: [
@@ -615,7 +615,7 @@
     "/ai-cycle": { category: "Strategic Intelligence", title: "🧭 AI Cycle Intelligence", subtitle: "วัฏจักร AI อยู่ตรงไหน · เงินหมุนเข้ากลุ่มไหน · พอร์ตวางตัวสอดคล้องแค่ไหน · ควรปรับกลยุทธ์อย่างไร" },
     "/backtest": { category: "Strategy Research", title: "Backtest Lab", subtitle: "ทดสอบกลยุทธ์ย้อนหลังด้วยข้อมูลราคาในอดีต" },
     "/smart-dca": { category: "Bitcoin", title: "🪙 Smart DCA", subtitle: "DCA บิทคอยน์ตามโซน MVRV — ซื้อมากตอนถูก ซื้อน้อยตอนแพง พร้อม backtest เทียบ DCA ปกติ" },
-    "/adaptive-position": { category: "Strategic Intelligence", title: "🎛️ Adaptive Position", subtitle: "ควรถือ exposure เท่าไหร่ — Mega Trend Gate · Core/Tactical · เงื่อนไขสะสมจังหวะย่อ · ความมั่นใจของ position" },
+    "/nasdaq-trend": { category: "Mission Control", title: "📈 Nasdaq Trend", subtitle: "NDX กับเส้น 50 / 200 วัน และตัววัดความกลัว เป็นเส้นย้อนหลัง · กดกราฟความกลัวเพื่อเทียบกับ NDX · ข้อมูลอย่างเดียว ไม่มีคำแนะนำ" },
     "/catalyst-hunter": { category: "Thai Market", title: "🇹🇭 Thai Catalyst Hunter", subtitle: "หุ้นไทยที่ราคาถูกทิ้ง แต่เรื่องราวของธุรกิจกำลังเปลี่ยน — ย่อลึก · ทำไมตก · เรื่องใหม่ · หลักฐาน · ตลาดรับรู้หรือยัง" },
     "/thai-dr-monitor": { category: "Thai Market", title: "🌏 Thai DR Monitor", subtitle: "DR ที่จดทะเบียนในไทยมีอะไรบ้าง — ยุบรวมตามสินทรัพย์อ้างอิง · แยกตลาด/ประเภท · ตัวไหนเพิ่งจดทะเบียน · ข้อมูลไหนยังต้องตรวจ" },
     "/thesis": { category: "Portfolio", title: "🧾 Investment Thesis", subtitle: "บริษัทนี้ยังเดินตาม thesis ระยะยาวอยู่ไหม — พื้นฐาน · AI execution · moat · ทำไมหุ้นตก · ควรสะสมจังหวะย่อไหม" },

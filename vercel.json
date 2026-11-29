@@ -41,6 +41,11 @@
       "source": "/thai-stock-scanner",
       "destination": "/scanner",
       "permanent": false
+    },
+    {
+      "source": "/adaptive-position",
+      "destination": "/nasdaq-trend",
+      "permanent": false
     }
   ],
   "rewrites": [
@@ -81,10 +86,6 @@
       "destination": "/smart-dca.html"
     },
     {
-      "source": "/adaptive-position",
-      "destination": "/adaptive-position.html"
-    },
-    {
       "source": "/thesis",
       "destination": "/thesis.html"
     },
@@ -123,6 +124,10 @@
     {
       "source": "/decision-journal",
       "destination": "/decision-journal.html"
+    },
+    {
+      "source": "/nasdaq-trend",
+      "destination": "/nasdaq-trend.html"
     },
     {
       "source": "/api/market-data",
