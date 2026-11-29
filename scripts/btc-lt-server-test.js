@@ -41,6 +41,7 @@ global.fetch = function (url) {
   var r = Object.prototype.hasOwnProperty.call(routes, url) ? routes[url] : null;
   if (!r) { var u = url.split("?")[0]; r = Object.prototype.hasOwnProperty.call(routes, u) ? routes[u] : { status: 404, body: { error: "not routed" } }; }
   if (r.throws) return Promise.reject(new TypeError(r.throws));
+  if (r.hang) return new Promise(function () {});   // an upstream that never answers
   return Promise.resolve({ ok: r.status === 200, status: r.status, json: function () { return Promise.resolve(JSON.parse(JSON.stringify(r.body))); }, text: function () { return Promise.resolve(JSON.stringify(r.body)); } });
 };
 function reset(map) { routes = map || {}; calls = []; }
@@ -218,6 +219,16 @@ function sameSeries(a, b) {
   reset(shortNdx);
   r = await callDesk();
   t("fewer than 326 NDX bars (the 200-day line can't cover 126 days) → nq null", r.status === 200 && r.body.nq === null, r.body && r.body.nq && r.body.nq.n);
+  // a Nasdaq source that hangs must never hold the Bitcoin parts (production waits 8 s; the test shortens it)
+  var hang = Object.assign({}, desk); hang[BASE + "/api/ohlc?symbol=%5ENDX&days=520"] = { hang: true };
+  process.env.DESK_NQ_WAIT_MS = "150";
+  reset(hang);
+  var hangT0 = Date.now();
+  r = await callDesk();
+  var took = Date.now() - hangT0;
+  delete process.env.DESK_NQ_WAIT_MS;
+  t("a hanging Nasdaq source: deskcore answers after the wait with nq null · BTC parts intact", r.status === 200 && r.body.nq === null && r.body.btc && r.body.btc.p === 59603.71 && took < 3000,
+    { took: took, nq: r.body && r.body.nq });
   process.env.VERCEL_PROJECT_PRODUCTION_URL = "prod.example.test";
   reset({});
   r = await new Promise(function (resolve) {

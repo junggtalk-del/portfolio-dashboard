@@ -89,6 +89,27 @@ var minX = Math.min.apply(null, xs.map(function (a) { return a[0]; })), maxX = M
 t("strip cells span exactly the chart's plot width (x 6 → 896, like the NDX lines above) — no label column shifting the days",
   xs.length > 0 && Math.abs(minX - 6) < 0.6 && Math.abs(maxX - 896) < 0.6, { minX: minX, maxX: maxX, cells: xs.length });
 
+console.log("== compare dialog: focus moves in and back · the page behind stops scrolling ==");
+function FakeEl(name) { this.name = name; this.innerHTML = ""; this.hidden = true; this.style = {}; this.kids = {}; this.attrs = {}; }
+FakeEl.prototype.querySelector = function (sel) { return this.kids[sel] || (this.kids[sel] = new FakeEl(sel)); };
+FakeEl.prototype.querySelectorAll = function () { return []; };
+FakeEl.prototype.addEventListener = function () {};
+FakeEl.prototype.focus = function () { ctx.document.activeElement = this; };
+FakeEl.prototype.setAttribute = function (k, v) { this.attrs[k] = v; };
+FakeEl.prototype.getAttribute = function (k) { return this.attrs[k]; };
+ctx.document.body = { style: { overflow: "auto" } };
+var froot = new FakeEl("root"), opener = new FakeEl("opener");
+P.render(froot, rows, { n: 252 });
+ctx.document.activeElement = opener;
+P.openCompare(froot, "vxn");
+var modal = froot.querySelector("#ntCmp");
+t("opening: the dialog shows · focus moves to its close button · the page behind stops scrolling",
+  modal.hidden === false && ctx.document.activeElement === modal.querySelector(".nt-x-btn") && ctx.document.body.style.overflow === "hidden",
+  { hidden: modal.hidden, focus: ctx.document.activeElement && ctx.document.activeElement.name, overflow: ctx.document.body.style.overflow });
+P.closeCompare(froot);
+t("closing: focus goes back to the chart that opened it · scrolling comes back", modal.hidden === true && ctx.document.activeElement === opener && ctx.document.body.style.overflow === "auto",
+  { hidden: modal.hidden, focus: ctx.document.activeElement && ctx.document.activeElement.name, overflow: ctx.document.body.style.overflow });
+
 (async function () {
   console.log("== load: NDX draws as soon as the index series land — put/call never holds it ==");
   function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }

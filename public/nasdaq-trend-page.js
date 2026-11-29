@@ -186,24 +186,41 @@
       b.addEventListener("click", function () { openCompare(root, b.getAttribute("data-k")); });
     });
   }
+  // the dialog takes focus (its close button) and stops the page behind from scrolling; closing gives both back
   function openCompare(root, k) {
-    var m = root.querySelector("#ntCmp");
+    var m = root.querySelector && root.querySelector("#ntCmp"), doc = typeof document !== "undefined" ? document : null;
     if (!m || !FEAR[k]) return;
+    if (state.cmpKey == null) {   // a fresh open — not the redraw when put/call lands with the dialog already open
+      state.opener = doc ? doc.activeElement : null;
+      if (doc && doc.body) { state.bodyOverflow = doc.body.style.overflow || ""; doc.body.style.overflow = "hidden"; }
+    }
     state.cmpKey = k; state.cmpN = state.n;
     m.hidden = false;
-    drawCompare(root);
+    drawCompare(root, ".nt-x-btn");
     m.onclick = function (e) { if (e.target === m) closeCompare(root); };
   }
-  function closeCompare(root) { var m = root.querySelector("#ntCmp"); if (m) { m.hidden = true; m.innerHTML = ""; } state.cmpKey = null; }
-  function drawCompare(root) {
+  function closeCompare(root) {
+    var m = root.querySelector && root.querySelector("#ntCmp"), k = state.cmpKey, doc = typeof document !== "undefined" ? document : null;
+    if (m) { m.hidden = true; m.innerHTML = ""; }
+    if (k == null) return;
+    state.cmpKey = null;
+    if (doc && doc.body) doc.body.style.overflow = state.bodyOverflow || "";
+    var back = state.opener;   // the chart that opened it — or its twin when the page redrew meanwhile
+    if (!back || (typeof root.contains === "function" && !root.contains(back))) back = root.querySelector('.nt-fc[data-k="' + k + '"]');
+    if (back && typeof back.focus === "function") back.focus();
+    state.opener = null;
+  }
+  function drawCompare(root, focusSel) {
     var m = root.querySelector("#ntCmp"), k = state.cmpKey, f = FEAR[k], rows = rangeRows(state.rows, state.cmpN), c = compare(rows, k);
     m.innerHTML = '<div class="nt-mbox gc-card gc-neutral" role="dialog" aria-modal="true" aria-label="' + esc(f.name) + ' เทียบกับ NDX">' +
       '<div class="nt-mhead"><b>' + esc(f.name) + ' เทียบกับ NDX</b><span class="nt-ro">เลื่อนหรือแตะบนกราฟเพื่อดูค่าของวันนั้น</span><button type="button" class="nt-x-btn" aria-label="ปิด">ปิด ✕</button></div>' +
       rangeBar(state.cmpN, "nt-range-m") + c.svg + "</div>";
     m.querySelector(".nt-x-btn").addEventListener("click", function () { closeCompare(root); });
     m.querySelectorAll(".nt-range-m button").forEach(function (b) {
-      b.addEventListener("click", function () { state.cmpN = Number(b.getAttribute("data-n")); drawCompare(root); });
+      b.addEventListener("click", function () { state.cmpN = Number(b.getAttribute("data-n")); drawCompare(root, '.nt-range-m button[data-n="' + state.cmpN + '"]'); });
     });
+    var f0 = focusSel && m.querySelector(focusSel);
+    if (f0 && typeof f0.focus === "function") f0.focus();
     var svg = m.querySelector("#ntCmpSvg"), xh = m.querySelector("#ntXh"), d1 = m.querySelector("#ntD1"), d2 = m.querySelector("#ntD2"), ro = m.querySelector(".nt-ro");
     function at(clientX) {
       var b = svg.getBoundingClientRect(); if (!b.width) return;
@@ -270,5 +287,6 @@
     });
   }
 
-  window.NasdaqTrendPage = { render: render, compareSvg: compareSvg, rangeRows: rangeRows, FEAR: FEAR, RANGES: RANGES, load: load };
+  window.NasdaqTrendPage = { render: render, compareSvg: compareSvg, rangeRows: rangeRows, FEAR: FEAR, RANGES: RANGES, load: load,
+    openCompare: openCompare, closeCompare: closeCompare };
 })();

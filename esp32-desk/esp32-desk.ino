@@ -1,9 +1,11 @@
 // ESP32 desk display for the portfolio dashboard — "Cheap Yellow Display" (ESP32-2432S028R, 320×240 touch)
-// Screens: 1 Bitcoin today · 2 five questions · 3 the history picture · 4 market mood · 5 clock + markets
-// Data: ONE request, <site>/api/bitcoin?lt=desk (~1.2 KB, built by the site with its own engine), every 2 minutes —
-// the site fetches the price fresh on each ask, so the price on screen is at most ~3 minutes old (page 1 prints its time).
+// Screens: 1 Bitcoin today · 2 five questions · 3 the history picture · 4 market mood · 5 Nasdaq เทรนด์ ·
+//          6 ความกลัว Nasdaq · 7 clock + markets — each can be switched off in the settings menu
+// Data: ONE request, <site>/api/bitcoin?lt=desk (~6 KB with the Nasdaq block, built by the site with its own engines),
+// every 2 minutes — the site fetches the price fresh on each ask, so the price on screen is at most ~3 minutes old
+// (page 1 prints its time).
 // Wi-Fi: set from a phone — the board opens "DeskBTC-Setup" when it has no Wi-Fi it knows.
-// Touch: tap = next screen · hold 2 s = fetch now · hold 10 s = forget Wi-Fi (setup again).
+// Touch: tap = next screen · hold 3 s = the settings menu (pages on/off · fetch now · Wi-Fi setup · calibrate touch).
 // Thai text = images rendered in Chrome (thai_text.c), recoloured at run time; numbers use LVGL's Montserrat.
 // lv_conf.h sits next to this file: the core puts the sketch folder on every include path, LVGL finds it there.
 #include <Arduino.h>
@@ -238,7 +240,7 @@ static lv_obj_t *p3Cells[100], *p3Grid, *p3Chip, *p3ChipImg, *p3Big, *p3BigRow, 
 // 4 · market mood
 static Gauge p4G;
 static lv_obj_t *p4Fg, *p4FgImg, *p4Side, *p4Rsi, *p4RsiImg, *p4Vs, *p4VsImg, *p4Mz, *p4MzImg, *p4Np, *p4NpImg;
-// 5 · clock
+// 7 · clock
 static lv_obj_t *p5Time, *p5Date, *p5Dw, *p5Day, *p5Mo, *p5Yr, *p5Set, *p5SetImg, *p5SetNext, *p5SetNextDay, *p5SetNextT, *p5Us, *p5UsImg, *p5UsNext, *p5UsNextDay, *p5UsNextT, *p5Btc, *p5BtcCh;
 // Nasdaq เทรนด์ · ความกลัว Nasdaq
 static lv_obj_t *nqBody, *nqEmpty, *nqNdx, *nqChart, *nqStrip, *nqD0, *nqD1, *nqHi, *nqLo;
@@ -1230,7 +1232,9 @@ static void menuTap(int32_t x, int32_t y) {
   }
   if (inArea(btnArea(0), x, y)) { closeMenu(); fetchedOnce = false; showStatus(&tx_refreshing, C_A); return; }
   if (inArea(btnArea(1), x, y)) {
-    if (wifiArmMs && millis() - wifiArmMs < 4000) { closeMenu(); showStatus(&tx_wifi_setup, C_A); lv_timer_handler(); wm.resetSettings(); delay(300); ESP.restart(); }
+    uint32_t since = millis() - wifiArmMs;
+    if (wifiArmMs && since < 400) return;   // a touch that flickered mid-press is the same tap, never the confirmation
+    if (wifiArmMs && since < 4000) { closeMenu(); showStatus(&tx_wifi_setup, C_A); lv_timer_handler(); wm.resetSettings(); delay(300); ESP.restart(); }
     wifiArmMs = millis();
     setTimg(menuWifiImg, &tx_b_wifi2, C_A);
     return;
@@ -1292,7 +1296,9 @@ void loop() {
   if (!wifi && !wm.getConfigPortalActive() && wm.getWiFiIsSaved() && now - wifiRetryMs > 30000) { wifiRetryMs = now; WiFi.begin(); }
 
   // fetch: every REFRESH_MS, or every RETRY_MS while the last one failed
-  if (wifi && (!fetchedOnce || now - lastTryMs >= (lastFailed ? RETRY_MS : REFRESH_MS))) {
+  // (not while the settings menu is open: a fetch blocks touch for seconds and its status pill would cover the tiles —
+  //  it runs as soon as the menu closes)
+  if (wifi && !menuScr && (!fetchedOnce || now - lastTryMs >= (lastFailed ? RETRY_MS : REFRESH_MS))) {
     fetchedOnce = true;
     lastTryMs = now;
     if (!everOk) { showStatus(&tx_loading, C_A); lv_timer_handler(); }
@@ -1313,7 +1319,7 @@ void loop() {
   if (!t && touching) {
     touching = false;
     uint32_t held = now - touchStart;
-    if (menuScr) { if (held >= 3000) calibrate(); else if (held >= 40) menuTap(touchX, touchY); }
+    if (menuScr) { if (held >= 3000) { calibrate(); menuIdleMs = millis(); } else if (held >= 40) menuTap(touchX, touchY); }
     else if (setupScr) { /* the Wi-Fi setup screen ignores taps */ }
     else if (held >= 3000) { showStatus(nullptr, 0); openMenu(); }
     else if (held >= 40) { pageMs = now; showPage(nextPage(page)); }

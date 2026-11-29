@@ -75,10 +75,12 @@ function call(qs) {
 
   console.log("== the current month ==");
   var today = new Date().toISOString().slice(0, 10), cur = today.slice(0, 7);
+  var due = require(path.join(ROOT, "lib/data-providers/cboePutCallProvider.js")).weekdays(cur).length;   // 0 on the 1st–2nd of a month that starts on a weekend
   scenario = function () { return okDay(0.6); }; asked = [];
   r = await call("?mode=pc&m=" + cur);
-  t("current month: asks only dates up to today · short cache even with 0 errors (more days are coming)",
-    r.status === 200 && asked.length > 0 && asked.every(function (d) { return d <= today && d.slice(0, 7) === cur; }) && r.cc === SHORT, { asked: asked.slice(-3), today: today, cc: r.cc });
+  t("current month: asks exactly its weekdays up to today (none yet = nothing asked) · short cache even with 0 errors",
+    r.status === 200 && asked.length === due && asked.every(function (d) { return d <= today && d.slice(0, 7) === cur; }) && r.cc === SHORT && r.body.days.length === due,
+    { due: due, asked: asked.length, today: today, cc: r.cc });
 
   console.log("== the provider on its own (a fixed clock) ==");
   var P = require(path.join(ROOT, "lib/data-providers/cboePutCallProvider.js"));
@@ -108,16 +110,22 @@ function call(qs) {
   var firstAsk = asked.length; asked = [];
   var m2 = await P.fetchPutCallMonth("2026-09", new Date("2026-11-29T00:00:00Z"));
   t("2nd call for a complete month asks CBOE nothing and returns the same days", firstAsk > 0 && asked.length === 0 && JSON.stringify(m1.days) === JSON.stringify(m2.days), { firstAsk: firstAsk, second: asked.length });
+  console.log("== a month that is not final yet is kept 10 minutes only ==");
+  // a link with an extra ?x=… skips the CDN — memory keeps such repeats from turning into ~21 CBOE requests each
   scenario = function (d) { return d === "2026-08-12" ? { status: 500, body: {} } : okDay(0.66); }; asked = [];
-  await P.fetchPutCallMonth("2026-08", new Date("2026-11-29T00:00:00Z"));
+  var t0 = new Date("2026-11-29T00:00:00Z");
+  await P.fetchPutCallMonth("2026-08", t0);
   var a1 = asked.length; asked = [];
-  await P.fetchPutCallMonth("2026-08", new Date("2026-11-29T00:00:00Z"));
-  t("a month with an error is NOT kept — the next call asks again", a1 > 0 && asked.length === a1, { first: a1, second: asked.length });
+  await P.fetchPutCallMonth("2026-08", new Date(t0.getTime() + 5 * 60000));
+  var a2 = asked.length; asked = [];
+  await P.fetchPutCallMonth("2026-08", new Date(t0.getTime() + 11 * 60000));
+  t("a month with an error: kept 10 minutes (5 min later asks nothing) · asked again after (11 min later)", a1 > 0 && a2 === 0 && asked.length === a1, { first: a1, at5: a2, at11: asked.length });
   scenario = function () { return okDay(0.6); }; asked = [];
-  var cm = new Date().toISOString().slice(0, 7);
-  await P.fetchPutCallMonth(cm); var c1 = asked.length; asked = [];
-  await P.fetchPutCallMonth(cm);
-  t("the current month is NOT kept (more days are coming)", c1 > 0 && asked.length === c1, { first: c1, second: asked.length });
+  var nowC = new Date("2026-11-20T12:00:00Z");
+  await P.fetchPutCallMonth("2026-11", nowC); var c1 = asked.length; asked = [];
+  await P.fetchPutCallMonth("2026-11", new Date(nowC.getTime() + 9 * 60000)); var c2 = asked.length; asked = [];
+  await P.fetchPutCallMonth("2026-11", new Date(nowC.getTime() + 10 * 60000 + 1000));
+  t("the current month: kept 10 minutes, then asked again (more days are coming)", c1 > 0 && c2 === 0 && asked.length === c1, { first: c1, at9: c2, at10: asked.length });
 
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);
