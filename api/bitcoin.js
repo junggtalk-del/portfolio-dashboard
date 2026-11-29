@@ -21,6 +21,7 @@ const { fetchGlassnodeBtc } = require("../lib/data-providers/glassnodeBtcProvide
 const { fetchCryptoQuantBtc } = require("../lib/data-providers/cryptoquantBtcProvider");
 const { mergeFreeBitcoinData } = require("../lib/data-providers/freeBitcoinDataMerger");
 const { fetchLongTermHistory, fetchBgeoMetric } = require("../lib/data-providers/btcLongTermProvider");
+const { buildDesk } = require("../lib/data-providers/btcDeskProvider");
 
 function send(res, status, payload, cacheControl) {
   res.statusCode = status;
@@ -34,7 +35,21 @@ const NO_STORE = "no-store";
 //   ?lt=history       Coin Metrics + Blockchain.com (CDN 6 h · stale up to 7 days · one source down = 15 min · both = 502)
 //   ?lt=bgeo&m=<key>  one BGeometrics metric (CDN 1 day · stale 7 days) — Vercel only: the local dev server would
 //                     spend the user's own IP quota (15/day), which the browser already uses directly
-async function longTerm(mode, params, res) {
+//   ?lt=desk          the ESP32 desk display's ~2 KB summary (CDN 2 min · stale 10 min · nothing readable = 502)
+// our own address for ?lt=desk to read the cached endpoints: on Vercel the production domain (not the request's Host —
+// a forged Host must not point the server elsewhere; the per-deployment URL sits behind Vercel login), locally the request
+function selfBase(req) {
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return "https://" + process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  const h = (req && req.headers) || {};
+  return String(h["x-forwarded-proto"] || "http").split(",")[0].trim() + "://" + (h.host || "localhost:4173");
+}
+
+async function longTerm(mode, params, res, req) {
+  if (mode === "desk") {
+    const out = await buildDesk(selfBase(req));
+    if (!out) return send(res, 502, { ok: false, error: "nothing readable" }, NO_STORE);
+    return send(res, 200, out, "public, s-maxage=120, stale-while-revalidate=600");
+  }
   if (mode === "history") {
     const out = await fetchLongTermHistory();
     const okCm = out.coinMetrics.ok, okBc = out.blockchain.ok;
@@ -53,7 +68,7 @@ async function longTerm(mode, params, res) {
 module.exports = async function handler(req, res) {
   let params = null;
   try { params = new URL(req.url, "http://local").searchParams; } catch (e) { params = new URLSearchParams(""); }
-  if (params.get("lt")) return longTerm(params.get("lt"), params, res);
+  if (params.get("lt")) return longTerm(params.get("lt"), params, res, req);
 
   const fetchedAt = new Date().toISOString();
   const nowMs = Date.now();

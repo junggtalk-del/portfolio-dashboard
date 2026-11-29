@@ -129,6 +129,102 @@ function sameSeries(a, b) {
   t("no plausible row → 502 no-store (never a wrong number, never cached)", r.status === 502 && /no-store/.test(r.headers["cache-control"] || ""), r);
   delete process.env.VERCEL;
 
+  console.log("== ?lt=desk: a ~2 KB summary for the ESP32 desk display (2026-11-29) ==");
+  // the server reads ITS OWN cached endpoints (so BGeometrics stays a once-a-day pull through the CDN) and runs the
+  // page's own panel model on them — the desk shows the same numbers as the website
+  var BASE = "http://localhost:4173";
+  var histRes = await (async function () { reset(ok); return (await call("/api/bitcoin?lt=history")).body; })();
+  var TODAY = ymd(Date.now());
+  var closes = [], dates = [];
+  for (var c2 = 0; c2 < 70; c2++) { closes.push(60000 + 900 * Math.sin(c2 / 9) - 20 * c2); dates.push(ymd(Date.now() - (69 - c2) * DAY)); }
+  var MERGED = { metrics: { price: { value: 59603.71, date: TODAY, source: "Binance" }, fearGreed: { value: 11, date: TODAY }, mvrvZScore: { value: 0.206, date: TODAY },
+    nupl: { value: 0.107, date: TODAY }, mvrvRatio: { value: 1.12, date: TODAY }, rsi14: { value: 32.1154, date: TODAY }, sma200: { value: 71763.8184, date: TODAY } },
+    history: { dates: dates, closes: closes } };
+  function lthRows(fn) { var out = []; for (var k = 420; k >= 7; k--) out.push([ymd(Date.now() - k * DAY), fn(k)]); return out; }
+  var BG = { lthRealizedPrice: lthRows(function (k) { return 47000 + 3 * (420 - k); }), activeInvestorPrice: lthRows(function (k) { return 64000 + 2 * (420 - k); }),
+    lthSopr: lthRows(function (k) { return 0.9 + 0.3 * Math.sin(k / 30); }), lthSupply: lthRows(function (k) { return 14.3e6 + 500 * Math.sin(k / 40); }) };
+  var desk = {};
+  desk[BASE + "/api/bitcoin"] = { status: 200, body: MERGED };
+  desk[BASE + "/api/bitcoin?lt=history"] = { status: 200, body: histRes };
+  Object.keys(BG).forEach(function (k) { var s = BG[k]; desk[BASE + "/api/bitcoin?lt=bgeo&m=" + k] = { status: 200, body: { ok: true, key: k, value: s[s.length - 1][1], date: s[s.length - 1][0], series: s } }; });
+  function callDesk() {
+    return new Promise(function (resolve) {
+      var res = { statusCode: 200, headers: {}, setHeader: function (k, v) { this.headers[String(k).toLowerCase()] = v; },
+        end: function (b) { var body = null; try { body = JSON.parse(b); } catch (e) { body = b; } resolve({ status: this.statusCode, headers: this.headers, body: body, raw: b }); } };
+      Promise.resolve(handler({ url: "/api/bitcoin?lt=desk", method: "GET", headers: { host: "localhost:4173" } }, res)).catch(function (e) { resolve({ status: "threw", body: String(e && e.stack || e) }); });
+    });
+  }
+  reset(desk);
+  r = await callDesk();
+  // the page's own model on the same inputs — what the website would show
+  var vm = require("vm"), fs = require("fs");
+  var pctx = { console: console }; pctx.window = pctx; vm.createContext(pctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "public/btc-lt-signal.js"), "utf8"), pctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "public/btc-lt-panel.js"), "utf8"), pctx);
+  var M = pctx.BtcLtPanel.model({ onchain: { series: BG, metrics: {}, fetchedAt: null, error: null, loading: false },
+    history: { at: histRes.at, series: Object.assign({}, histRes.coinMetrics.series, histRes.blockchain.series), sources: { coinMetrics: { at: histRes.at, ok: true, error: null, asOf: histRes.coinMetrics.asOf }, blockchain: { at: histRes.at, ok: true, error: null, asOf: histRes.blockchain.asOf } }, error: null, loading: false },
+    livePrice: { value: 59603.71, at: TODAY, source: "Binance" }, valuationZone: { key: "accum", thai: "โซนสะสม" }, intelCycle: null, today: TODAY });
+  var d = r.body || {};
+  t("200 · CDN-cached 2 min (price) · stale up to 10 min", r.status === 200 && /s-maxage=120/.test(r.headers["cache-control"] || "") && /stale-while-revalidate=600/.test(r.headers["cache-control"] || ""), { status: r.status, cc: r.headers["cache-control"], body: String(r.body).slice(0, 200) });
+  t("reads only OUR cached endpoints (merged · history · 4 LTH metrics) — never an upstream site directly",
+    calls.length === 6 && calls.every(function (u) { return u.indexOf(BASE + "/api/bitcoin") === 0; }) && ["lthRealizedPrice", "activeInvestorPrice", "lthSopr", "lthSupply"].every(function (k) { return calls.indexOf(BASE + "/api/bitcoin?lt=bgeo&m=" + k) >= 0; }), calls);
+  t("small enough for the ESP32 (< 4 KB)", typeof r.raw === "string" && r.raw.length < 4096, r.raw && r.raw.length);
+  t("BTC: price · 24 h % from the last two closes · 60 whole-dollar closes for the sparkline · low/high",
+    d.btc && d.btc.p === 59603.71 && Math.abs(d.btc.ch - Math.round((59603.71 / closes[68] - 1) * 10000) / 100) < 1e-9 && d.btc.sp.length === 60 && d.btc.sp.every(function (x) { return x === Math.round(x); }) &&
+    d.btc.lo === Math.min.apply(null, d.btc.sp) && d.btc.hi === Math.max.apply(null, d.btc.sp), d.btc);
+  t("market: Fear & Greed 11 · MVRV-Z 0.21 · NUPL 0.11 · RSI 32.1 · vs 200-day −16.9%",
+    d.fg === 11 && d.mz === 0.206 && d.nupl === 0.107 && d.rsi === 32.1 && d.vs200 === Math.round((59603.71 / 71763.8184 - 1) * 1000) / 10, { fg: d.fg, mz: d.mz, nupl: d.nupl, rsi: d.rsi, vs200: d.vs200 });
+  t("Long-term Signal = the page's own model (score · state · 30-day change)",
+    d.lt && d.lt.s === M.signal.total && d.lt.k === M.signal.state.key && d.lt.d30 === M.trend.delta, { desk: d.lt, page: { s: M.signal.total, k: M.signal.state && M.signal.state.key, d: M.trend && M.trend.delta } });
+  t("5 answers = the page's (id · gauge score · tone · short answer)", Array.isArray(d.q) && d.q.length === 5 && d.q.every(function (q, i) {
+    var a = M.answers[i]; return q.id === a.id && q.s === a.score && q.t === a.tone && q.a === a.a;
+  }), { desk: d.q, page: M.answers.map(function (a) { return [a.id, a.score, a.tone]; }) });
+  var lastCore = M.hist.core.rows[M.hist.core.rows.length - 1], bs = M.hist.core.backtest.byState[lastCore[2]];
+  var pp = bs.h365.posPct, upPage = pp <= 0 ? 0 : pp >= 100 ? 100 : Math.min(99, Math.max(1, Math.round(pp)));   // the panel's upOf
+  t("history picture = the page's core signal today: state · up in 100 · median · drop · episodes · days · thin (< 3 episodes or < 60 days, the page's floor)",
+    d.acc && d.acc.k === lastCore[2] && d.acc.up === upPage && d.acc.med === Math.round(bs.h365.median * 1000) / 1000 &&
+    d.acc.dd === Math.round(bs.h365.medianMaxDD * 1000) / 1000 && d.acc.eps === bs.episodes && d.acc.n === bs.h365.n && d.acc.thin === (bs.episodes < 3 || bs.h365.n < 60), { desk: d.acc, page: { k: lastCore[2], h365: bs.h365, eps: bs.episodes } });
+  t("Valuation Zone for question 5 from the page's rule (NUPL 0.107 → โซนสะสม)", d.zone === "accum");
+  var noHist = Object.assign({}, desk); noHist[BASE + "/api/bitcoin?lt=history"] = { status: 502, body: {} };
+  reset(noHist);
+  r = await callDesk();
+  t("history down → still 200 with price + 5 answers, the picture is null (never made up)", r.status === 200 && r.body.btc && r.body.btc.p === 59603.71 && Array.isArray(r.body.q) && r.body.q.length === 5 && r.body.acc === null, r.body);
+  process.env.VERCEL_PROJECT_PRODUCTION_URL = "prod.example.test";
+  reset({});
+  r = await new Promise(function (resolve) {
+    var res = { statusCode: 200, headers: {}, setHeader: function () {}, end: function () { resolve(this.statusCode); } };
+    handler({ url: "/api/bitcoin?lt=desk", method: "GET", headers: { host: "evil.example" } }, res);
+  });
+  t("on Vercel the desk reads from the production domain — never from a forged Host header", calls.length === 6 && calls.every(function (u) { return u.indexOf("https://prod.example.test/api/bitcoin") === 0; }), calls);
+  delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  reset({});
+  r = await callDesk();
+  t("nothing reachable → 502 no-store (the desk keeps its last screen)", r.status === 502 && /no-store/.test(r.headers["cache-control"] || ""), { status: r.status, cc: r.headers["cache-control"] });
+  // a deploy whose bundle lacks the two browser files the desk runs (public/btc-lt-signal.js · btc-lt-panel.js) must not
+  // take the whole Bitcoin function down — the Bitcoin Monitor page reads /api/bitcoin too
+  var realRead = fs.readFileSync, apiPath = require.resolve(path.join(ROOT, "api/bitcoin.js")), deskPath = require.resolve(path.join(ROOT, "lib/data-providers/btcDeskProvider.js"));
+  var keep = { api: require.cache[apiPath], desk: require.cache[deskPath] };
+  fs.readFileSync = function (p) {
+    if (/btc-lt-(signal|panel)\.js$/.test(String(p))) { var e = new Error("ENOENT: no such file or directory, open '" + p + "'"); e.code = "ENOENT"; throw e; }
+    return realRead.apply(fs, arguments);
+  };
+  delete require.cache[apiPath]; delete require.cache[deskPath];
+  var bare = null, loadErr = null;
+  try { bare = require(apiPath); } catch (e) { loadErr = e; }
+  var rb = null;
+  if (bare) {
+    reset(desk);
+    rb = await new Promise(function (resolve) {
+      var res = { statusCode: 200, headers: {}, setHeader: function (k, v) { this.headers[String(k).toLowerCase()] = v; }, end: function (b) { resolve({ status: this.statusCode, body: JSON.parse(b) }); } };
+      Promise.resolve(bare({ url: "/api/bitcoin?lt=desk", method: "GET", headers: { host: "localhost:4173" } }, res)).catch(function (e) { resolve({ status: "threw", body: String(e && e.stack || e) }); });
+    });
+  }
+  fs.readFileSync = realRead;
+  require.cache[apiPath] = keep.api; require.cache[deskPath] = keep.desk;
+  t("panel files missing from the deploy → /api/bitcoin still loads; ?lt=desk still sends price + market, the signal parts null",
+    !loadErr && rb && rb.status === 200 && rb.body.btc && rb.body.btc.p === 59603.71 && rb.body.fg === 11 && rb.body.lt === null && rb.body.acc === null && Array.isArray(rb.body.q) && rb.body.q.length === 0,
+    loadErr ? "require threw: " + loadErr.message : rb);
+
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(function (e) { console.log("  FAIL  test threw — " + (e && e.stack || e)); process.exit(1); });
