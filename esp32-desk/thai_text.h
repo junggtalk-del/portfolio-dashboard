@@ -13,6 +13,8 @@ extern const lv_img_dsc_t tx_upd;
 extern const lv_img_dsc_t tx_min_ago;
 extern const lv_img_dsc_t tx_hr_ago;
 extern const lv_img_dsc_t tx_just_now;
+extern const lv_img_dsc_t tx_px_at;
+extern const lv_img_dsc_t tx_px_n;
 extern const lv_img_dsc_t tx_h24;
 extern const lv_img_dsc_t tx_d60;
 extern const lv_img_dsc_t tx_lo;

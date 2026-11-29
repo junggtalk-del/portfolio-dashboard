@@ -1,6 +1,7 @@
 // ESP32 desk display for the portfolio dashboard — "Cheap Yellow Display" (ESP32-2432S028R, 320×240 touch)
 // Screens: 1 Bitcoin today · 2 five questions · 3 the history picture · 4 market mood · 5 clock + markets
-// Data: ONE request, <site>/api/bitcoin?lt=desk (~1.2 KB, built by the site with its own engine), every 5 minutes.
+// Data: ONE request, <site>/api/bitcoin?lt=desk (~1.2 KB, built by the site with its own engine), every 2 minutes —
+// the site fetches the price fresh on each ask, so the price on screen is at most ~3 minutes old (page 1 prints its time).
 // Wi-Fi: set from a phone — the board opens "DeskBTC-Setup" when it has no Wi-Fi it knows.
 // Touch: tap = next screen · hold 2 s = fetch now · hold 10 s = forget Wi-Fi (setup again).
 // Thai text = images rendered in Chrome (thai_text.c), recoloured at run time; numbers use LVGL's Montserrat.
@@ -45,11 +46,12 @@ static lv_color_t hex(uint32_t c) { return lv_color_hex(c); }
 static LGFX_CYD lcd;
 static WiFiManager wm;
 static const int NPAGES = 5;
+static const uint8_t PAGE_SECS[NPAGES] = { 10, 3, 3, 5, 10 };   // how long each screen stays (the user's choice)
 
 // ---------------------------------------------------------------- the data (what ?lt=desk sends)
 struct Q { char id[12]; float s; char t[6]; };
 struct Desk {
-  float p = NAN, ch = NAN; int sp[60]; int nsp = 0; int lo = 0, hi = 0;
+  float p = NAN, ch = NAN; uint32_t pt = 0; int sp[60]; int nsp = 0; int lo = 0, hi = 0;   // pt = the price's time (unix s)
   float fg = NAN, mz = NAN, nupl = NAN, rsi = NAN, vs200 = NAN;
   int ltS = -1, ltD30 = 0; bool hasD30 = false; char ltK[10] = "";
   Q q[5]; int nq = 0;
@@ -215,7 +217,7 @@ static const lv_img_dsc_t *TITLES[NPAGES] = { &tx_h_btc, &tx_h_q5, &tx_h_hist, &
 static int page = 0;
 
 // 1 · Bitcoin
-static lv_obj_t *p1Price, *p1Ch, *p1Chart, *p1Range, *p1Score, *p1Chip, *p1ChipImg, *p1DeltaRow, *p1Delta, *p1Fg, *p1FgImg, *p1Mz, *p1MzImg;
+static lv_obj_t *p1AtRow, *p1At, *p1Price, *p1Ch, *p1Chart, *p1Range, *p1Score, *p1Chip, *p1ChipImg, *p1DeltaRow, *p1Delta, *p1Fg, *p1FgImg, *p1Mz, *p1MzImg;
 static lv_chart_series_t *p1Ser;
 static Gauge p1G;
 // 2 · five questions
@@ -286,7 +288,14 @@ static void buildUi() {
 
   // ---- 1 · Bitcoin today
   lv_obj_t *p = pages[0] = newPage(scr);
-  lv_obj_set_pos(label(p, &lv_font_montserrat_10, C_MUTED, "BTC / USD"), 8, 4);
+  lv_obj_t *capRow = row(p, 4);   // "BTC / USD  ราคา ณ 15:42 น."
+  lv_obj_set_pos(capRow, 8, 2);
+  label(capRow, &lv_font_montserrat_10, C_MUTED, "BTC / USD");
+  p1AtRow = row(capRow, 2);
+  timg(p1AtRow, &tx_px_at, C_MUTED);
+  p1At = label(p1AtRow, &lv_font_montserrat_10, C_TEXT, "");
+  timg(p1AtRow, &tx_px_n, C_MUTED);
+  show(p1AtRow, false);
   p1Price = label(p, &lv_font_montserrat_28, C_TEXT, "$--");
   lv_obj_set_pos(p1Price, 8, 16);
   lv_obj_t *chRow = row(p, 4);
@@ -451,11 +460,28 @@ static void buildUi() {
   show(statusRow, false);
 }
 
+// page 1: "ราคา ณ 15:42 น." — the price's own time as the site sent it (from another day: "28/11 15:42") · runs every second
+// too, so the day check follows the clock and the first NTP sync
+static void updatePriceTime() {
+  static char last[16] = "";
+  if (!D.pt) { show(p1AtRow, false); return; }
+  time_t pt = (time_t)D.pt, now = time(nullptr);
+  struct tm a, b;
+  localtime_r(&pt, &a);
+  localtime_r(&now, &b);
+  char s[16];
+  if (now > 1700000000 && a.tm_year == b.tm_year && a.tm_yday == b.tm_yday) snprintf(s, sizeof s, "%02d:%02d", a.tm_hour, a.tm_min);
+  else snprintf(s, sizeof s, "%d/%d %02d:%02d", a.tm_mday, a.tm_mon + 1, a.tm_hour, a.tm_min);
+  if (strcmp(s, last)) { strlcpy(last, s, sizeof last); lv_label_set_text(p1At, s); }
+  show(p1AtRow, true);
+}
+
 // ---------------------------------------------------------------- filling the screens from D
 static void fillUi() {
   char b[48];
   // 1 · Bitcoin
   if (!isnan(D.p)) { fmtMoney(b, sizeof b, D.p); lv_label_set_text(p1Price, b); }
+  updatePriceTime();
   if (!isnan(D.ch)) {
     snprintf(b, sizeof b, "%s %.2f%%", D.ch >= 0 ? LV_SYMBOL_UP : LV_SYMBOL_DOWN, fabsf(D.ch));
     lv_label_set_text(p1Ch, b);
@@ -686,6 +712,7 @@ static void tickClock() {
   lv_label_set_text(p5Yr, b);
   showMarket(p5Set, p5SetImg, p5SetNext, p5SetNextDay, p5SetNextT, setMarket(th));
   showMarket(p5Us, p5UsImg, p5UsNext, p5UsNextDay, p5UsNextT, usMarket());
+  updatePriceTime();
   // night: dim the backlight 22:00–06:59
   int want = th.tm_hour >= 22 || th.tm_hour < 7 ? 25 : 190;
   if (want != lastBright) { lastBright = want; lcd.setBrightness(want); }
@@ -745,6 +772,7 @@ static bool fetchDesk() {
   JsonObjectConst btc = doc["btc"].as<JsonObjectConst>();
   if (!btc.isNull()) {
     n.p = jf(btc["p"]); n.ch = jf(btc["ch"]);
+    n.pt = btc["t"].is<uint32_t>() ? btc["t"].as<uint32_t>() : 0;
     n.lo = btc["lo"] | 0; n.hi = btc["hi"] | 0;
     for (JsonVariantConst v : btc["sp"].as<JsonArrayConst>()) if (n.nsp < 60) n.sp[n.nsp++] = v.as<int>();
   }
@@ -774,7 +802,8 @@ static bool fetchDesk() {
     n.accThin = acc["thin"] | true;
   }
   D = n;
-  Serial.printf("[desk] ok %u B · BTC %.0f · LT %d %s · F&G %.0f · picture %d/100 · heap %u\n", body.length(), D.p, D.ltS, D.ltK, D.fg, D.accUp, ESP.getFreeHeap());
+  long age = D.pt && time(nullptr) > 1700000000 ? (long)(time(nullptr) - (time_t)D.pt) : -1;   // -1 = no clock yet / no time sent
+  Serial.printf("[desk] ok %u B · BTC %.0f (price age %ld s) · LT %d %s · F&G %.0f · picture %d/100 · heap %u\n", body.length(), D.p, age, D.ltS, D.ltK, D.fg, D.accUp, ESP.getFreeHeap());
   return true;
 }
 
@@ -880,7 +909,7 @@ void loop() {
     tickAge();
   }
   if (now - secMs >= 1000) { secMs = now; tickClock(); tickAge(); }
-  if (now - pageMs >= PAGE_MS && !touching && !setupScr) { pageMs = now; showPage(page + 1); }
+  if (now - pageMs >= PAGE_SECS[page] * 1000UL && !touching && !setupScr) { pageMs = now; showPage(page + 1); }
 
   // touch: tap = next screen · hold 2 s = fetch now · hold 10 s = forget Wi-Fi
   lgfx::touch_point_t tp;
