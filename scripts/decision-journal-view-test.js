@@ -646,7 +646,7 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     while ((m = re.exec(body)) !== null) out.push(m[1]);
     return out.join("|") === ["/technical-indicators.js?v=20260617-action-priority", "/decision-journal-engine.js?v=20261030-dj-5",
       "/home-action-engine.js?v=20261119-ha-2", "/decision-journal-page.js?v=20261122-dj-9", "/big-cache.js?v=20261110-bc-2",
-      "/app-navigation.js?v=20261129-nav-38"].join("|");
+      "/app-navigation.js?v=20261215-nav-39"].join("|");
   })());
   t("lang th + viewport", /<html lang="th">/.test(dj) && /name="viewport"[^>]*width=device-width/.test(dj));
 
@@ -787,9 +787,10 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     // nav-36 (2026-11-24): ฉีด portfolio-core.js + holding-revalue.js ทุกหน้า (มูลค่าหุ้นใน PM ขยับตามราคาปิด)
     // nav-37 (2026-11-25): + btc-value.js (Bitcoin กรอกเป็นจำนวน BTC · มูลค่าบาทตามราคา)
     // nav-38 (2026-11-29): + Nasdaq Trend ในกลุ่ม Mission Control ใต้ Home · เอา Adaptive Position ออกจากเมนู
-    t("every HTML that references app-navigation.js uses 20261129-nav-38",
-      navRefs.length >= 19 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261129-nav-38"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261129-nav-38")/.test(readPub(f)); }),
-      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261129-nav-38"/.test(readPub(f)); }));
+    // nav-39 (2026-12-15): btc-value.js btc-2 (Bitcoin = BTC ที่ถือ + เงินสดรอซื้อ แยกกัน · % คิดให้)
+    t("every HTML that references app-navigation.js uses 20261215-nav-39",
+      navRefs.length >= 19 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261215-nav-39"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261215-nav-39")/.test(readPub(f)); }),
+      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261215-nav-39"/.test(readPub(f)); }));
     t("every HTML that references privacy.js uses 20261025-pv-2",
       pvRefs.length >= 19 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
       pvRefs.filter(function (f) { return !/privacy\.js\?v=20261025-pv-2"/.test(readPub(f)); }));

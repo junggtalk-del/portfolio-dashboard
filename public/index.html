@@ -186,7 +186,7 @@
           <form class="asset-form gc-card gc-neutral" id="assetForm">
             <div class="form-header">
               <h2 id="formTitle">เพิ่มรายการพอร์ต</h2>
-              <p>กรอกมูลค่าปัจจุบันเป็นบาท · Bitcoin กรอกเป็นจำนวน BTC แล้วระบบแปลงเป็นบาทตามราคาล่าสุด</p>
+              <p>กรอกมูลค่าปัจจุบันเป็นบาท · Bitcoin กรอกเป็นจำนวน BTC ที่ถืออยู่ + เงินสดรอซื้อ แล้วระบบคิดมูลค่ารวมและ % ที่ลงทุนให้ตามราคาล่าสุด</p>
             </div>
 
             <label>
@@ -214,9 +214,15 @@
             </label>
 
             <label class="btc-qty-field is-hidden">
-              จำนวน BTC (รวมเงินรอซื้อที่คิดเป็น BTC)
+              จำนวน BTC ที่ถืออยู่
               <input class="gc-field" id="btcQtyInput" name="btcQty" type="number" min="0" step="any" inputmode="decimal" placeholder="0.5" />
               <small id="btcQtyNote"></small>
+            </label>
+
+            <label class="btc-cash-field is-hidden">
+              เงินสดรอซื้อ (บาท)
+              <input class="gc-field" id="btcCashInput" name="btcCash" type="number" min="0" step="any" inputmode="decimal" placeholder="0" />
+              <small id="btcTotalNote"></small>
             </label>
 
             <label class="invested-percent-field">
@@ -278,8 +284,8 @@
       </section>
     </main>
     <script src="/foreign-sleeve.js?v=20261109-fs-4"></script>
-    <script src="/btc-value.js?v=20261125-btc-1"></script>
-    <script src="/app.js?v=20261125-app-16"></script>
-<script src="/app-navigation.js?v=20261129-nav-38"></script>
+    <script src="/btc-value.js?v=20261215-btc-2"></script>
+    <script src="/app.js?v=20261215-app-17"></script>
+<script src="/app-navigation.js?v=20261215-nav-39"></script>
   </body>
 </html>

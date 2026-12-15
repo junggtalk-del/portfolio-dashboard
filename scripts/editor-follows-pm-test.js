@@ -58,7 +58,7 @@ var FUNCS = [
   "getPreviousSavedQuarter", "escapeHtml", "renderRows", "readAssetFromForm", "handleFormSubmit", "editAsset", "deleteAsset", "resetForm",
   "saveSnapshot", "createOrSwitchQuarter", "addQuarterFromInputs", "copyFromPreviousQuarter", "deleteQuarter", "updateFormMode",
   // ใหม่ (Task 2)
-  "fetchPMHoldings", "syncForeignFromPM", "refreshForeignFromPM", "isPMSyncedAsset", "setFormPMLock", "onEditorTabReturn",
+  "fetchPMHoldings", "syncForeignFromPM", "refreshForeignFromPM", "isPMSyncedAsset", "setFormPMLock", "syncHiddenInputs", "onEditorTabReturn",
   // fix round 1
   "applyPMSync", "runPendingPMSync",
   // final fix wave: [1] state.loaded (โหลดใหม่แทนรับคีย์) · [4] รอบดึงที่ค้าง (saveSnapshot รอ)
@@ -265,8 +265,8 @@ function moneyInAttr(html) { return /(?:title|aria-label)="[^"]*฿/.test(html);
 (async function main() {
   // ================= static =================
   console.log("== index.html / styles.css ==");
-  var iFs = HTML.indexOf('/foreign-sleeve.js?v=20261109-fs-4"'), iApp = HTML.indexOf('/app.js?v=20261125-app-16"');
-  t("index.html โหลด foreign-sleeve.js?v=20261109-fs-4 ก่อน app.js?v=20261125-app-16", iFs > 0 && iApp > 0 && iFs < iApp, iFs + " / " + iApp);
+  var iFs = HTML.indexOf('/foreign-sleeve.js?v=20261109-fs-4"'), iApp = HTML.indexOf('/app.js?v=20261215-app-17"');
+  t("index.html โหลด foreign-sleeve.js?v=20261109-fs-4 ก่อน app.js?v=20261215-app-17", iFs > 0 && iApp > 0 && iFs < iApp, iFs + " / " + iApp);
   t("index.html มีบรรทัดอธิบาย #pmLockNote (ซ่อนไว้ก่อน) ในฟอร์ม", /id="pmLockNote"/.test(HTML) && /class="[^"]*is-hidden[^"]*"[^>]*id="pmLockNote"|id="pmLockNote"[^>]*class="[^"]*is-hidden/.test(HTML));
   t("styles.css bump เป็น 20261126-qe-7 และมีสไตล์ป้าย .pm-source-badge", /\/styles\.css\?v=20261126-qe-7"/.test(HTML) && CSS.indexOf(".pm-source-badge") >= 0);
   var banned = ["ควรซื้อ", "ควรขาย", "น่าซื้อ", "น่าขาย", "น่าเข้า", "แนะนำซื้อ", "จุดเข้า", "ตัดขาดทุน"].filter(function (w) { return SRC.indexOf(w) >= 0 || HTML.indexOf(w) >= 0; });

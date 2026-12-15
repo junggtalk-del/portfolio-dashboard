@@ -134,7 +134,54 @@ t("bitcoin rows but none with a quantity yet (feature not in use) → null — t
   BV.heldValueOf({ quarters: { "2026-Q4": { assets: [{ type: "bitcoin", name: "Bitcoin", manualValue: 900000, investedPercent: 100 }] } } }, { now: NOV }) === null);
 t("invested% outside 0–100 is clamped like the Editor does", BV.heldValueOf(ONE(1000, 150), { now: NOV }) === 1000 && BV.heldValueOf(ONE(1000, -5), { now: NOV }) === 0);
 
+console.log("== BTC held + cash waiting, entered separately (2026-12-15 · spec 2026-12-15-btc-cash-split) ==");
+// split row = btcCash is a number ≥ 0 · value = qty × price + cash · invested% = BTC part ÷ total (derived, 6 dp)
+var vs = BV.valueOfRow({ btcQty: 0.5, btcCash: 300000 }, LIVE);
+t("0.5 BTC (฿1,700,000) + cash ฿300,000 → value 2,000,000 · btcValue 1,700,000 · invested 85%",
+  vs && vs.value === 2000000 && vs.btcValue === 1700000 && vs.investedPercent === 85, vs);
+var vs3 = BV.valueOfRow({ btcQty: 0.5, btcCash: 100000 }, LIVE);
+t("invested% kept to 6 decimals (1,700,000 ÷ 1,800,000 = 94.444444)", vs3 && vs3.investedPercent === 94.444444, vs3 && vs3.investedPercent);
+t("a legacy row (no btcCash) gets no derived invested% — its typed % stays the truth", (function () { var v = BV.valueOfRow({ btcQty: 0.5 }, LIVE); return v && v.value === 1700000 && !("investedPercent" in v); })());
+t("0 BTC + 0 cash → ฿0 · 0% (no NaN)", (function () { var v = BV.valueOfRow({ btcQty: 0, btcCash: 0 }, LIVE); return v && v.value === 0 && v.investedPercent === 0; })());
+t("0 BTC + cash only → 0% invested", (function () { var v = BV.valueOfRow({ btcQty: 0, btcCash: 500000 }, LIVE); return v && v.value === 500000 && v.investedPercent === 0; })());
+t("a bad btcCash (string / negative) is not split mode — the row is valued the old way", (function () {
+  var a = BV.valueOfRow({ btcQty: 0.5, btcCash: "300000" }, LIVE), b = BV.valueOfRow({ btcQty: 0.5, btcCash: -1 }, LIVE);
+  return a && a.value === 1700000 && !("investedPercent" in a) && b && b.value === 1700000 && !("investedPercent" in b);
+})());
+function SPLIT_DOC(cash, mv, inv, extra) {
+  var d = DOC();
+  var row = { id: "b4", type: "bitcoin", name: "Bitcoin", btcQty: 0.5, btcCash: cash, manualValue: mv, snapshotValue: mv, investedPercent: inv, netFlow: 0 };
+  Object.keys(extra || {}).forEach(function (k) { row[k] = extra[k]; });
+  d.quarters["2026-Q4"].assets[0] = row;
+  return d;
+}
+var rsp = BV.applyToDoc(SPLIT_DOC(300000, 1800000, 80), LIVE, { now: NOV });
+var sp = rsp.ps.quarters["2026-Q4"].assets[0];
+t("applyToDoc on a split row: value = 2,000,000 · invested% = 85 · cash kept 300,000", sp.manualValue === 2000000 && sp.snapshotValue === 2000000 && sp.investedPercent === 85 && sp.btcCash === 300000, sp);
+var rpo = BV.applyToDoc(SPLIT_DOC(300000, 2000000, 60, { btcPriceUsd: 100000, usdThb: 34, btcValuedAt: AT }), LIVE, { now: NOV });
+t("…value already right but invested% wrong (typed 60) → still a change, fixed to 85", rpo.changes.length === 1 && rpo.ps.quarters["2026-Q4"].assets[0].investedPercent === 85, rpo.changes);
+var rup = BV.applyToDoc(rsp.ps, { usd: 110000, fx: 34, at: "2026-11-26T02:00:00.000Z" }, { now: NOV });
+var up = rup.ps.quarters["2026-Q4"].assets[0];
+t("price moves up 10% → BTC part 1,870,000 + cash 300,000 (unchanged) = 2,170,000 · invested% = 86.175115", up.manualValue === 2170000 && up.btcCash === 300000 && up.investedPercent === 86.175115, up);
+t("…again with that price → no change (idempotent)", BV.applyToDoc(rup.ps, { usd: 110000, fx: 34, at: "2026-11-26T02:00:00.000Z" }, { now: NOV }).changes.length === 0);
+var rleg = BV.applyToDoc(DOC(), LIVE, { now: NOV });
+t("a legacy row is revalued exactly as before: 1,700,000 · its typed 60% untouched", rleg.ps.quarters["2026-Q4"].assets[0].manualValue === 1700000 && rleg.ps.quarters["2026-Q4"].assets[0].investedPercent === 60);
+t("heldValueOf on a split row = the BTC part (2,000,000 × 85% = 1,700,000) + the cold-wallet row 300,000", BV.heldValueOf(rsp.ps, { now: NOV }) === 2000000);
+
+console.log("== splitOf: what the two form fields start with ==");
+var s1 = BV.splitOf({ btcQty: 0.42, btcCash: 300000, manualValue: 1500000, investedPercent: 80 });
+t("a split row → its own stored values", s1 && s1.qty === 0.42 && s1.cash === 300000, s1);
+var s2 = BV.splitOf({ btcQty: 0.5, manualValue: 1700000, investedPercent: 60 });
+t("a legacy row (0.5 BTC · ฿1,700,000 · 60%) → held 0.3 BTC + cash ฿680,000 (the same ฿1,700,000 at today's price)", s2 && s2.qty === 0.3 && s2.cash === 680000, s2);
+var s3 = BV.splitOf({ btcQty: 0.123456789, manualValue: 1000000.555, investedPercent: 33.3 });
+t("…rounded: qty to 8 decimals · cash to satang", s3 && s3.qty === Math.round(0.123456789 * 0.333 * 1e8) / 1e8 && s3.cash === Math.round(1000000.555 * 0.667 * 100) / 100, s3);
+t("a legacy row with invested% outside 0–100 is clamped like the Editor (150 → all held, no cash)", (function () { var s = BV.splitOf({ btcQty: 0.5, manualValue: 1700000, investedPercent: 150 }); return s && s.qty === 0.5 && s.cash === 0; })());
+var s4 = BV.splitOf({ manualValue: 900000, investedPercent: 100 });
+t("a bitcoin row that never had a quantity → qty null (the user types it) · cash from the uninvested part (0)", s4 && s4.qty === null && s4.cash === 0, s4);
+t("splitOf(null) → { qty: null, cash: null }", (function () { var s = BV.splitOf(null); return s && s.qty === null && s.cash === null; })());
+
 console.log("== module ==");
+t("VERSION btc-2", BV.VERSION === "btc-2", BV.VERSION);
 t("ES5 only (no let/const/arrow/template)", !/\b(let|const)\s|=>|`/.test(SRC));
 
 // ------------------------------------------------------------------ run(): the writer (Task 2)
@@ -289,7 +336,7 @@ async function runAsync() {
   t("portfolio-core exports withDocLock", /withDocLock,/.test(SRC_CORE));
   var NAV = read("app-navigation.js");
   t("every page gets btc-value.js through the shell, right after portfolio-core.js (core-6) and holding-revalue.js",
-    /ensureScript\("\/portfolio-core\.js\?v=20261125-core-6"\);\s*ensureScript\("\/holding-revalue\.js\?v=[^"]+"\);\s*ensureScript\("\/btc-value\.js\?v=20261125-btc-1"\);/.test(NAV));
+    /ensureScript\("\/portfolio-core\.js\?v=20261125-core-6"\);\s*ensureScript\("\/holding-revalue\.js\?v=[^"]+"\);\s*ensureScript\("\/btc-value\.js\?v=20261215-btc-2"\);/.test(NAV));
   // the other writers of the same document take the same lock (behaviour pinned in their own tests:
   // pm-cash-test (cash save + quarter-row sync) · allocation-card-test (cash band) · asset-allocation-view-test (allocation))
   ["portfolio-manager-page.js", "allocation-card-page.js", "asset-allocation-page.js"].forEach(function (f) {

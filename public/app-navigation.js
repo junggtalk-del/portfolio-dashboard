@@ -793,7 +793,7 @@
     // load / after each new snapshot, waits for window.PortfolioCore, and is a no-op when nothing is due.
     ensureScript("/portfolio-core.js?v=20261125-core-6");
     ensureScript("/holding-revalue.js?v=20261124-hr-1");
-    ensureScript("/btc-value.js?v=20261125-btc-1");
+    ensureScript("/btc-value.js?v=20261215-btc-2");
 
     const activePath = window.location.pathname;
 

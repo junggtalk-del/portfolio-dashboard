@@ -12,11 +12,17 @@
   //   ไม่ใช้ราคาที่เก่ากว่าราคาที่แถวถูกประเมินไว้ (btcValuedAt) — อีกเครื่องอาจโหลดราคาใหม่กว่าแล้ว
   //   แถวเก็บราคาที่ใช้ไว้ด้วย: btcPriceUsd · usdThb · btcValuedAt
   //
+  // btc-2 (2026-12-15 · spec 2026-12-15-btc-cash-split · ผู้ใช้อนุมัติ "จัดไปเลย"): กรอก BTC ที่ถือ + เงินสดรอซื้อ แยกกัน
+  //   แถวแบบแยก = มี btcCash เป็นตัวเลข ≥ 0 → btcQty = BTC ที่ถืออยู่จริง
+  //   มูลค่า = round2(btcQty × BTC-USD × USD/THB + btcCash) · % ลงทุนจริง = ส่วน BTC ÷ มูลค่ารวม (คิดให้ · 6 ตำแหน่ง)
+  //   ราคาขยับ → มูลค่า + % ขยับตาม · เงินสดคงที่ · แถวเดิมที่ยังไม่มี btcCash = กติกาเดิมทุกอย่าง (% ที่ผู้ใช้กรอก)
+  //   splitOf(row) = ค่าที่ฟอร์มเติมให้ตอนแก้แถวเดิม: BTC ที่ถือ = จำนวนเดิม × % · เงินสด = มูลค่าเดิมส่วนที่ไม่ได้ลงทุน
+  //
   // ส่วนนี้ pure (ไม่มี DOM / fetch / storage) · window.BtcValue ใน browser + module.exports ให้เทสต์ Node
   // ES5 only.
   // ============================================================
 
-  var VERSION = "btc-1";
+  var VERSION = "btc-2";
   var BTC = "bitcoin";
 
   function isObj(v) { return !!v && typeof v === "object"; }
@@ -26,6 +32,8 @@
     return null;
   }
   function round2(v) { return Math.round(v * 100) / 100; }
+  function round6(v) { return Math.round(v * 1e6) / 1e6; }
+  function round8(v) { return Math.round(v * 1e8) / 1e8; }
   function copyOf(o) {
     var out = {};
     for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) out[k] = o[k];
@@ -108,13 +116,31 @@
     var u = num(usd), f = num(fx);
     return u != null && u > 0 && f != null && f > 0 && timeOf(at) != null ? { usd: u, fx: f, at: at } : null;
   }
+  //   แถวแบบแยก (มี btcCash) → value รวมเงินสด + btcValue (ส่วน BTC) + investedPercent ที่คิดให้ · แถวเดิม = ไม่มีสองช่องนี้
   function valueOfRow(row, live) {
     if (!isObj(row) || !isQty(row.btcQty)) return null;
     var stored = validPrice(row.btcPriceUsd, row.usdThb, row.btcValuedAt);
     var l = isObj(live) ? validPrice(live.usd, live.fx, live.at) : null;
     var p = l && (!stored || timeOf(l.at) >= timeOf(stored.at)) ? l : stored;
     if (!p) return null;
-    return { value: round2(row.btcQty * p.usd * p.fx), usd: p.usd, fx: p.fx, at: p.at };
+    var btcValue = round2(row.btcQty * p.usd * p.fx);
+    if (!isQty(row.btcCash)) return { value: btcValue, usd: p.usd, fx: p.fx, at: p.at };
+    var total = round2(btcValue + row.btcCash);
+    return { value: total, btcValue: btcValue, investedPercent: total > 0 ? round6(btcValue / total * 100) : 0, usd: p.usd, fx: p.fx, at: p.at };
+  }
+
+  // ค่าที่สองช่องของฟอร์มเริ่มต้น: แถวแบบแยก = ค่าที่บันทึกไว้ · แถวเดิม = แปลงโดยมูลค่ารวมเท่าเดิม
+  //   (BTC ที่ถือ = จำนวนเดิม × % · เงินสด = มูลค่าเดิม × (1 − %)) · % นอก 0–100 clamp แบบ Editor · ไม่มีจำนวน → qty null
+  function splitOf(row) {
+    if (!isObj(row)) return { qty: null, cash: null };
+    if (isQty(row.btcCash)) return { qty: isQty(row.btcQty) ? row.btcQty : null, cash: row.btcCash };
+    var inv = num(row.investedPercent);
+    inv = inv == null ? 100 : Math.max(0, Math.min(100, inv));
+    var mv = num(row.manualValue);
+    return {
+      qty: isQty(row.btcQty) ? round8(row.btcQty * inv / 100) : null,
+      cash: mv != null && mv >= 0 ? round2(mv * (100 - inv) / 100) : null
+    };
   }
 
   // ---------------- เอกสารทั้งก้อน ----------------
@@ -133,13 +159,16 @@
     for (var i = 0; i < assets.length; i++) {
       var a = assets[i];
       var v = isObj(a) && a.type === BTC ? valueOfRow(a, live) : null;
-      if (!v || (a.manualValue === v.value && a.snapshotValue === v.value && a.btcPriceUsd === v.usd && a.usdThb === v.fx && a.btcValuedAt === v.at)) {
+      var split = !!v && v.investedPercent != null;
+      if (!v || (a.manualValue === v.value && a.snapshotValue === v.value && a.btcPriceUsd === v.usd && a.usdThb === v.fx && a.btcValuedAt === v.at &&
+          (!split || a.investedPercent === v.investedPercent))) {
         out.push(a);
         continue;
       }
       var row = copyOf(a);
       row.manualValue = v.value;
       row.snapshotValue = v.value;
+      if (split) row.investedPercent = v.investedPercent;
       row.btcPriceUsd = v.usd;
       row.usdThb = v.fx;
       row.btcValuedAt = v.at;
@@ -358,6 +387,7 @@
     priceOf: priceOf,
     liveKeyOf: liveKeyOf,
     valueOfRow: valueOfRow,
+    splitOf: splitOf,
     applyToDoc: applyToDoc,
     heldValueOf: heldValueOf,
     fx: fx,

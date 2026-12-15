@@ -27,6 +27,12 @@ const BTC_NO_PRICE_TH = "ยังไม่มีราคา BTC — กด Loa
 // มีราคา BTC แล้วแต่ไม่มี USD/THB (frankfurter.dev ถูกบล็อก / เน็ตหลุด) — Load Latest Data ไม่ได้ดึงอัตราแลกเปลี่ยน จึงบอกตรงเรื่อง
 const BTC_NO_FX_TH = "ยังดึงอัตราแลกเปลี่ยน USD/THB ไม่ได้ — ตรวจการเชื่อมต่อแล้วบันทึกอีกครั้ง";
 const BTC_QTY_INVALID_TH = "กรุณากรอกจำนวน BTC เป็นตัวเลขตั้งแต่ 0 ขึ้นไป";
+// 2026-12-15 (spec 2026-12-15-btc-cash-split): แถว Bitcoin กรอก "จำนวน BTC ที่ถืออยู่" + "เงินสดรอซื้อ (บาท)" แยกกัน · ไม่มีช่อง %
+//   มูลค่ารวม = BTC × ราคา + เงินสด · % ลงทุนจริงคิดให้ (btc-value.js) · แถวเดิมแปลงตอนเปิดแก้ (มูลค่ารวมเท่าเดิม)
+const BTC_CASH_INVALID_TH = "กรุณากรอกเงินสดรอซื้อเป็นตัวเลขตั้งแต่ 0 ขึ้นไป (เว้นว่าง = 0)";
+// เปิดแก้แถว Bitcoin แบบเดิม (ยังไม่มีเงินสด) — ตารางยังเขียนจำนวนความหมายเดิม (รวมเงินรอซื้อ) จึงต้องบอกว่าฟอร์มแปลงให้แล้ว
+//   ไม่งั้นพิมพ์จำนวนเดิมซ้ำ + เงินสดที่เติมให้ = เงินสดถูกนับซ้ำ
+const BTC_CONVERTED_TH = "แปลงจากแถวเดิมให้แล้ว: จำนวน BTC = ส่วนที่ซื้อแล้ว · เงินสด = ส่วนที่ยังไม่ลงทุน · มูลค่ารวมเท่าเดิม — ตรวจก่อนบันทึก";
 
 const state = {
   data: emptyData(),
@@ -70,6 +76,9 @@ const elements = {
   btcQtyField: document.querySelector(".btc-qty-field"),
   btcQtyInput: document.querySelector("#btcQtyInput"),
   btcQtyNote: document.querySelector("#btcQtyNote"),
+  btcCashField: document.querySelector(".btc-cash-field"),
+  btcCashInput: document.querySelector("#btcCashInput"),
+  btcTotalNote: document.querySelector("#btcTotalNote"),
   investedPercentInput: document.querySelector("#investedPercentInput"),
   investedPercentField: document.querySelector(".invested-percent-field"),
   netFlowInput: document.querySelector("#netFlowInput"),
@@ -443,10 +452,22 @@ function isPMSyncedAsset(asset) {
 
 // ฟอร์มแก้แถวที่ล็อก: ปิดช่องมูลค่า / % ลงทุนจริง / ประเภท + แสดงคำอธิบาย · ชื่อกับเงินเติม/ถอนยังแก้ได้
 function setFormPMLock(locked) {
-  elements.valueInput.disabled = locked;
-  elements.investedPercentInput.disabled = locked;
-  elements.typeInput.disabled = locked;
+  state.formPMLocked = Boolean(locked);
+  elements.typeInput.disabled = Boolean(locked);
   if (elements.pmLockNote) elements.pmLockNote.classList.toggle("is-hidden", !locked);
+  syncHiddenInputs();
+}
+
+// ช่องที่ซ่อนอยู่ = disabled (final review 2026-12-15): input ที่ display:none แต่ค่าผิด min/max (เช่น % 150 ก่อนเปลี่ยนเป็น
+//   Bitcoin · เงินสด -1 ก่อนเปลี่ยนประเภท) ทำให้เบราว์เซอร์ไม่ยอมส่งฟอร์มโดยไม่บอกอะไร · disabled = ข้ามการตรวจ
+//   ช่องบาท / ช่อง % ของแถวที่ล็อกตาม AI Portfolio Manager ปิดไว้ด้วย (state.formPMLocked)
+function syncHiddenInputs() {
+  const hidden = (field) => Boolean(field && field.classList && field.classList.contains("is-hidden"));
+  const locked = Boolean(state.formPMLocked);
+  elements.valueInput.disabled = locked || hidden(elements.manualValueField);
+  elements.investedPercentInput.disabled = locked || hidden(elements.investedPercentField);
+  if (elements.btcQtyInput) elements.btcQtyInput.disabled = hidden(elements.btcQtyField);
+  if (elements.btcCashInput) elements.btcCashInput.disabled = hidden(elements.btcCashField);
 }
 
 function compareQuarter(a, b) {
@@ -917,7 +938,7 @@ function escapeHtml(value) {
 function statusToneOf(text) {
   var s = String(text == null ? "" : text);
   if (/ไม่สำเร็จ|^กรุณากรอก/.test(s)) return "qe-st-bad";
-  if (s.indexOf(PM_QUARTER_ENDED_TH) >= 0 || s === PM_FOREIGN_LOCKED_TH || s === BTC_NO_PRICE_TH || s === BTC_NO_FX_TH) return "qe-st-warn";
+  if (s.indexOf(PM_QUARTER_ENDED_TH) >= 0 || s === PM_FOREIGN_LOCKED_TH || s === BTC_NO_PRICE_TH || s === BTC_NO_FX_TH || s === BTC_CONVERTED_TH) return "qe-st-warn";
   if (/^(บันทึก|โหลดข้อมูล)[^·]*แล้ว/.test(s)) return "qe-st-ok";
   return "";
 }
@@ -968,8 +989,12 @@ function privacyLocked() {
 // ข้อความในช่องเงินของรายการ — ตัวเดียวกับที่ editAsset ใส่ในช่อง (field "value" = มูลค่า · "netFlow" = เงินเติม/ถอน)
 function moneyFieldText(asset, field) {
   if (field === "value") return String(asset.manualValue || "");
-  // จำนวน BTC = ข้อมูลเงินเหมือนกัน (บอกขนาดพอร์ต) · ไม่มีจำนวน = ว่าง
-  if (field === "btcQty") return typeof asset.btcQty === "number" && isFinite(asset.btcQty) && asset.btcQty >= 0 ? String(asset.btcQty) : "";
+  // จำนวน BTC / เงินสดรอซื้อ = ข้อมูลเงินเหมือนกัน · แถวแบบแยก = ค่าที่บันทึกไว้ · แถวเดิม = ค่าที่แปลงแล้ว (btcSplit) · ไม่มี = ว่าง
+  if (field === "btcQty" || field === "btcCash") {
+    if (asset.type !== "bitcoin") return "";
+    const v = btcSplit(asset)[field === "btcQty" ? "qty" : "cash"];
+    return v == null ? "" : String(v);
+  }
   return isFinite(Number(asset.netFlow)) && asset.netFlow !== null && asset.netFlow !== "" ? String(asset.netFlow) : "0";
 }
 
@@ -988,7 +1013,7 @@ function applyMoneyPrivacy() {
   var assets = state.editingId ? currentQuarter().assets : [];
   for (var i = 0; i < assets.length; i += 1) if (assets[i] && assets[i].id === state.editingId) asset = assets[i];
   var hide = Boolean(asset) && privacyLocked();
-  var fields = [[elements.valueInput, "value", "250000"], [elements.netFlowInput, "netFlow", "0"], [elements.btcQtyInput, "btcQty", "0.5"]];
+  var fields = [[elements.valueInput, "value", "250000"], [elements.netFlowInput, "netFlow", "0"], [elements.btcQtyInput, "btcQty", "0.5"], [elements.btcCashInput, "btcCash", "0"]];
   for (var j = 0; j < fields.length; j += 1) {
     var input = fields[j][0];
     if (!input) continue;
@@ -1042,6 +1067,15 @@ function btcMissingText() {
   return BV && BV.priceOf(snapshot) && !BV.lastFx() ? BTC_NO_FX_TH : BTC_NO_PRICE_TH;
 }
 
+// สองช่องของแถว Bitcoin: แถวแบบแยก (มี btcCash) = ค่าที่บันทึกไว้ · แถวเดิม = แปลงจากมูลค่าที่ราคาล่าสุด
+//   (BTC ที่ถือ = จำนวนเดิม × % · เงินสด = มูลค่าส่วนที่ไม่ได้ลงทุน → มูลค่ารวมเท่าเดิม) · ผู้ใช้ตรวจ/แก้ได้ก่อนบันทึก
+function btcSplit(asset) {
+  const BV = window.BtcValue;
+  if (!BV || !asset) return { qty: null, cash: null };
+  const valued = BV.isQty(asset.btcCash) ? null : BV.valueOfRow(asset, btcLive());
+  return BV.splitOf(valued ? { ...asset, manualValue: valued.value } : asset);
+}
+
 // ช่องจำนวน BTC แทนช่องบาท: bitcoin + ไตรมาสที่เปิด = ไตรมาสที่ตามราคา (ไตรมาสล่าสุดที่ยังไม่จบ) · ไม่มีโมดูล = แบบเดิม
 function isBtcQtyMode(type) {
   const BV = window.BtcValue;
@@ -1067,9 +1101,19 @@ function formatBtcQty(qty) {
 }
 
 // โน้ตใต้ช่องจำนวน: ≈ มูลค่าบาท · ราคาที่ใช้ · เวลาของราคา (฿ ถูก privacy.js ซ่อนเอง · $ และอัตราแลกเปลี่ยนเป็นข้อมูลตลาด)
+// เงินสดรอซื้อในฟอร์ม: ว่าง = 0 · ผิดรูป / ติดลบ = NaN
+function formBtcCash() {
+  const raw = elements.btcCashInput ? String(formMoneyText(elements.btcCashInput, "btcCash")).trim() : "";
+  const cash = raw === "" ? 0 : Number(raw);
+  return Number.isFinite(cash) && cash >= 0 ? cash : NaN;
+}
+
+// โน้ตใต้ช่องจำนวน: ≈ มูลค่าส่วน BTC · ราคาที่ใช้ · เวลาของราคา · ใต้ช่องเงินสด: รวม ฿ · ลงทุนแล้ว %
 function renderBtcNote() {
   const note = elements.btcQtyNote;
   if (!note) return;
+  const total = elements.btcTotalNote;
+  if (total) total.textContent = "";
   const BV = window.BtcValue;
   if (!BV || !isBtcQtyMode(elements.typeInput.value)) {
     note.textContent = "";
@@ -1078,7 +1122,9 @@ function renderBtcNote() {
   const live = btcLive();
   const raw = String(formMoneyText(elements.btcQtyInput, "btcQty")).trim();
   const qty = raw === "" ? NaN : Number(raw);
+  const cash = formBtcCash();
   const row = Object.assign({}, editingAsset() || {}, { btcQty: qty });
+  if (Number.isFinite(cash)) row.btcCash = cash; else delete row.btcCash;
   const valued = Number.isFinite(qty) && qty >= 0 ? BV.valueOfRow(row, live) : null;
   const price = valued || live;
   if (!price) {
@@ -1086,8 +1132,10 @@ function renderBtcNote() {
     return;
   }
   const when = new Date(price.at).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const btcPart = valued ? (valued.btcValue != null ? valued.btcValue : valued.value) : null;
   // อัตราแลกเปลี่ยนเขียนแบบ "USD/THB 34.00" — ถ้าเป็น "34.00 บาท" privacy.js จะนับเป็นเงินแล้วซ่อนเป็น XXX
-  note.textContent = `${valued ? `≈ ${formatMoney(valued.value)} · ` : ""}BTC $${Math.round(price.usd).toLocaleString("en-US")} · USD/THB ${price.fx.toFixed(2)} · ราคา ณ ${when}`;
+  note.textContent = `${btcPart != null ? `≈ ${formatMoney(btcPart)} · ` : ""}BTC $${Math.round(price.usd).toLocaleString("en-US")} · USD/THB ${price.fx.toFixed(2)} · ราคา ณ ${when}`;
+  if (total && valued && valued.investedPercent != null) total.textContent = `รวม ${formatMoney(valued.value)} · ลงทุนแล้ว ${formatPercent(valued.investedPercent)}`;
 }
 
 function readAssetFromForm() {
@@ -1102,7 +1150,13 @@ function readAssetFromForm() {
       elements.statusText.textContent = BTC_QTY_INVALID_TH;
       return null;
     }
-    const valued = window.BtcValue.valueOfRow(Object.assign({}, editingAsset() || {}, { btcQty: qty }), btcLive());
+    // เงินสดรอซื้อ (บาท): ว่าง = 0 · % ลงทุนจริงคิดจากส่วน BTC ÷ มูลค่ารวม (ไม่มีช่อง % ให้กรอกแล้ว)
+    const cash = formBtcCash();
+    if (!Number.isFinite(cash)) {
+      elements.statusText.textContent = BTC_CASH_INVALID_TH;
+      return null;
+    }
+    const valued = window.BtcValue.valueOfRow(Object.assign({}, editingAsset() || {}, { btcQty: qty, btcCash: cash }), btcLive());
     if (!valued) {
       elements.statusText.textContent = btcMissingText();
       // อัตราแลกเปลี่ยนอาจกลับมาดึงได้แล้ว — ลองอีกครั้ง (ได้แล้วโน้ตใต้ช่องแสดงมูลค่า กดบันทึกซ้ำได้)
@@ -1110,11 +1164,11 @@ function readAssetFromForm() {
       return null;
     }
     manualValue = valued.value;
-    btc = { btcQty: qty, btcPriceUsd: valued.usd, usdThb: valued.fx, btcValuedAt: valued.at };
+    btc = { btcQty: qty, btcCash: cash, btcPriceUsd: valued.usd, usdThb: valued.fx, btcValuedAt: valued.at, investedPercent: valued.investedPercent };
   } else {
     manualValue = Number(formMoneyText(elements.valueInput, "value"));
   }
-  const investedPercent = clamp(Number(elements.investedPercentInput.value), 0, 100);
+  const investedPercent = btc ? btc.investedPercent : clamp(Number(elements.investedPercentInput.value), 0, 100);
   if (!Number.isFinite(manualValue) || manualValue < 0) {
     elements.statusText.textContent = "กรุณากรอกมูลค่าปัจจุบันเป็นบาทให้ถูกต้อง";
     return null;
@@ -1151,7 +1205,7 @@ function handleFormSubmit(event) {
     if (index >= 0) {
       const row = { ...existing, ...changes, id: state.editingId, updatedAt: new Date().toISOString() };
       // เปลี่ยนจาก Bitcoin เป็นประเภทอื่น → ไม่พกจำนวน/ราคา BTC ติดไป
-      if (row.type !== "bitcoin") { delete row.btcQty; delete row.btcPriceUsd; delete row.usdThb; delete row.btcValuedAt; }
+      if (row.type !== "bitcoin") { delete row.btcQty; delete row.btcCash; delete row.btcPriceUsd; delete row.usdThb; delete row.btcValuedAt; }
       quarter.assets[index] = row;
     }
   } else {
@@ -1168,6 +1222,7 @@ function editAsset(id) {
   elements.nameInput.value = asset.name || "";
   elements.valueInput.value = asset.manualValue || "";
   if (elements.btcQtyInput) elements.btcQtyInput.value = moneyFieldText(asset, "btcQty");
+  if (elements.btcCashInput) elements.btcCashInput.value = moneyFieldText(asset, "btcCash");
   elements.investedPercentInput.value = asset.type === "cash" ? "0" : asset.investedPercent;
   if (elements.netFlowInput) elements.netFlowInput.value = Number.isFinite(Number(asset.netFlow)) && asset.netFlow !== null && asset.netFlow !== "" ? String(asset.netFlow) : "0";
   elements.formTitle.textContent = "แก้ไขรายการพอร์ต";
@@ -1176,6 +1231,7 @@ function editAsset(id) {
   updateFormMode(); setFormPMLock(isPMSyncedAsset(asset)); applyMoneyPrivacy(); setActiveView("manage");
   // แถวหุ้นต่างประเทศของไตรมาสที่จบแล้ว: แก้เองได้ตามปกติ แต่บอกว่าทำไมไม่ตาม AI Portfolio Manager
   if (asset.type === "foreign-stock" && state.pmReason === "quarter-ended") elements.statusText.textContent = PM_QUARTER_ENDED_TH;
+  if (isBtcQtyMode(asset.type) && !window.BtcValue.isQty(asset.btcCash)) elements.statusText.textContent = BTC_CONVERTED_TH;
 }
 
 function deleteAsset(id) {
@@ -1274,7 +1330,8 @@ function copyFromPreviousQuarter() {
     const manualValue = Number(asset.manualValue) || 0;
     // Bitcoin ที่กรอกเป็นจำนวน: คัดลอกจำนวน + ราคาที่ใช้ไปด้วย → ไตรมาสใหม่ตามราคาต่อได้ทันที
     const btc = asset.type === "bitcoin" && typeof asset.btcQty === "number" && isFinite(asset.btcQty) && asset.btcQty >= 0
-      ? { btcQty: asset.btcQty, btcPriceUsd: asset.btcPriceUsd, usdThb: asset.usdThb, btcValuedAt: asset.btcValuedAt }
+      ? { btcQty: asset.btcQty, btcPriceUsd: asset.btcPriceUsd, usdThb: asset.usdThb, btcValuedAt: asset.btcValuedAt,
+        ...(typeof asset.btcCash === "number" && isFinite(asset.btcCash) && asset.btcCash >= 0 ? { btcCash: asset.btcCash } : {}) }
       : {};
     target.assets.push({
       id: crypto.randomUUID(),
@@ -1309,13 +1366,15 @@ function deleteQuarter(key) {
 
 function updateFormMode() {
   const isCash = elements.typeInput.value === "cash";
-  elements.investedPercentField.classList.toggle("is-hidden", isCash);
-  elements.investedPercentInput.required = !isCash;
-  if (isCash) elements.investedPercentInput.value = "0";
-  // Bitcoin ในไตรมาสที่ตามราคา: ช่องจำนวน BTC แทนช่องบาท
+  // Bitcoin ในไตรมาสที่ตามราคา: ช่องจำนวน BTC + เงินสดรอซื้อ แทนช่องบาทและช่อง % (% คิดให้จากสองช่องนี้)
   const btcMode = isBtcQtyMode(elements.typeInput.value);
+  elements.investedPercentField.classList.toggle("is-hidden", isCash || btcMode);
+  elements.investedPercentInput.required = !isCash && !btcMode;
+  if (isCash) elements.investedPercentInput.value = "0";
   if (elements.manualValueField) elements.manualValueField.classList.toggle("is-hidden", btcMode);
   if (elements.btcQtyField) elements.btcQtyField.classList.toggle("is-hidden", !btcMode);
+  if (elements.btcCashField) elements.btcCashField.classList.toggle("is-hidden", !btcMode);
+  syncHiddenInputs();
   renderBtcNote();
 }
 
@@ -1369,6 +1428,7 @@ function onEditorSnapshot() {
   renderBtcNote();
 }
 if (elements.btcQtyInput) elements.btcQtyInput.addEventListener("input", renderBtcNote);
+if (elements.btcCashInput) elements.btcCashInput.addEventListener("input", renderBtcNote);
 window.addEventListener("portfolio-data-snapshot", onEditorSnapshot);
 if (window.BtcValue && typeof window.BtcValue.fx === "function") window.BtcValue.fx().then(onEditorSnapshot, () => {});
 

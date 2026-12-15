@@ -407,7 +407,7 @@ function foreignRows(doc, key) { return ((doc.quarters[key] || {}).assets || [])
   t("portfolio-manager.html: page pm-36 (glass cards · PM settings on the server · ?doc=pm · per-change ops · one-row holdings save + values follow the close) · css pm-15 · foreign-sleeve.js before the PM engine/page",
     /portfolio-manager-page\.js\?v=20261125-pm-36"/.test(HTML) && /portfolio-manager\.css\?v=20261124-pm-15"/.test(HTML) &&
     HTML.indexOf("foreign-sleeve.js") > 0 && HTML.indexOf("foreign-sleeve.js") < HTML.indexOf("portfolio-manager-engine.js"));
-  t("index.html loads app.js?v=20261125-app-16", /\/app\.js\?v=20261125-app-16"/.test(read("index.html")));
+  t("index.html loads app.js?v=20261215-app-17", /\/app\.js\?v=20261215-app-17"/.test(read("index.html")));
 
   // ---------- MAIN: เอกสารไม่มี foreignSleeve → สูตรเดิม (Editor) ----------
   var serverEmpty = false, failPut = false, failGet = false, throwGet = false, holdPut = false;

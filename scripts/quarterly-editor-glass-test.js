@@ -64,7 +64,7 @@ var iTheme = HTML.indexOf("/theme.css?v="), iGc = HTML.indexOf('/glass-cards.css
 t("glass-cards.css?v=20261121-gc-2 loaded exactly once · after theme.css · before styles.css?v=20261126-qe-7",
   HTML.split("/glass-cards.css").length === 2 && iTheme > 0 && iTheme < iGc && iGc < iPage, [iTheme, iGc, iPage]);
 t("loads Inter 700 + Noto Sans Thai (numbers are Inter 700 tabular)", /fonts\.googleapis\.com\/css2\?family=Inter:wght@[^"&]*700[^"]*family=Noto\+Sans\+Thai/.test(HTML));
-t("app.js bumped to 20261125-app-16", /\/app\.js\?v=20261125-app-16"/.test(HTML));
+t("app.js bumped to 20261215-app-17", /\/app\.js\?v=20261215-app-17"/.test(HTML));
 t("no dot-matrix / LED numeral font in the page files", !/doto|dot-?matrix|DSEG|\bLED\b/i.test(HTML + CSS));
 
 // opening tags with their classes / ids
@@ -203,7 +203,7 @@ var ST;
 try {
   var stCtx = { };
   vm.createContext(stCtx);
-  vm.runInContext(code(["PM_SYNC_STATUS_TH", "PM_FOREIGN_LOCKED_TH", "PM_QUARTER_ENDED_TH", "NOT_LOADED_TH", "BTC_NO_PRICE_TH", "BTC_NO_FX_TH", "BTC_QTY_INVALID_TH"], ["statusToneOf", "paintStatusTone"]) +
+  vm.runInContext(code(["PM_SYNC_STATUS_TH", "PM_FOREIGN_LOCKED_TH", "PM_QUARTER_ENDED_TH", "NOT_LOADED_TH", "BTC_NO_PRICE_TH", "BTC_NO_FX_TH", "BTC_QTY_INVALID_TH", "BTC_CASH_INVALID_TH", "BTC_CONVERTED_TH"], ["statusToneOf", "paintStatusTone"]) +
     "\nthis.PM_SYNC_STATUS_TH = PM_SYNC_STATUS_TH; this.PM_FOREIGN_LOCKED_TH = PM_FOREIGN_LOCKED_TH; this.PM_QUARTER_ENDED_TH = PM_QUARTER_ENDED_TH; this.NOT_LOADED_TH = NOT_LOADED_TH;" +
     " this.BTC_NO_PRICE_TH = BTC_NO_PRICE_TH; this.BTC_NO_FX_TH = BTC_NO_FX_TH; this.BTC_QTY_INVALID_TH = BTC_QTY_INVALID_TH;", stCtx);
   ST = stCtx;
@@ -260,9 +260,9 @@ console.log("== Privacy Lock: ช่องเงินในฟอร์มแ�
 var LOCKED_PH = "ล็อกอยู่ — ใส่ค่าใหม่ได้";
 var PV_CODE;
 try {
-  PV_CODE = code(["TYPE_LABELS", "PM_SYNC_STATUS_TH", "PM_FOREIGN_LOCKED_TH", "PM_DELETE_TITLE_TH", "PM_QUARTER_ENDED_TH", "NOT_LOADED_TH", "BTC_NO_PRICE_TH", "BTC_NO_FX_TH", "BTC_QTY_INVALID_TH"], [
+  PV_CODE = code(["TYPE_LABELS", "PM_SYNC_STATUS_TH", "PM_FOREIGN_LOCKED_TH", "PM_DELETE_TITLE_TH", "PM_QUARTER_ENDED_TH", "NOT_LOADED_TH", "BTC_NO_PRICE_TH", "BTC_NO_FX_TH", "BTC_QTY_INVALID_TH", "BTC_CASH_INVALID_TH", "BTC_CONVERTED_TH"], [
     "currentQuarterKey", "currentQuarter", "portfolioHeaders", "readJsonResponse", "adoptServerAllocation", "persistRemoteData", "saveData", "compareQuarter", "clamp",
-    "assetKey", "isPMSyncedAsset", "setFormPMLock", "syncForeignFromPM", "applyPMSync", "runPendingPMSync", "readAssetFromForm", "handleFormSubmit", "editAsset", "resetForm",
+    "assetKey", "isPMSyncedAsset", "setFormPMLock", "syncHiddenInputs", "syncForeignFromPM", "applyPMSync", "runPendingPMSync", "readAssetFromForm", "handleFormSubmit", "editAsset", "resetForm",
     "updateFormMode", "privacyLocked", "moneyFieldText", "formMoneyText", "applyMoneyPrivacy", "onEditorPrivacyChanged",
     // 2026-11-25 Bitcoin เป็นจำนวน BTC (sandbox ไม่มี window.BtcValue = ช่องบาทแบบเดิม)
     "editingAsset", "btcLive", "btcMissingText", "isBtcQtyMode", "applyBtcValues", "formatBtcQty", "renderBtcNote", "adoptServerBtcPrices"]);
