@@ -588,7 +588,9 @@ t("hook ใน engines ไม่มีคำแนะนำซื้อขาย
 })());
 // thesis.html โหลดโมดูลก่อน portfolio-core.js มาตั้งแต่ fs-1 (โมดูลไม่พึ่ง PortfolioCore) → ตรวจลำดับเฉพาะ 7 หน้า · เวอร์ชันตรวจทั้ง 9 หน้า
 // (index.html = Quarterly Editor โหลดโมดูลก่อน app.js ตั้งแต่ editor-follows-pm Task 2)
-t("ทั้ง 7 หน้าโหลด /foreign-sleeve.js?v=20261109-fs-4 หลัง data-snapshot.js (+ portfolio-core.js) และก่อน engine/page ที่ใช้ · 9 หน้า (รวม thesis.html + index.html) เป็น fs-4 ไม่เหลือเวอร์ชันเก่า", (function () {
+// (system-daily-trading.html โหลดโมดูลก่อน system-trading-pm.js ตั้งแต่ sdt-5 — อ่านน้ำหนักที่ถือจากหน้า PM อย่างเดียว ไม่ใช้ data-snapshot.js;
+//  ลำดับของหน้านั้นตรวจใน system-daily-trading-page-test.js)
+t("ทั้ง 7 หน้าโหลด /foreign-sleeve.js?v=20261109-fs-4 หลัง data-snapshot.js (+ portfolio-core.js) และก่อน engine/page ที่ใช้ · 10 หน้า (รวม thesis.html + index.html + system-daily-trading.html) เป็น fs-4 ไม่เหลือเวอร์ชันเก่า", (function () {
   var pages = ["portfolio-manager.html", "portfolio.html", "home.html", "action-center.html", "accumulation-center.html", "asset.html", "adaptive-position.html"];
   var users = ["portfolio-manager-engine.js", "adaptive-position-engine.js", "portfolio-position-engine.js", "portfolio-position-page.js", "mission-control-page.js", "action-center-page.js", "accumulation-page.js", "thesis-reconcile.js", "portfolio-manager-page.js", "asset-page.js"];
   var bad = [];
@@ -609,7 +611,7 @@ t("ทั้ง 7 หน้าโหลด /foreign-sleeve.js?v=20261109-fs-4 �
     loaders++;
     if (s.indexOf("/foreign-sleeve.js?v=20261109-fs-4") < 0) bad.push(f + ": เวอร์ชันเก่า");
   });
-  if (loaders !== 9) bad.push("หน้าที่โหลดโมดูล " + loaders + " หน้า (คาด 9)");
+  if (loaders !== 10) bad.push("หน้าที่โหลดโมดูล " + loaders + " หน้า (คาด 10)");
   if (bad.length) console.log("    " + bad.join(" · "));
   return bad.length === 0;
 })());

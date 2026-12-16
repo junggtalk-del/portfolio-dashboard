@@ -590,7 +590,8 @@
     ] },
     { label: "Signals", items: [
       { p: "/action-center", i: "🎯", t: "Action Center" },
-      { p: "/scanner", i: "🔎", t: "Market Scanner" }
+      { p: "/scanner", i: "🔎", t: "Market Scanner" },
+      { p: "/system-daily-trading", i: "🚦", t: "System Daily Trading" }
     ] },
     { label: "Research", items: [
       { p: "#", i: "⚖️", t: "Compare", soon: true }
@@ -616,6 +617,7 @@
     "/backtest": { category: "Strategy Research", title: "Backtest Lab", subtitle: "ทดสอบกลยุทธ์ย้อนหลังด้วยข้อมูลราคาในอดีต" },
     "/smart-dca": { category: "Bitcoin", title: "🪙 Smart DCA", subtitle: "DCA บิทคอยน์ตามโซน MVRV — ซื้อมากตอนถูก ซื้อน้อยตอนแพง พร้อม backtest เทียบ DCA ปกติ" },
     "/nasdaq-trend": { category: "Mission Control", title: "📈 Nasdaq Trend", subtitle: "NDX กับเส้น 50 / 200 วัน และตัววัดความกลัว เป็นเส้นย้อนหลัง · กดกราฟความกลัวเพื่อเทียบกับ NDX · ข้อมูลอย่างเดียว ไม่มีคำแนะนำ" },
+    "/system-daily-trading": { category: "Signals", title: "🚦 System Daily Trading", subtitle: "Model 7C · สแกนสัญญาณรายวันจากราคาปิด (EOD) ของหุ้น 19 ตัว — EMA 12/26 · SMA 200 · ROC · Scale Out 50% · จัดน้ำหนักตามเกรด A → B → C" },
     "/catalyst-hunter": { category: "Thai Market", title: "🇹🇭 Thai Catalyst Hunter", subtitle: "หุ้นไทยที่ราคาถูกทิ้ง แต่เรื่องราวของธุรกิจกำลังเปลี่ยน — ย่อลึก · ทำไมตก · เรื่องใหม่ · หลักฐาน · ตลาดรับรู้หรือยัง" },
     "/thai-dr-monitor": { category: "Thai Market", title: "🌏 Thai DR Monitor", subtitle: "DR ที่จดทะเบียนในไทยมีอะไรบ้าง — ยุบรวมตามสินทรัพย์อ้างอิง · แยกตลาด/ประเภท · ตัวไหนเพิ่งจดทะเบียน · ข้อมูลไหนยังต้องตรวจ" },
     "/thesis": { category: "Portfolio", title: "🧾 Investment Thesis", subtitle: "บริษัทนี้ยังเดินตาม thesis ระยะยาวอยู่ไหม — พื้นฐาน · AI execution · moat · ทำไมหุ้นตก · ควรสะสมจังหวะย่อไหม" },

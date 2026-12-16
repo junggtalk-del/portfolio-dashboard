@@ -130,6 +130,10 @@
       "destination": "/nasdaq-trend.html"
     },
     {
+      "source": "/system-daily-trading",
+      "destination": "/system-daily-trading.html"
+    },
+    {
       "source": "/api/market-data",
       "destination": "/api/price-history"
     },
