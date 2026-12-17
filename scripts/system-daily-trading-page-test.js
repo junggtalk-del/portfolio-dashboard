@@ -1,19 +1,23 @@
 // System Daily Trading · the page (/system-daily-trading), its menu entry and route — 2026-12-16
 //   node scripts/system-daily-trading-page-test.js
 // Spec: docs/superpowers/specs/2026-12-16-system-daily-trading-design.md
-//   · config: capital (USD, default 10,000) · "Refresh / Scan Signals" + the EOD date
+//   · config: "Refresh / Scan Signals" + the EOD date · the grade editor
 //   · holdings: a card of their own, two sources — AI Portfolio Manager (the default · read only: /api/portfolio-holdings +
-//     /api/portfolio through system-trading-pm.js, percentages only) or typed by hand (19 toggles by grade, and for a
-//     held stock the weight really held, blank = its grade cap) · PM unreadable → the hand-typed ones, said out loud
+//     /api/portfolio through system-trading-pm.js — weights, and the Portfolio Value the amounts are sized from) or typed
+//     by hand (the capital in baht, 19 toggles by grade, and for a held stock the weight really held, blank = its grade's
+//     target) · PM unreadable → the hand-typed ones, said out loud
 //   · signals block: today's SELL / REDUCE 50% and BUY / เติมกลับ, large, above everything else
-//   · editor: grades in priority order (name · cap · add / remove / reorder) and each stock's grade
+//   · editor: grades in priority order (name · target weight · OK band · add / remove / reorder) and each stock's grade
 //   · summary cards: invested · Cash / SGOV · BUY / SELL / REDUCE / HOLD counts
 //   · board: held · meets the conditions · does not yet — with which of the three conditions is missing
-//   · Scale Out 50%: a held stock is SELL (Close ≤ SMA 200), REDUCE 50% (EMA 12 ≤ EMA 26, down to half its grade cap)
-//     or HOLD — and a HOLD below its cap that meets the three conditions is topped back up ("เติมกลับ"), before any
-//     new entry · a held stock whose signals are not complete is not judged ("HOLD · สัญญาณไม่ครบ")
+//   · Scale Out 50%: a held stock is SELL (Close ≤ SMA 200), REDUCE 50% (EMA 12 ≤ EMA 26, down to half its grade's target)
+//     or HOLD — and a HOLD below its grade's OK band that meets the three conditions is topped back up to the target
+//     ("เติมกลับ"), before any new entry · inside the band = nothing to do · above it = said, no sell signal ·
+//     a held stock whose signals are not complete is not judged ("HOLD · สัญญาณไม่ครบ")
 //   · table: Action · Ticker · Grade · Close · EMA 12 vs 26 · vs SMA 200 · ROC 3M · Target Weight · Target Allocation · Est. Shares
-//   · rows coloured by action · filter by action · the user's money ($ and shares) is masked under Privacy Lock
+//   · money in baht (round five): amount = capital × weight · shares = amount ÷ (close in $ × USD/THB, the ECB rate fetched
+//     by the browser once a day) · in the code a grade's target weight is still called `cap`
+//   · rows coloured by action · filter by action · the user's money (฿ and shares) is masked under Privacy Lock
 //   · a bar is judged final ONCE, when it arrives (against the server's fetch time) — a later redraw never turns an
 //     intraday bar into a close
 //   · the page is driven the way a browser drives it: clicks, typing, lock / unlock, retry
@@ -95,6 +99,18 @@ function configOf(root) { return root.querySelector("#sdtConfig").innerHTML; }
 function holdingsOf(root) { return root.querySelector("#sdtHoldings").innerHTML; }
 // the EOD line is rewritten in place when a scan ends (the card around it is not rebuilt) — read it off its element
 function asofOf(root) { var a = root.querySelector(".sdt-asof"); return a && a.innerHTML ? a.innerHTML : ""; }
+// round six: an invested · cash card. Its big number is NOW (what is held · AI Portfolio Manager's own figures when that is
+// the source); a second line gives the figure once today's signals are acted on, when they change it (after: null = none)
+function card(html, key) {
+  var i = html.indexOf("sdt-sum-" + key + '"'); if (i < 0) return null;
+  var s = html.slice(i, html.indexOf("</article>", i));
+  var m = /<b class="gc-num gc-num-m">([^<]*)<\/b><span class="sdt-sum-amt">([^<]*)<\/span><span class="sdt-sum-src">([^<]*)<\/span>/.exec(s);
+  var a = /<span class="sdt-sum-after">หลังทำตามสัญญาณวันนี้ <b>([^<]*)<\/b>(?: · ([^<]*))?<\/span>/.exec(s);
+  return m ? { pct: m[1], amt: m[2], src: m[3], after: a ? a[1] : null, afterAmt: a ? a[2] || null : null } : null;
+}
+// the cash once today's signals are acted on — the card's "after" line, or its big number when the signals change
+// nothing — written the way the older checks write it (72% for 72.0%)
+function afterCash(html) { var c = card(html, "cash"); return c ? (c.after || c.pct).replace(/\.0%$/, "%") : null; }
 
 // ---- a page in a vm: its clock, its lock and its document are the test's to move
 function fakeDate(clock) {
@@ -108,22 +124,49 @@ function page(o) {
   var store = {};
   if (o.stored !== undefined) store.sdtConfig_v1 = typeof o.stored === "string" ? o.stored : JSON.stringify(o.stored);
   if (o.storedV2 !== undefined) store.sdtConfig_v2 = typeof o.storedV2 === "string" ? o.storedV2 : JSON.stringify(o.storedV2);
+  if (o.storedFx !== undefined) store.sdtFx_v1 = typeof o.storedFx === "string" ? o.storedFx : JSON.stringify(o.storedFx);
+  Object.keys(o.local || {}).forEach(function (k) { store[k] = typeof o.local[k] === "string" ? o.local[k] : JSON.stringify(o.local[k]); });
   // calls = the price requests only. AI Portfolio Manager's two reads are kept apart (pmCalls / pmOpts) and answered from
   // pm.answer (o.pm, the test may change it between reads): undefined = PM holds nothing · { holdings: rows, portfolio: body } ·
   // a number = that HTTP status · "throw" = offline · a function (which, url) → any of those, or a promise of one
   // (which = "holdings" | "portfolio")
   var calls = [], pmCalls = [], pmOpts = [], pm = { answer: o.pm }, clock = { now: o.now || NOW_ISO }, lock = { on: !!o.locked };
+  // the USD/THB request (round five), answered from fx.answer (o.fx, the test may change it): undefined = 34 baht per dollar,
+  // dated 2026-12-15 · a number = that rate · "throw" = offline · { status } = that HTTP status (with { body }: its JSON) · { body } = that JSON ·
+  // { badJson: true } = an answer that is not JSON · a function → any of those, or a promise of one
+  var fxCalls = [], fxOpts = [], fx = { answer: o.fx };
   var doc = { readyState: o.ready ? "complete" : "loading", listeners: {}, rootEl: o.ready || null,
     getElementById: function (id) { return id === "sdtRoot" ? doc.rootEl : null; },
     addEventListener: function (ev, fn) { (doc.listeners[ev] = doc.listeners[ev] || []).push(fn); } };
+  // round six: what is kept between visits (big-cache.js · IndexedDB) — o.big seeds it ({ key: value }); o.noBigCache = none.
+  // Kept as JSON text, like IndexedDB's structured copy: what comes back is never the object that went in.
+  var big = {}, events = [], winListeners = {};
+  Object.keys(o.big || {}).forEach(function (k) { big[k] = JSON.stringify(o.big[k]); });
+  function CustomEvt(type, init) { this.type = type; this.detail = init && init.detail; }
   var ctx = { console: console, setTimeout: setTimeout, clearTimeout: clearTimeout, JSON: JSON, Math: Math, Object: Object, Array: Array, Promise: Promise, String: String, Number: Number, Boolean: Boolean,
     isFinite: isFinite, RegExp: RegExp, Error: Error, Intl: Intl, Date: fakeDate(clock),
     document: doc,
-    addEventListener: function () {},
+    addEventListener: function (ev, fn) { (winListeners[ev] = winListeners[ev] || []).push(fn); },
+    CustomEvent: CustomEvt,
+    dispatchEvent: function (e) { events.push({ type: e.type, detail: e.detail }); return true; },
+    BigCache: o.noBigCache ? undefined : {
+      get: function (k) { return Promise.resolve(Object.prototype.hasOwnProperty.call(big, k) ? JSON.parse(big[k]) : null); },
+      set: function (k, v) { big[k] = JSON.stringify(v); return Promise.resolve(true); }
+    },
     localStorage: o.noStorage ? { getItem: function () { throw new Error("blocked"); }, setItem: function () { throw new Error("blocked"); } }
-      : { getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; }, setItem: function (k, v) { store[k] = String(v); } },
+      : { getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; }, setItem: function (k, v) { store[k] = String(v); }, removeItem: function (k) { delete store[k]; } },
     PortfolioPrivacy: { isLocked: function () { return lock.on; } },
     fetch: function (url, opts) {
+      if (String(url).indexOf("frankfurter") >= 0) {
+        fxCalls.push(String(url)); fxOpts.push(opts);
+        return Promise.resolve(typeof fx.answer === "function" ? fx.answer(String(url)) : fx.answer).then(function (a) {
+          if (a === "throw") throw new TypeError("Failed to fetch");
+          if (a && typeof a === "object" && a.status) return { ok: false, status: a.status, json: function () { return Promise.resolve(a.body || { message: "nope" }); } };   // { status, body }: an error that still carries JSON
+          if (a && typeof a === "object" && a.badJson) return { ok: true, status: 200, json: function () { return Promise.reject(new SyntaxError("Unexpected token <")); } };
+          var body = a && typeof a === "object" ? a.body : { amount: 1, base: "USD", date: "2026-12-15", rates: { THB: a === undefined ? 34 : a } };
+          return { ok: true, status: 200, json: function () { return Promise.resolve(body); } };
+        });
+      }
       if (String(url).indexOf("/api/portfolio") === 0) {
         var which = String(url).indexOf("/api/portfolio-holdings") === 0 ? "holdings" : "portfolio";
         pmCalls.push(String(url)); pmOpts.push(opts);
@@ -149,13 +192,17 @@ function page(o) {
   vm.runInContext(read("system-trading-engine.js"), ctx, { filename: "system-trading-engine.js" });
   vm.runInContext(read("foreign-sleeve.js"), ctx, { filename: "foreign-sleeve.js" });
   vm.runInContext(read("system-trading-pm.js"), ctx, { filename: "system-trading-pm.js" });
+  vm.runInContext(read("system-trading-store.js"), ctx, { filename: "system-trading-store.js" });
   vm.runInContext(read("system-daily-trading-page.js"), ctx, { filename: "system-daily-trading-page.js" });
-  return { ctx: ctx, P: ctx.SystemDailyTradingPage, ST: ctx.SystemTrading, store: store, calls: calls, pmCalls: pmCalls, pmOpts: pmOpts, pm: pm, clock: clock, lock: lock, doc: doc,
+  return { ctx: ctx, P: ctx.SystemDailyTradingPage, ST: ctx.SystemTrading, S: ctx.SystemTradingStore, store: store, big: big, events: events,
+    kept: function (k) { return Object.prototype.hasOwnProperty.call(big, k) ? JSON.parse(big[k]) : null; }, calls: calls, pmCalls: pmCalls, pmOpts: pmOpts, pm: pm, fxCalls: fxCalls, fxOpts: fxOpts, fx: fx, clock: clock, lock: lock, doc: doc,
     fire: function (ev) { (doc.listeners[ev] || []).forEach(function (fn) { fn({ type: ev }); }); },
+    // a window event (holdings-revalued · storage …) → what each listener returned
+    fireWin: function (type, e) { e = e || {}; e.type = type; return (winListeners[type] || []).map(function (fn) { return fn(e); }); },
     saved: function () { return JSON.parse(store.sdtConfig_v2); } };
 }
 var ALL = ["SPCX", "PLTR", "META", "SHOP", "AMZN", "LLY", "DDOG", "MSFT", "GOOG", "ASML", "AVGO", "TSLA", "AMD", "HOOD", "RBLX", "INTC", "VRT", "NVDA", "CBRS"];
-var DEF_GRADES = [{ name: "A", cap: 15 }, { name: "B", cap: 8 }, { name: "C", cap: 5 }];
+var DEF_GRADES = [{ name: "A", cap: 15, min: 10, max: 15 }, { name: "B", cap: 8, min: 7, max: 10 }, { name: "C", cap: 5, min: 3, max: 6 }];   // target + OK band (round five)
 var DEF_OF = {};
 ALL.forEach(function (tk, i) { DEF_OF[tk] = i < 4 ? "A" : i < 13 ? "B" : "C"; });
 function world(fn) { var s = {}; ALL.forEach(function (tk) { var b = fn(tk); if (b !== undefined) s[tk] = b; }); return s; }
@@ -170,23 +217,23 @@ var A = page();
 var P = A.P, ST = A.ST;
 var NOW = Date.parse(NOW_ISO);
 var RES = ST.scan({ series: world(demoSeries), holdings: ["META", "PLTR"], capital: 10000, now: NOW });
-var CFG = P.cleanConfig({ capital: 10000, holdings: ["META", "PLTR"] });
+var CFG = P.cleanConfig({ capitalThb: 10000, holdings: ["META", "PLTR"] });
 function rowOf(html, tk) { var i = html.indexOf('data-ticker="' + tk + '"'); if (i < 0) return ""; var s = html.lastIndexOf("<tr", i); return html.slice(s, html.indexOf("</tr>", i)); }
 function tileOf(html, tk) { var i = html.indexOf('data-board="' + tk + '"'); if (i < 0) return ""; return html.slice(html.lastIndexOf("<div", i), html.indexOf("</div>", i)); }
 function groupOf(html, g) { var i = html.indexOf('data-group="' + g + '"'); if (i < 0) return ""; var e = html.indexOf('data-group="', i + 12); return html.slice(i, e < 0 ? html.indexOf("</section>", i) : e); }
 
 console.log("== config: stored per browser ==");
-t("no stored config → capital 10,000 USD · no holdings · Model 7C's grades (A 15 · B 8 · C 5) with every stock in its own grade · no weights · holdings read from AI Portfolio Manager",
-  same(P.loadConfig(), { capital: 10000, grades: DEF_GRADES, gradeOf: DEF_OF, holdings: [], weights: {}, source: "pm" }), P.loadConfig());
+t("no stored config → no capital (baht, not entered) · no holdings · Model 7C's grades (A 15 · B 8 · C 5, each with its OK band) with every stock in its own grade · no weights · holdings read from AI Portfolio Manager",
+  same(P.loadConfig(), { capitalThb: null, grades: DEF_GRADES, gradeOf: DEF_OF, holdings: [], weights: {}, source: "pm", tickers: ALL }), P.loadConfig());
 var B = page({ stored: { capital: "25000", holdings: ["meta", "ZZZZ", "META", "NVDA", 5] } });
-t("what the previous version stored (sdtConfig_v1: capital + holdings) is carried over and cleaned: capital as a number · holdings upper-cased, known tickers only, no duplicates, watchlist order",
-  B.P.loadConfig().capital === 25000 && same(B.P.loadConfig().holdings, ["META", "NVDA"]) && same(B.P.loadConfig().grades, DEF_GRADES) && B.P.loadConfig().source === "pm", B.P.loadConfig());
-t("broken JSON / capital <= 0 → defaults", same(page({ stored: "{oops" }).P.loadConfig().holdings, []) && page({ stored: "{oops" }).P.loadConfig().capital === 10000 && page({ stored: { capital: -5, holdings: "x" } }).P.loadConfig().capital === 10000 && page({ storedV2: "{oops" }).P.loadConfig().capital === 10000);
-t("storage blocked (private window) → defaults, no throw · saving does not throw either", (function () { var X = page({ noStorage: true }); var c = X.P.loadConfig(); X.P.saveConfig(c); return c.capital === 10000 && c.grades.length === 3; })());
-var saveMe = B.P.cleanConfig({ capital: 5000, holdings: ["SHOP"], weights: { SHOP: 12 }, source: "manual" });
+t("what the previous version stored (sdtConfig_v1: capital + holdings): the holdings are carried over and cleaned (upper-cased, known tickers only, no duplicates, watchlist order) · its capital was dollars — it is NOT read as baht",
+  B.P.loadConfig().capitalThb === null && !("capital" in B.P.loadConfig()) && same(B.P.loadConfig().holdings, ["META", "NVDA"]) && same(B.P.loadConfig().grades, DEF_GRADES) && B.P.loadConfig().source === "pm", B.P.loadConfig());
+t("broken JSON / capital <= 0 → defaults (no capital)", same(page({ stored: "{oops" }).P.loadConfig().holdings, []) && page({ stored: "{oops" }).P.loadConfig().capitalThb === null && page({ storedV2: { capitalThb: -5, holdings: "x" } }).P.loadConfig().capitalThb === null && page({ storedV2: "{oops" }).P.loadConfig().capitalThb === null);
+t("storage blocked (private window) → defaults, no throw · saving does not throw either", (function () { var X = page({ noStorage: true }); var c = X.P.loadConfig(); X.P.saveConfig(c); return c.capitalThb === null && c.grades.length === 3; })());
+var saveMe = B.P.cleanConfig({ capitalThb: 5000, holdings: ["SHOP"], weights: { SHOP: 12 }, source: "manual" });
 B.P.saveConfig(saveMe);
-t("saveConfig writes sdtConfig_v2 with capital, grades, each stock's grade, holdings, weights and the source — the old store is left alone",
-  B.P.STORE === "sdtConfig_v2" && same(B.saved(), { capital: 5000, grades: DEF_GRADES, gradeOf: DEF_OF, holdings: ["SHOP"], weights: { SHOP: 12 }, source: "manual" }) && JSON.parse(B.store.sdtConfig_v1).capital === "25000", B.saved());
+t("saveConfig writes sdtConfig_v2 with the capital in baht, grades, each stock's grade, holdings, weights and the source — the old store is left alone",
+  B.P.STORE === "sdtConfig_v2" && same(B.saved(), { capitalThb: 5000, grades: DEF_GRADES, gradeOf: DEF_OF, holdings: ["SHOP"], weights: { SHOP: 12 }, source: "manual" }) && JSON.parse(B.store.sdtConfig_v1).capital === "25000", B.saved());
 t("…and once sdtConfig_v2 exists it is the one that is read", same(B.P.loadConfig(), saveMe), B.P.loadConfig());
 t("toggleHolding adds in watchlist order and removes", same(P.toggleHolding(["META"], "SPCX"), ["SPCX", "META"]) && same(P.toggleHolding(["SPCX", "META"], "META"), ["SPCX"]) && same(P.toggleHolding(["META"], "ZZZZ"), ["META"]));
 t("parseCapital: a number above 0 · anything else null", P.parseCapital("12500.50") === 12500.5 && P.parseCapital(" 100 ") === 100 && P.parseCapital("") === null && P.parseCapital("0") === null && P.parseCapital("-3") === null && P.parseCapital("abc") === null);
@@ -195,17 +242,17 @@ t("parseWeight: blank = not entered (null) · above 0 up to 100 = the weight · 
   P.parseWeight("0") === undefined && P.parseWeight("-2") === undefined && P.parseWeight("100.01") === undefined && P.parseWeight("abc") === undefined);
 
 console.log("== config: grades and weights are cleaned on the way in ==");
-var C1 = P.cleanConfig({ capital: 10000, holdings: ["PLTR", "META"], weights: { PLTR: "12", META: 0, SHOP: 9, AMZN: "x" },
+var C1 = P.cleanConfig({ capitalThb: 10000, holdings: ["PLTR", "META"], weights: { PLTR: "12", META: 0, SHOP: 9, AMZN: "x" },
   grades: [{ name: " S ", cap: "20" }, { name: "A", cap: 15 }, { name: "a", cap: 3 }, { name: "", cap: 5 }, { name: "TOOLONGX", cap: 5 }, { name: "B", cap: 0 }, { name: "C", cap: 150 }, null, { name: 5, cap: 5 }],
   gradeOf: { PLTR: "s", META: "B", NVDA: "S", ZZZZ: "S", SHOP: 7 } });
-t("grades: names trimmed · a second \"a\" (same name, other case) dropped · empty / too long / cap 0 / cap above 100 / not an object dropped → S 20 · A 15",
-  same(C1.grades, [{ name: "S", cap: 20 }, { name: "A", cap: 15 }]), C1.grades);
+t("grades: names trimmed · a second \"a\" (same name, other case) dropped · empty / too long / cap 0 / cap above 100 / not an object dropped → S 20 (no band stored, not a Model 7C grade: the band is the target itself) · A 15 (Model 7C's band 10–15)",
+  same(C1.grades, [{ name: "S", cap: 20, min: 20, max: 20 }, { name: "A", cap: 15, min: 10, max: 15 }]), C1.grades);
 t("each stock's grade: the stored one when that grade exists (PLTR → S, any case · NVDA → S) · else its Model 7C grade when that exists (SHOP → A) · else the last grade (META asked for B, LLY and HOOD had B / C → A)",
   C1.gradeOf.PLTR === "S" && C1.gradeOf.NVDA === "S" && C1.gradeOf.SHOP === "A" && C1.gradeOf.SPCX === "A" && C1.gradeOf.META === "A" && C1.gradeOf.LLY === "A" && C1.gradeOf.HOOD === "A" && Object.keys(C1.gradeOf).length === 19 && !("ZZZZ" in C1.gradeOf), C1.gradeOf);
 t("weights: kept only for held stocks and only when they are weights (PLTR 12 · META's 0 and SHOP's — not held — dropped)", same(C1.weights, { PLTR: 12 }), C1.weights);
 t("no usable grade at all → Model 7C's three", same(P.cleanConfig({ grades: [{ name: "", cap: 1 }], gradeOf: { PLTR: "X" } }).grades, DEF_GRADES) && P.cleanConfig({ grades: "x" }).gradeOf.PLTR === "A");
-t("watchlistOf: the engine's priority list — grade by grade in the user's order, each stock with its grade's cap",
-  same(P.watchlistOf(C1).slice(0, 3), [{ ticker: "PLTR", grade: "S", cap: 20 }, { ticker: "NVDA", grade: "S", cap: 20 }, { ticker: "SPCX", grade: "A", cap: 15 }]) && P.watchlistOf(C1).length === 19 &&
+t("watchlistOf: the engine's priority list — grade by grade in the user's order, each stock with its grade's target and OK band",
+  same(P.watchlistOf(C1).slice(0, 3), [{ ticker: "PLTR", grade: "S", cap: 20, min: 20, max: 20 }, { ticker: "NVDA", grade: "S", cap: 20, min: 20, max: 20 }, { ticker: "SPCX", grade: "A", cap: 15, min: 10, max: 15 }]) && P.watchlistOf(C1).length === 19 &&
   same(P.watchlistOf(P.cleanConfig(null)), ST.WATCHLIST), P.watchlistOf(C1).slice(0, 4));
 
 console.log("== grade edits (each says whether it changed anything) ==");
@@ -215,35 +262,35 @@ t("rename: the stocks follow the new name", G.rename(gc, 0, " S ") === true && g
 t("rename: empty, longer than 6 characters, or another grade's name (any case) is refused · its own name again (or in another case) is fine",
   G.rename(gc, 0, "") === false && G.rename(gc, 0, "   ") === false && G.rename(gc, 0, "SEVENCH") === false && G.rename(gc, 0, "b") === false && gc.grades[0].name === "S" && G.rename(gc, 0, "s") === true && gc.grades[0].name === "s" && gc.gradeOf.PLTR === "s" && G.rename(gc, 0, "SIXCHR") === true);
 G.rename(gc, 0, "A");
-t("add: a new grade goes last, named with the first free letter, capped like the one above it", G.add(gc) === true && same(gc.grades[3], { name: "D", cap: 5 }) && G.add(gc) === true && gc.grades[4].name === "E");
+t("add: a new grade goes last, named with the first free letter, with the target and OK band of the one above it", G.add(gc) === true && same(gc.grades[3], { name: "D", cap: 5, min: 3, max: 6 }) && G.add(gc) === true && gc.grades[4].name === "E");
 t("move: one step up or down · the ends are refused", G.move(gc, 4, -1) === true && gc.grades[3].name === "E" && gc.grades[4].name === "D" && G.move(gc, 0, -1) === false && G.move(gc, 4, 1) === false && G.move(gc, 0, 1) === true && gc.grades[0].name === "B" && gc.grades[1].name === "A");
 G.move(gc, 1, -1);
 t("assign: a stock moves to the grade at that position · a ticker or position that is not there is refused", G.assign(gc, "PLTR", 3) === true && gc.gradeOf.PLTR === "E" && G.assign(gc, "ZZZZ", 0) === false && G.assign(gc, "PLTR", 9) === false);
 t("remove: only an empty grade can go (E now holds PLTR · A, B, C hold stocks) · D is empty → removed", G.remove(gc, 3) === false && G.remove(gc, 0) === false && G.remove(gc, 4) === true && same(gc.grades.map(function (g) { return g.name; }), ["A", "B", "C", "E"]));
 var one = P.cleanConfig({ grades: [{ name: "X", cap: 10 }] });
 t("…and the last remaining grade can never be removed (every stock sits in it anyway)", G.remove(one, 0) === false && one.grades.length === 1 && one.gradeOf.NVDA === "X");
-var lone = { capital: 10000, grades: [{ name: "X", cap: 10 }], gradeOf: {}, holdings: [], weights: {} };
+var lone = { capitalThb: 10000, grades: [{ name: "X", cap: 10, min: 10, max: 10 }], gradeOf: {}, holdings: [], weights: {} };
 t("…not even when no stock points at it (a config put together by hand): one grade always stays", G.remove(lone, 0) === false && lone.grades.length === 1);
-gc.holdings = ["PLTR"]; gc.weights = { PLTR: 9 }; gc.capital = 777;
-t("reset: Model 7C's grades and each stock's own grade are back · holdings, weights and capital stay", G.reset(gc) === true && same(gc.grades, DEF_GRADES) && same(gc.gradeOf, DEF_OF) && same(gc.holdings, ["PLTR"]) && gc.weights.PLTR === 9 && gc.capital === 777);
+gc.holdings = ["PLTR"]; gc.weights = { PLTR: 9 }; gc.capitalThb = 777;
+t("reset: Model 7C's grades (targets and OK bands) and each stock's own grade are back · holdings, weights and capital stay", G.reset(gc) === true && same(gc.grades, DEF_GRADES) && same(gc.gradeOf, DEF_OF) && same(gc.holdings, ["PLTR"]) && gc.weights.PLTR === 9 && gc.capitalThb === 777);
 
 console.log("== config bar ==");
-var CFGW = P.cleanConfig({ capital: 10000, holdings: ["META", "PLTR"], weights: { PLTR: 12 } });
+var CFGW = P.cleanConfig({ capitalThb: 10000, holdings: ["META", "PLTR"], weights: { PLTR: 12 } });
 var CH = P.configHtml(CFGW, { asOf: RES.asOf, locked: false });
-t("capital input holds 10000 (USD, number field)", /<input[^>]*id="sdtCapital"[^>]*value="10000"/.test(CH) && /Total Portfolio Capital \(USD\)/.test(CH), CH.slice(0, 300));
+t("the config card holds no capital field any more (it lives with the hand-typed holdings): every input in it belongs to the editor — the grades' fields and the one ticker to add (round six)", CH.indexOf("sdtCapital") < 0 && CH.indexOf("USD") < 0 && count(CH, /<input/g) > 0 && count(CH, /<input/g) === count(CH, /<input class="gc-field sdt-g-/g) + 1 && count(CH, /<input class="gc-field sdt-t-new" id="sdtNewTicker"/g) === 1, [count(CH, /<input/g), count(CH, /<input class="gc-field sdt-g-/g)]);
 t("the scan button reads \"Refresh / Scan Signals\" and the EOD date sits beside it (14 ธ.ค. 2569)", /<button[^>]*id="sdtScan"[^>]*>Refresh \/ Scan Signals<\/button>/.test(CH) && /ข้อมูลปิดตลาด \(EOD\)[^<]*<b>14 ธ\.ค\. 2569<\/b>/.test(CH), CH.slice(CH.indexOf("sdtScan") - 80, CH.indexOf("sdtScan") + 260));
 t("while scanning the button is disabled and says so", /<button[^>]*id="sdtScan"[^>]*disabled[^>]*>กำลังสแกน…<\/button>/.test(P.configHtml(CFG, { asOf: null, loading: true })));
 t("no EOD date yet → a dash, not \"undefined\"", /ข้อมูลปิดตลาด \(EOD\)[^<]*<b>—<\/b>/.test(P.configHtml(CFG, { asOf: null })) && P.configHtml(CFG, { asOf: null }).indexOf("undefined") < 0);
 
 console.log("== the grade editor (folded until opened) ==");
 var ED = CH.slice(CH.indexOf("<details"));
-t("the editor is a folded section — open only when asked", /<details class="sdt-editor" id="sdtEditor"><summary>จัดเกรดและเพดานน้ำหนัก<\/summary>/.test(ED) && /<details class="sdt-editor" id="sdtEditor" open>/.test(P.configHtml(CFG, { editorOpen: true })));
+t("the editor is a folded section — open only when asked", /<details class="sdt-editor" id="sdtEditor"><summary>จัดหุ้นที่ติดตาม เกรด น้ำหนักเป้า และช่วงโอเค<\/summary>/.test(ED) && /<details class="sdt-editor" id="sdtEditor" open>/.test(P.configHtml(CFG, { editorOpen: true })));
 t("one row per grade in priority order: its name, its cap and how many stocks it holds (A 15 · 4 ตัว / B 8 · 9 ตัว / C 5 · 6 ตัว)",
   count(ED, /class="sdt-ed-grade"/g) === 3 && /sdt-g-name" data-g="0"[^>]*value="A"/.test(ED) && /sdt-g-cap" data-g="0"[^>]*value="15"/.test(ED) && /sdt-g-name" data-g="1"[^>]*value="B"/.test(ED) && /sdt-g-cap" data-g="2"[^>]*value="5"/.test(ED) &&
   same((ED.match(/<span class="sdt-ed-n">[^<]*/g) || []).map(text), ["4 ตัว", "9 ตัว", "6 ตัว"]), ED.match(/<span class="sdt-ed-n">[^<]*/g));
 t("the top grade cannot move up, the bottom one cannot move down", /sdt-g-up" data-g="0"[^>]* disabled>/.test(ED) && !/sdt-g-up" data-g="1"[^>]* disabled>/.test(ED) && /sdt-g-down" data-g="2"[^>]* disabled>/.test(ED) && !/sdt-g-down" data-g="0"[^>]* disabled>/.test(ED));
 t("a grade that still holds stocks cannot be removed (all three here)", count(ED, /sdt-g-del" data-g="\d" disabled/g) === 3);
-t("19 stocks, each with a grade picker listing the three grades, its own selected", count(ED, /<select class="gc-field sdt-s-grade"/g) === 19 && count(ED, /<option /g) === 57 &&
+t("19 stocks, each with a grade picker listing the three grades, its own selected (+ the add-a-ticker grade picker: 3 more options)", count(ED, /<select class="gc-field sdt-s-grade"/g) === 19 && count(ED, /<option /g) === 57 + 3 &&
   /data-tk="PLTR"[^>]*>(?:<option[^>]*>[^<]*<\/option>)*<option class="sdt-gname" data-g="0" value="0" selected>A</.test(ED) && /data-tk="NVDA"[^>]*>(?:<option[^>]*>[^<]*<\/option>)*<option class="sdt-gname" data-g="2" value="2" selected>C</.test(ED), ED.slice(ED.indexOf("sdt-ed-stocks"), ED.indexOf("sdt-ed-stocks") + 400));
 t("add and reset buttons are there", /class="gc-btn sdt-g-add">\+ เพิ่มเกรด</.test(ED) && /sdt-g-reset">คืนค่าเริ่มต้นของ Model 7C/.test(ED));
 // Z sits in the middle and nobody is in it (stocks whose own grade is gone fall to the LAST grade, here A)
@@ -256,8 +303,9 @@ t("an empty grade says so (in the holdings card, where its stocks would stand �
 console.log("== summary cards ==");
 var RH = P.resultsHtml(RES, { filter: "ALL", locked: false });
 t("fixture: META SELL · PLTR HOLD 15% · SHOP BUY 15% · NVDA BUY 5% → invested 35% · cash 65%", RES.totals.investedPct === 35 && RES.totals.cashPct === 65 && RES.totals.counts.SELL === 1 && RES.totals.counts.BUY === 2 && RES.totals.counts.HOLD === 1 && RES.totals.counts.WAIT === 0 && RES.totals.counts.WATCH === 15, RES.totals);
-t("Total Invested in Stocks: 35% and $3,500", /Total Invested in Stocks[\s\S]{0,200}?35%[\s\S]{0,160}?\$3,500/.test(RH), RH.slice(0, 500));
-t("Cash / SGOV Reserve: 65% and $6,500", /Cash \/ SGOV Reserve[\s\S]{0,200}?65%[\s\S]{0,160}?\$6,500/.test(RH));
+t("Total Invested in Stocks (round six): the big number is NOW — META 15 + PLTR 15 as held (no weight entered: each at its target) = 30.0% · ฿3,000 — and a second line once today's signals are acted on: 35.0% · ฿3,500",
+  card(RH, "invested").pct === "30.0%" && card(RH, "invested").amt === "฿3,000" && card(RH, "invested").src === "ตอนนี้ · ตามที่ถือใน Current Holdings" && card(RH, "invested").after === "35.0%" && card(RH, "invested").afterAmt === "฿3,500", card(RH, "invested"));
+t("Cash / SGOV Reserve: now 70.0% · ฿7,000 · after today's signals 65.0% · ฿6,500", card(RH, "cash").pct === "70.0%" && card(RH, "cash").amt === "฿7,000" && card(RH, "cash").after === "65.0%" && card(RH, "cash").afterAmt === "฿6,500", card(RH, "cash"));
 t("action counts, in this order: BUY 2 · SELL 1 · REDUCE 0 · HOLD 1", /data-count="BUY">2</.test(RH) && /data-count="SELL">1</.test(RH) && /data-count="REDUCE">0</.test(RH) && /data-count="HOLD">1</.test(RH) &&
   same((RH.match(/data-count="[A-Z]+"/g) || []), ['data-count="BUY"', 'data-count="SELL"', 'data-count="REDUCE"', 'data-count="HOLD"']), RH.match(/data-count="[A-Z]+"/g));
 
@@ -282,39 +330,42 @@ t("the board does not follow the table's filter (still all 19 with the BUY filte
 
 console.log("== signals table ==");
 var head = RH.slice(RH.indexOf("<thead"), RH.indexOf("</thead>"));
-var COLS = ["Action", "Ticker", "Grade", "Close ($)", "EMA 12 vs 26", "vs SMA 200 (%)", "ROC 3M (%)", "Target Weight (%)", "Target Allocation ($)", "Est. Shares"];
+var COLS = ["Action", "Ticker", "Grade", "Close ($)", "EMA 12 vs 26", "vs SMA 200 (%)", "ROC 3M (%)", "Target Weight (%)", "Target Allocation (฿)", "Est. Shares"];
 t("columns in the spec's order", same((head.match(/<th(?: [^>]*)?>([^<]*)</g) || []).map(function (s) { return s.replace(/<th(?: [^>]*)?>/, "").replace(/<$/, ""); }), COLS), head);
 t("19 stock rows + the Cash / SGOV row", count(RH, /<tr class="sdt-row /g) === 20 && /<tr class="sdt-row sdt-cash"/.test(RH));
 t("SELL row is red, BUY green, HOLD blue — class and badge · a stock that fails a condition is plain and says ไม่ครบเงื่อนไข", /class="sdt-row sdt-sell"/.test(rowOf(RH, "META")) && /sdt-badge sdt-b-sell">SELL</.test(rowOf(RH, "META")) && /class="sdt-row sdt-buy"/.test(rowOf(RH, "SHOP")) && /sdt-b-buy">BUY</.test(rowOf(RH, "SHOP")) &&
   /class="sdt-row sdt-hold"/.test(rowOf(RH, "PLTR")) && /sdt-b-hold">HOLD</.test(rowOf(RH, "PLTR")) && /class="sdt-row sdt-watch"/.test(rowOf(RH, "AMZN")) && /sdt-b-watch">ไม่ครบเงื่อนไข</.test(rowOf(RH, "AMZN")));
 t("rows are grouped SELL → BUY → HOLD → the rest", RH.indexOf('data-ticker="META"') < RH.indexOf('data-ticker="SHOP"') && RH.indexOf('data-ticker="NVDA"') < RH.indexOf('data-ticker="PLTR"') && RH.indexOf('data-ticker="PLTR"') < RH.indexOf('data-ticker="AMZN"'));
 var shop = rowOf(RH, "SHOP");
-t("BUY row SHOP: grade A · close $676.00 · EMA 12 above 26 · vs SMA 200 +41.72% · ROC 3M +22.91% · 15% · $1,500 · 2.22 shares",
-  />A</.test(shop) && shop.indexOf("$676.00") >= 0 && /12 &gt; 26/.test(shop) && shop.indexOf("+41.72%") >= 0 && shop.indexOf("+22.91%") >= 0 && />15%</.test(shop) && shop.indexOf("$1,500") >= 0 && />2\.22</.test(shop), shop);
+t("BUY row SHOP: grade A · close $676.00 · EMA 12 above 26 · vs SMA 200 +41.72% · ROC 3M +22.91% · 15% · ฿1,500 · 2.22 shares",
+  />A</.test(shop) && shop.indexOf("$676.00") >= 0 && /12 &gt; 26/.test(shop) && shop.indexOf("+41.72%") >= 0 && shop.indexOf("+22.91%") >= 0 && />15%</.test(shop) && shop.indexOf("฿1,500") >= 0 && />2\.22</.test(shop), shop);
 var meta = rowOf(RH, "META");
-t("SELL row META: says why (Close ≤ SMA 200) and that all of it goes · target 0% · $0 · 0 shares", meta.indexOf("Close ≤ SMA 200 — ขายออกทั้งหมด") >= 0 && />0%</.test(meta) && meta.indexOf(">$0<") >= 0, meta);
+t("SELL row META: says why (Close ≤ SMA 200) and that all of it goes · target 0% · ฿0 · 0 shares", meta.indexOf("Close ≤ SMA 200 — ขายออกทั้งหมด") >= 0 && />0%</.test(meta) && meta.indexOf(">฿0<") >= 0, meta);
 t("…META's EMA 12 is below EMA 26 and its ROC 3M below 0 too — neither is what sells it, so neither is listed as a reason (the EMA column still shows 12 ≤ 26)",
   RES.rows.filter(function (r) { return r.ticker === "META"; })[0].roc63 < 0 && RES.rows.filter(function (r) { return r.ticker === "META"; })[0].emaBull === false && /12 ≤ 26/.test(meta) && meta.indexOf("EMA 12 ≤ EMA 26") < 0 && meta.indexOf("ROC 3M ≤ 0") < 0 && text(tileOf(RH, "META")).indexOf("ROC") < 0 && text(tileOf(RH, "META")).indexOf("EMA") < 0, meta);
 t("ไม่ครบเงื่อนไข row AMZN: says which rules fail · no target figures (—)", rowOf(RH, "AMZN").indexOf("EMA 12 ≤ EMA 26") >= 0 && rowOf(RH, "AMZN").indexOf("Close ≤ SMA 200") >= 0 && rowOf(RH, "AMZN").indexOf("ROC 3M ≤ 0") >= 0 && count(rowOf(RH, "AMZN"), />—</g) === 3, rowOf(RH, "AMZN"));
 t("SPCX (128 bars): ไม่ครบเงื่อนไข · says the history is too short for SMA 200", /ประวัติ 128 วันทำการ[^<]*SMA 200/.test(rowOf(RH, "SPCX")) && /sdt-b-watch">ไม่ครบเงื่อนไข</.test(rowOf(RH, "SPCX")), rowOf(RH, "SPCX"));
 t("CBRS (no data): the badge says ไม่มีข้อมูล — not \"conditions not met\" · every figure is —", /sdt-b-watch">ไม่มีข้อมูล</.test(rowOf(RH, "CBRS")) && rowOf(RH, "CBRS").indexOf("ไม่มีข้อมูลราคา") >= 0 && count(rowOf(RH, "CBRS"), />—</g) === 7, rowOf(RH, "CBRS"));
 t("NVDA (last close 10 ธ.ค.): the row shows its own date", /ราคาล่าสุด 10 ธ\.ค\./.test(rowOf(RH, "NVDA")), rowOf(RH, "NVDA"));
-t("Cash / SGOV row: 65% · $6,500", /65%[\s\S]*\$6,500/.test(RH.slice(RH.indexOf('<tr class="sdt-row sdt-cash"'))));
+t("Cash / SGOV row: 65% · ฿6,500", /65%[\s\S]*฿6,500/.test(RH.slice(RH.indexOf('<tr class="sdt-row sdt-cash"'))));
 t("a stock that passes but finds no cash: badge รอเงิน, its own row class, the reason, no target figures", /class="sdt-row sdt-wait"/.test(rowOf(FH, "HOOD")) && /sdt-b-wait">รอเงิน</.test(rowOf(FH, "HOOD")) && /ผ่านเงื่อนไข[^<]*เงินจัดสรรครบแล้ว/.test(rowOf(FH, "HOOD")) && count(rowOf(FH, "HOOD"), />—</g) === 3, rowOf(FH, "HOOD"));
 
 console.log("== the weight really held ==");
-t("no weight entered: the HOLD row counts the grade cap and says so (PLTR 15%)", />15%</.test(rowOf(RH, "PLTR")) && rowOf(RH, "PLTR").indexOf("ไม่ได้กรอกน้ำหนักที่ถือ — นับตามเพดานเกรด 15%") >= 0, rowOf(RH, "PLTR"));
+t("no weight entered: the HOLD row counts the grade's target and says so (PLTR 15%) — nothing is said about the OK band, the real weight is not known",
+  />15%</.test(rowOf(RH, "PLTR")) && rowOf(RH, "PLTR").indexOf("ไม่ได้กรอกน้ำหนักที่ถือ — นับตามน้ำหนักเป้า 15%") >= 0 && rowOf(RH, "PLTR").indexOf("ช่วงโอเค") < 0 && rowOf(RH, "PLTR").indexOf("sdt-above") < 0, rowOf(RH, "PLTR"));
 var RW = ST.scan({ series: world(holdSeries), holdings: ["META", "PLTR"], weights: { PLTR: 12, META: 30 }, capital: 10000, now: NOW });
 var RWH = P.resultsHtml(RW, { filter: "ALL" });
-t("PLTR really held at 12% (a HOLD that is not topped up): the row shows 12% · $1,200 · no \"cap assumed\" note · cash is 68% (100 − 12 − 15 − 5)", />12%</.test(rowOf(RWH, "PLTR")) && rowOf(RWH, "PLTR").indexOf("$1,200") >= 0 && rowOf(RWH, "PLTR").indexOf("นับตามเพดานเกรด") < 0 && /Cash \/ SGOV Reserve[\s\S]{0,200}?68%/.test(RWH) && text(tileOf(RWH, "PLTR")).indexOf("HOLD · 12%") >= 0, rowOf(RWH, "PLTR"));
+t("PLTR really held at 12% (a HOLD that is not topped up): the row shows 12% · ฿1,200 · no \"target assumed\" note · cash is 68% (100 − 12 − 15 − 5)", />12%</.test(rowOf(RWH, "PLTR")) && rowOf(RWH, "PLTR").indexOf("฿1,200") >= 0 && rowOf(RWH, "PLTR").indexOf("นับตามน้ำหนักเป้า") < 0 && afterCash(RWH) === "68%" && text(tileOf(RWH, "PLTR")).indexOf("HOLD · 12%") >= 0, rowOf(RWH, "PLTR"));
 t("META held at 30% and failing: SELL · target 0% · the row says what is held (ถืออยู่ 30%)", /sdt-b-sell">SELL</.test(rowOf(RWH, "META")) && rowOf(RWH, "META").indexOf("ถืออยู่ 30%") >= 0 && />0%</.test(rowOf(RWH, "META")), rowOf(RWH, "META"));
 var RO = ST.scan({ series: world(demoSeries), holdings: ["PLTR"], weights: { PLTR: 22 }, capital: 10000, now: NOW });
-t("held above the grade cap (22% against 15%): shown as held, with a note — never trimmed", />22%</.test(rowOf(P.resultsHtml(RO, { filter: "ALL" }), "PLTR")) && rowOf(P.resultsHtml(RO, { filter: "ALL" }), "PLTR").indexOf("ถือเกินเพดานเกรด 15%") >= 0);
+t("held above the OK band (22% against 10–15%): shown as held at 22%, with a note that it is above the band and that this is no sell signal — never trimmed",
+  />22%</.test(rowOf(P.resultsHtml(RO, { filter: "ALL" }), "PLTR")) && rowOf(P.resultsHtml(RO, { filter: "ALL" }), "PLTR").indexOf("<span>ถืออยู่ 22% เกินช่วงโอเค 10–15% — ไม่มีสัญญาณขาย</span>") >= 0 && /sdt-badge sdt-b-hold">HOLD</.test(rowOf(P.resultsHtml(RO, { filter: "ALL" }), "PLTR")) && rowIn(RO, "PLTR").weight === 22, rowOf(P.resultsHtml(RO, { filter: "ALL" }), "PLTR"));
 var RX = P.resultsHtml(ST.scan({ series: world(demoSeries), holdings: ["PLTR"], weights: { PLTR: 15 }, capital: 10000, now: NOW }), { filter: "ALL" });
-t("held at exactly the grade cap (15% against 15%): no note at all — neither \"over the cap\" nor \"cap assumed\" nor \"below the cap\"", />15%</.test(rowOf(RX, "PLTR")) && rowOf(RX, "PLTR").indexOf("ถือเกินเพดานเกรด") < 0 && rowOf(RX, "PLTR").indexOf("นับตามเพดานเกรด") < 0 && rowOf(RX, "PLTR").indexOf("ต่ำกว่าเพดานเกรด") < 0 && rowOf(RX, "PLTR").indexOf("sdt-note") < 0, rowOf(RX, "PLTR"));
+t("held at exactly the target (15%, the top of the band 10–15%): inside the band — said so, and nothing else (not \"above\", not \"target assumed\", not \"below\")",
+  />15%</.test(rowOf(RX, "PLTR")) && rowOf(RX, "PLTR").indexOf("<span>ถืออยู่ 15% อยู่ในช่วงโอเค 10–15%</span>") >= 0 && rowOf(RX, "PLTR").indexOf("เกินช่วงโอเค") < 0 && rowOf(RX, "PLTR").indexOf("นับตามน้ำหนักเป้า") < 0 && rowOf(RX, "PLTR").indexOf("ต่ำกว่าช่วงโอเค") < 0 && rowOf(RX, "PLTR").indexOf("sdt-above") < 0 && count(rowOf(RX, "PLTR"), /<span>/g) === 1, rowOf(RX, "PLTR"));
 var OV = ST.scan({ series: world(function () { return up(1); }), holdings: ["PLTR", "META"], weights: { PLTR: 70, META: 50 }, capital: 10000, now: NOW });
 var OVH = P.resultsHtml(OV, { filter: "ALL" });
-t("holdings adding up to 120%: a warning names the total and the 20% over · cash shows 0%", /class="sdt-warn sdt-over">[^<]*120%[^<]*เกิน 100% อยู่ 20%/.test(OVH) && /Cash \/ SGOV Reserve[\s\S]{0,200}?>0%</.test(OVH), OVH.slice(OVH.indexOf("sdt-over") - 30, OVH.indexOf("sdt-over") + 260));
+t("holdings adding up to 120%: a warning names the total and the 20% over · cash shows 0%", /class="sdt-warn sdt-over">[^<]*120%[^<]*เกิน 100% อยู่ 20%/.test(OVH) && card(OVH, "cash").pct === "0.0%" && afterCash(OVH) === "0%", OVH.slice(OVH.indexOf("sdt-over") - 30, OVH.indexOf("sdt-over") + 260));
 t("…and no such warning when the holdings fit", RH.indexOf("sdt-over") < 0 && RWH.indexOf("sdt-over") < 0);
 t("…nor when one holding is the whole portfolio: exactly 100% held is not \"over\"", P.resultsHtml(ST.scan({ series: world(function () { return up(1); }), holdings: ["PLTR"], weights: { PLTR: 100 }, capital: 10000, now: NOW }), { filter: "ALL" }).indexOf("sdt-over") < 0);
 t("…with no SELL / REDUCE among them the warning does not talk about one, and says there is no cash for an entry or a top-up", (function () { var w = /<p class="sdt-warn sdt-over">([^<]*)<\/p>/.exec(OVH)[1]; return w.indexOf("หลัง SELL") < 0 && w.indexOf("ไม่มีเงินเหลือให้ตัวใหม่หรือเติมกลับ") >= 0; })());
@@ -341,24 +392,25 @@ t("…a stock that is not held and did not load keeps its own badge (ไม่�
 t("…and the \"how it was judged\" line is for held stocks only: a stock that is not held has none — not the one that did not load (CBRS), not the one without SMA 200 (SPCX, which keeps its own \"ประวัติ 128 จาก 200 วัน\")",
   NH.indexOf("sdt-tile-why") < 0 && text(tileOf(NH, "CBRS")).indexOf("ยังตัดสินไม่ได้") < 0 && text(tileOf(NH, "SPCX")).indexOf("ประวัติ 128 จาก 200 วัน") >= 0 && text(tileOf(NH, "SPCX")).indexOf("สัญญาณไม่ครบ") < 0 && NH.indexOf("sdt-unjudged") < 0 && NH.indexOf("sdt-t-unjudged") < 0 && rowOf(NH, "SPCX").indexOf("ระบบยังไม่ตัดสิน") < 0 && rowOf(NH, "CBRS").indexOf("ระบบยังไม่ตัดสิน") < 0, [tileOf(NH, "CBRS"), tileOf(NH, "SPCX")]);
 
-console.log("== Scale Out 50%: EMA 12 ≤ EMA 26 above SMA 200 → REDUCE 50% (down to half the grade cap) ==");
+console.log("== Scale Out 50%: EMA 12 ≤ EMA 26 above SMA 200 → REDUCE 50% (down to half the grade's target weight) ==");
 function rowIn(res, tk) { return res.rows.filter(function (r) { return r.ticker === tk; })[0]; }
 var RR = ST.scan({ series: world(scaleSeries), holdings: ["META", "PLTR"], capital: 10000, now: NOW });
 var RRH = P.resultsHtml(RR, { filter: "ALL" }), red = rowOf(RRH, "META");
 t("fixture: META REDUCE to 7.5% · PLTR HOLD 15% · SHOP BUY 15% · NVDA BUY 5% → invested 42.5% · cash 57.5%", RR.totals.investedPct === 42.5 && RR.totals.cashPct === 57.5 && RR.totals.counts.REDUCE === 1 && RR.totals.counts.SELL === 0 && RR.totals.counts.BUY === 2 && RR.totals.counts.HOLD === 1, RR.totals);
-t("the cards follow: 42.5% · $4,250 invested · 57.5% · $5,750 cash · REDUCE 1 · SELL 0", /Total Invested in Stocks[\s\S]{0,200}?42\.5%[\s\S]{0,160}?\$4,250/.test(RRH) && /Cash \/ SGOV Reserve[\s\S]{0,200}?57\.5%[\s\S]{0,160}?\$5,750/.test(RRH) && /data-count="REDUCE">1</.test(RRH) && /data-count="SELL">0</.test(RRH));
-t("REDUCE row META (no weight entered): its own row class and badge (REDUCE 50%) · why (EMA 12 ≤ EMA 26) · the target — down to 7.5%, half the grade cap — with no \"from\": the 15% it is counted at is only assumed",
-  /class="sdt-row sdt-reduce"/.test(red) && /sdt-badge sdt-b-reduce">REDUCE 50%</.test(red) && red.indexOf("EMA 12 ≤ EMA 26") >= 0 && red.indexOf("<span>ลดให้เหลือ 7.5% (ครึ่งหนึ่งของเพดานเกรด 15%)</span>") >= 0 && red.indexOf("ลดจาก") < 0, red);
-t("…the target figures are what stays held: 7.5% · $750 · 2.52 shares at $298.00", />7\.5%</.test(red) && red.indexOf("$750") >= 0 && />2\.52</.test(red) && red.indexOf("$298.00") >= 0, red);
-t("…no weight was entered, so the row says the cap was assumed — and asks for the new weight once the half is sold", red.indexOf("ไม่ได้กรอกน้ำหนักที่ถือ — นับตามเพดานเกรด 15%") >= 0 && red.indexOf("ลดแล้วกรอกน้ำหนักใหม่ที่ Current Holdings") >= 0, red);
+t("the cards follow: now 30% held (META 15 + PLTR 15) → after today's signals 42.5% · ฿4,250 invested · 57.5% · ฿5,750 cash · REDUCE 1 · SELL 0", card(RRH, "invested").pct === "30.0%" && card(RRH, "invested").after === "42.5%" && card(RRH, "invested").afterAmt === "฿4,250" && card(RRH, "cash").after === "57.5%" && card(RRH, "cash").afterAmt === "฿5,750" && /data-count="REDUCE">1</.test(RRH) && /data-count="SELL">0</.test(RRH));
+t("REDUCE row META (no weight entered): its own row class and badge (REDUCE 50%) · why (EMA 12 ≤ EMA 26) · the target — down to 7.5%, half the grade's target weight — with no \"from\": the 15% it is counted at is only assumed",
+  /class="sdt-row sdt-reduce"/.test(red) && /sdt-badge sdt-b-reduce">REDUCE 50%</.test(red) && red.indexOf("EMA 12 ≤ EMA 26") >= 0 && red.indexOf("<span>ลดให้เหลือ 7.5% (ครึ่งหนึ่งของน้ำหนักเป้า 15%)</span>") >= 0 && red.indexOf("ลดจาก") < 0, red);
+t("…the target figures are what stays held: 7.5% · ฿750 · 2.52 shares at $298.00", />7\.5%</.test(red) && red.indexOf("฿750") >= 0 && />2\.52</.test(red) && red.indexOf("$298.00") >= 0, red);
+t("…no weight was entered, so the row says the target was assumed — and asks for the new weight once the half is sold", red.indexOf("ไม่ได้กรอกน้ำหนักที่ถือ — นับตามน้ำหนักเป้า 15%") >= 0 && red.indexOf("ลดแล้วกรอกน้ำหนักใหม่ที่ Current Holdings") >= 0, red);
 // the target columns are the whole position after acting — on a REDUCE the row must also say how much to SELL
-// …but with the weight only assumed, that amount is what it WOULD be at the full cap — said as such, never as a plain order
-t("…and how much to sell is given as what it would be at the full cap, not as an order: ถ้าถือเต็มเพดาน: ขายออก 7.5% ≈ $750 · 2.52 หุ้น (−$750 ÷ $298 — not the Est. Shares column read as an order by luck)",
-  red.indexOf("<span>ถ้าถือเต็มเพดาน: ขายออก 7.5% ≈ $750 · 2.52 หุ้น</span>") >= 0 && red.indexOf("<span>ขายออก") < 0, red);
+// …but with the weight only assumed, that amount is what it WOULD be at the full target — said as such, never as a plain order
+// (these scans pass no rate: the engine then counts the capital in the price's own unit — 750 ÷ 298 = 2.52)
+t("…and how much to sell is given as what it would be at the full target weight, not as an order: ถ้าถือเต็มน้ำหนักเป้า: ขายออก 7.5% ≈ ฿750 · 2.52 หุ้น (750 ÷ 298 — not the Est. Shares column read as an order by luck)",
+  red.indexOf("<span>ถ้าถือเต็มน้ำหนักเป้า: ขายออก 7.5% ≈ ฿750 · 2.52 หุ้น</span>") >= 0 && red.indexOf("<span>ขายออก") < 0, red);
 var redLocked = rowOf(P.resultsHtml(RR, { filter: "ALL", locked: true }), "META");
-t("…locked: the amount to sell hides its money and shares like the columns do (ขายออก 7.5% ≈ $XXX · XXX หุ้น) — no $750, no 2.52 anywhere in the row", redLocked.indexOf("ขายออก 7.5% ≈ $XXX · XXX หุ้น") >= 0 && redLocked.indexOf("$750") < 0 && redLocked.indexOf("2.52 หุ้น") < 0 && !/>2\.52</.test(redLocked), redLocked);
+t("…locked: the amount to sell hides its money and shares like the columns do (ขายออก 7.5% ≈ ฿XXX · XXX หุ้น) — no ฿750, no 2.52 anywhere in the row", redLocked.indexOf("ขายออก 7.5% ≈ ฿XXX · XXX หุ้น") >= 0 && redLocked.indexOf("฿750") < 0 && redLocked.indexOf("2.52 หุ้น") < 0 && !/>2\.52</.test(redLocked), redLocked);
 var redNoCap = rowOf(P.resultsHtml(ST.scan({ series: world(scaleSeries), holdings: ["META", "PLTR"], capital: null, now: NOW }), { filter: "ALL" }), "META");
-t("…no capital entered: the amount to sell is the weight alone (ขายออก 7.5%), nothing after it", /<span>ถ้าถือเต็มเพดาน: ขายออก 7\.5%<\/span>/.test(redNoCap), redNoCap);
+t("…no capital entered: the amount to sell is the weight alone (ขายออก 7.5%), nothing after it", /<span>ถ้าถือเต็มน้ำหนักเป้า: ขายออก 7\.5%<\/span>/.test(redNoCap), redNoCap);
 t("the table explains its target columns once: the whole position after acting — a REDUCE 50% / เติมกลับ row names the amount to trade under the ticker",
   /<p class="sdt-legend sdt-tnote">Target Weight · Target Allocation · Est\. Shares = ขนาดของทั้งสถานะหลังทำตามสัญญาณ[^<]*REDUCE 50%[^<]*เติมกลับ[^<]*ใต้ชื่อหุ้น<\/p>/.test(RRH), RRH.slice(RRH.indexOf("</table>"), RRH.indexOf("</table>") + 400));
 t("…ROC 3M below 0 is not a reason here either · \"Close ≤ SMA 200\" is not claimed (META is above it)", rowIn(RR, "META").roc63 < 0 && rowIn(RR, "META").vsSma200Pct > 0 && red.indexOf("ROC 3M ≤ 0") < 0 && red.indexOf("Close ≤ SMA 200") < 0, red);
@@ -371,25 +423,25 @@ t("filter: a REDUCE 50% button with its count, between SELL and BUY · pressed �
 t("…and with no REDUCE in the scan the empty table says so in the button's own words", /ไม่มีรายการ REDUCE 50%/.test(P.resultsHtml(RES, { filter: "REDUCE" })));
 function scaled(w) { var res = ST.scan({ series: world(scaleSeries), holdings: ["META", "PLTR"], weights: { META: w }, capital: 10000, now: NOW }), h = P.resultsHtml(res, { filter: "ALL" }); return { res: res, row: rowOf(h, "META"), tile: tileOf(h, "META") }; }
 var R30 = scaled(30), R75 = scaled(7.5), R3 = scaled(3);
-t("META really held at 30%: reduce from 30% to 7.5% — half the CAP, not half of what is held · no \"cap assumed\" note", R30.row.indexOf("ลดจาก 30% เหลือ 7.5%") >= 0 && R30.row.indexOf("นับตามเพดานเกรด") < 0 && />7\.5%</.test(R30.row) && text(R30.tile).indexOf("REDUCE 50% · 30% → 7.5%") >= 0, R30.row);
-t("…the weight being known, the amount to sell is a plain figure (ขายออก 22.5% ≈ $2,250 · 7.55 หุ้น) — nothing conditional about it", R30.row.indexOf("<span>ขายออก 22.5% ≈ $2,250 · 7.55 หุ้น</span>") >= 0 && R30.row.indexOf("ถ้าถือเต็มเพดาน") < 0, R30.row);
-t("META held at 7.5% (already half the cap): the signal is still REDUCE 50%, but there is nothing more to sell — the row says so, is marked done, and no longer asks to reduce",
-  /class="sdt-row sdt-reduce sdt-done"/.test(R75.row) && /sdt-b-reduce">REDUCE 50%</.test(R75.row) && R75.row.indexOf("ถืออยู่ 7.5% — ไม่เกินครึ่งหนึ่งของเพดานเกรด 15% แล้ว ไม่ต้องลดเพิ่ม") >= 0 && R75.row.indexOf("ลดจาก") < 0 && R75.row.indexOf("ลดแล้วกรอก") < 0 && />7\.5%</.test(R75.row), R75.row);
+t("META really held at 30%: reduce from 30% to 7.5% — half the TARGET, not half of what is held · no \"target assumed\" note", R30.row.indexOf("ลดจาก 30% เหลือ 7.5%") >= 0 && R30.row.indexOf("นับตามน้ำหนักเป้า") < 0 && />7\.5%</.test(R30.row) && text(R30.tile).indexOf("REDUCE 50% · 30% → 7.5%") >= 0, R30.row);
+t("…the weight being known, the amount to sell is a plain figure (ขายออก 22.5% ≈ ฿2,250 · 7.55 หุ้น) — nothing conditional about it", R30.row.indexOf("<span>ขายออก 22.5% ≈ ฿2,250 · 7.55 หุ้น</span>") >= 0 && R30.row.indexOf("ถ้าถือเต็มน้ำหนักเป้า") < 0, R30.row);
+t("META held at 7.5% (already half the target): the signal is still REDUCE 50%, but there is nothing more to sell — the row says so, is marked done, and no longer asks to reduce",
+  /class="sdt-row sdt-reduce sdt-done"/.test(R75.row) && /sdt-b-reduce">REDUCE 50%</.test(R75.row) && R75.row.indexOf("ถืออยู่ 7.5% — ไม่เกินครึ่งหนึ่งของน้ำหนักเป้า 15% แล้ว ไม่ต้องลดเพิ่ม") >= 0 && R75.row.indexOf("ลดจาก") < 0 && R75.row.indexOf("ลดแล้วกรอก") < 0 && />7\.5%</.test(R75.row), R75.row);
 t("…its tile too (REDUCE 50% · ถือ 7.5% · ไม่ต้องลดเพิ่ม), marked done · a REDUCE that still has to be done carries no such mark", /sdt-t-reduce sdt-t-done/.test(R75.tile) && text(R75.tile).indexOf("REDUCE 50% · ถือ 7.5% · ไม่ต้องลดเพิ่ม") >= 0 && red.indexOf("sdt-done") < 0 && tileOf(RRH, "META").indexOf("sdt-t-done") < 0, R75.tile);
-t("…with nothing to sell there is no amount to sell (7.5% and 3% alike) · a REDUCE from 30% sells 22.5% ≈ $2,250", R75.row.indexOf("ขายออก") < 0 && R3.row.indexOf("ขายออก") < 0 && R30.row.indexOf("ขายออก 22.5% ≈ $2,250 · 7.55 หุ้น") >= 0, R30.row);
-t("META held at 3% (below half the cap): keeps its 3% — a REDUCE never raises a weight · cash 62%", />3%</.test(R3.row) && R3.row.indexOf("ถืออยู่ 3% — ไม่เกินครึ่งหนึ่งของเพดานเกรด 15% แล้ว ไม่ต้องลดเพิ่ม") >= 0 && R3.res.totals.cashPct === 62, R3.row);
+t("…with nothing to sell there is no amount to sell (7.5% and 3% alike) · a REDUCE from 30% sells 22.5% ≈ ฿2,250", R75.row.indexOf("ขายออก") < 0 && R3.row.indexOf("ขายออก") < 0 && R30.row.indexOf("ขายออก 22.5% ≈ ฿2,250 · 7.55 หุ้น") >= 0, R30.row);
+t("META held at 3% (below half the target): keeps its 3% — a REDUCE never raises a weight · cash 62%", />3%</.test(R3.row) && R3.row.indexOf("ถืออยู่ 3% — ไม่เกินครึ่งหนึ่งของน้ำหนักเป้า 15% แล้ว ไม่ต้องลดเพิ่ม") >= 0 && R3.res.totals.cashPct === 62, R3.row);
 
-console.log("== Scale Out 50%: a HOLD below its grade cap is topped back up (เติมกลับ) ==");
+console.log("== Scale Out 50%: a HOLD below its grade's OK band is topped back up to the target (เติมกลับ) ==");
 var RT = ST.scan({ series: world(demoSeries), holdings: ["META", "PLTR"], weights: { PLTR: 7.5 }, capital: 10000, now: NOW });
 var RTH = P.resultsHtml(RT, { filter: "ALL" }), top = rowOf(RTH, "PLTR");
-t("PLTR held at 7.5% and meeting all three conditions: still HOLD — the badge adds เติมกลับ · target 15% · $1,500", /class="sdt-row sdt-hold sdt-topup"/.test(top) && /sdt-badge sdt-b-hold sdt-b-topup">HOLD · เติมกลับ</.test(top) && />15%</.test(top) && top.indexOf("$1,500") >= 0, top);
-t("…the row says from what to what, and asks for the new weight afterwards · no \"cap assumed\" note", top.indexOf("เติมกลับจาก 7.5% เป็น 15%") >= 0 && top.indexOf("เติมแล้วกรอกน้ำหนักใหม่ที่ Current Holdings") >= 0 && top.indexOf("นับตามเพดานเกรด") < 0, top);
-// target 15% = $1,500 is the whole position: what to BUY is the 7.5% that is missing
+t("PLTR held at 7.5% and meeting all three conditions: still HOLD — the badge adds เติมกลับ · target 15% · ฿1,500", /class="sdt-row sdt-hold sdt-topup"/.test(top) && /sdt-badge sdt-b-hold sdt-b-topup">HOLD · เติมกลับ</.test(top) && />15%</.test(top) && top.indexOf("฿1,500") >= 0, top);
+t("…the row says from what to what and why (below the OK band 10–15%), and asks for the new weight afterwards · no \"target assumed\" note", top.indexOf("<span>เติมกลับจาก 7.5% เป็น 15% (ต่ำกว่าช่วงโอเค 10–15%)</span>") >= 0 && top.indexOf("เติมแล้วกรอกน้ำหนักใหม่ที่ Current Holdings") >= 0 && top.indexOf("นับตามน้ำหนักเป้า") < 0, top);
+// target 15% = ฿1,500 is the whole position: what to BUY is the 7.5% that is missing
 var topSh = (Math.round(750 / rowIn(RT, "PLTR").close * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
-t("…and how much to buy: ซื้อเพิ่ม 7.5% ≈ $750 · " + topSh + " หุ้น — half of the Target Allocation, not all of it", top.indexOf("ซื้อเพิ่ม 7.5% ≈ $750 · " + topSh + " หุ้น") >= 0 && rowIn(RT, "PLTR").allocation === 1500, top);
-t("…locked: ซื้อเพิ่ม 7.5% ≈ $XXX · XXX หุ้น", rowOf(P.resultsHtml(RT, { filter: "ALL", locked: true }), "PLTR").indexOf("ซื้อเพิ่ม 7.5% ≈ $XXX · XXX หุ้น") >= 0 && rowOf(P.resultsHtml(RT, { filter: "ALL", locked: true }), "PLTR").indexOf("$750") < 0, rowOf(P.resultsHtml(RT, { filter: "ALL", locked: true }), "PLTR"));
+t("…and how much to buy: ซื้อเพิ่ม 7.5% ≈ ฿750 · " + topSh + " หุ้น — half of the Target Allocation, not all of it", top.indexOf("ซื้อเพิ่ม 7.5% ≈ ฿750 · " + topSh + " หุ้น") >= 0 && rowIn(RT, "PLTR").allocation === 1500, top);
+t("…locked: ซื้อเพิ่ม 7.5% ≈ ฿XXX · XXX หุ้น", rowOf(P.resultsHtml(RT, { filter: "ALL", locked: true }), "PLTR").indexOf("ซื้อเพิ่ม 7.5% ≈ ฿XXX · XXX หุ้น") >= 0 && rowOf(P.resultsHtml(RT, { filter: "ALL", locked: true }), "PLTR").indexOf("฿750") < 0, rowOf(P.resultsHtml(RT, { filter: "ALL", locked: true }), "PLTR"));
 t("a BUY row has no such note (its target columns are the order) · neither has a plain HOLD or a SELL", rowOf(RTH, "SHOP").indexOf("ซื้อเพิ่ม") < 0 && /sdt-b-buy">BUY</.test(rowOf(RTH, "SHOP")) && rowOf(RH, "PLTR").indexOf("ซื้อเพิ่ม") < 0 && rowOf(RH, "META").indexOf("ขายออก 1") < 0 && /sdt-b-sell">SELL</.test(rowOf(RH, "META")), [rowOf(RTH, "SHOP"), rowOf(RH, "META")]);
-t("…it is counted as HOLD, not as BUY (BUY 2 · HOLD 1) · invested 35% · cash 65%", /data-count="BUY">2</.test(RTH) && /data-count="HOLD">1</.test(RTH) && RT.totals.investedPct === 35 && /Cash \/ SGOV Reserve[\s\S]{0,200}?65%/.test(RTH), RT.totals);
+t("…it is counted as HOLD, not as BUY (BUY 2 · HOLD 1) · invested 35% · cash 65%", /data-count="BUY">2</.test(RTH) && /data-count="HOLD">1</.test(RTH) && RT.totals.investedPct === 35 && afterCash(RTH) === "65%", RT.totals);
 t("…its tile shows the move (HOLD · เติมกลับ 7.5% → 15%) and is marked as a top-up", /sdt-t-hold sdt-t-topup/.test(tileOf(RTH, "PLTR")) && text(tileOf(RTH, "PLTR")).indexOf("HOLD · เติมกลับ 7.5% → 15%") >= 0 && groupOf(RTH, "held").indexOf('data-board="PLTR"') > 0, tileOf(RTH, "PLTR"));
 t("a HOLD that is not topped up keeps the plain badge and tile (the demo's PLTR, no weight entered)", /sdt-badge sdt-b-hold">HOLD</.test(rowOf(RH, "PLTR")) && rowOf(RH, "PLTR").indexOf("sdt-topup") < 0 && tileOf(RH, "PLTR").indexOf("sdt-t-topup") < 0 && rowOf(RH, "PLTR").indexOf("เติมกลับ") < 0);
 // only PLTR and META are healthy · META's weight decides how much cash PLTR's top-up finds
@@ -398,13 +450,13 @@ function tops(wm, fn) {
   return { res: res, html: h, row: rowOf(h, "PLTR"), tile: tileOf(h, "PLTR") };
 }
 var TP = tops(90), TN = tops(92.5), TR = tops(50, BULL_ROC_NEG), TS = tops(50, SHORT_UP);
-t("only 2.5% cash left: the amount to buy is that 2.5% ≈ $250", TP.row.indexOf("ซื้อเพิ่ม 2.5% ≈ $250 · ") >= 0, TP.row);
-t("only 2.5% cash left: topped up from 7.5% to 10% — the row says the cash ran short of the cap", TP.row.indexOf("เติมกลับจาก 7.5% เป็น 10%") >= 0 && TP.row.indexOf("ได้น้ำหนักเท่าที่เงินเหลือ (เพดาน 15%)") >= 0 && />10%</.test(TP.row) && /sdt-b-topup/.test(TP.row), TP.row);
-t("no cash left: plain HOLD at 7.5% — the row says it passes for a top-up but the cash is used up · the tile says it waits for cash",
-  /sdt-badge sdt-b-hold">HOLD</.test(TN.row) && TN.row.indexOf("sdt-topup") < 0 && />7\.5%</.test(TN.row) && TN.row.indexOf("ถืออยู่ 7.5% ต่ำกว่าเพดานเกรด 15% · ผ่านเงื่อนไขเติมกลับ แต่เงินจัดสรรครบแล้ว") >= 0 && text(TN.tile).indexOf("HOLD · 7.5% · รอเงินเติมกลับ") >= 0, [TN.row, TN.tile]);
-t("ROC 3M below 0 (EMA and SMA 200 fine): HOLD stays 7.5% and the row names the missing condition", /sdt-badge sdt-b-hold">HOLD</.test(TR.row) && />7\.5%</.test(TR.row) && TR.row.indexOf("ถืออยู่ 7.5% ต่ำกว่าเพดานเกรด 15% · ยังไม่เติมกลับ — ROC 3M ≤ 0") >= 0 && text(TR.tile).indexOf("HOLD · 7.5%") >= 0 && text(TR.tile).indexOf("เติมกลับ") < 0, [TR.row, TR.tile]);
-t("no SMA 200 yet: HOLD stays 7.5% — not judged, so never topped up · the row says the signals are not complete, with no second line about the top-up",
-  />7\.5%</.test(TS.row) && /sdt-b-hold">HOLD · สัญญาณไม่ครบ</.test(TS.row) && TS.row.indexOf("สัญญาณไม่ครบ ระบบยังไม่ตัดสิน — คงน้ำหนักที่ถือไว้") >= 0 && TS.row.indexOf("เติมกลับ") < 0 && TS.row.indexOf("ROC 3M ≤ 0") < 0 && TS.row.indexOf("ต่ำกว่าเพดานเกรด") < 0, TS.row);
+t("only 2.5% cash left: the amount to buy is that 2.5% ≈ ฿250", TP.row.indexOf("ซื้อเพิ่ม 2.5% ≈ ฿250 · ") >= 0, TP.row);
+t("only 2.5% cash left: topped up from 7.5% to 10% — the row says the cash ran short of the target", TP.row.indexOf("เติมกลับจาก 7.5% เป็น 10%") >= 0 && TP.row.indexOf("ได้น้ำหนักเท่าที่เงินเหลือ (เป้า 15%)") >= 0 && />10%</.test(TP.row) && /sdt-b-topup/.test(TP.row), TP.row);
+t("no cash left: plain HOLD at 7.5% — the row says it is below the OK band and passes for a top-up but the cash is used up · the tile says it waits for cash",
+  /sdt-badge sdt-b-hold">HOLD</.test(TN.row) && TN.row.indexOf("sdt-topup") < 0 && />7\.5%</.test(TN.row) && TN.row.indexOf("<span>ถืออยู่ 7.5% ต่ำกว่าช่วงโอเค 10–15% · ผ่านเงื่อนไขเติมกลับ แต่เงินจัดสรรครบแล้ว</span>") >= 0 && text(TN.tile).indexOf("HOLD · 7.5% · รอเงินเติมกลับ") >= 0, [TN.row, TN.tile]);
+t("ROC 3M below 0 (EMA and SMA 200 fine): HOLD stays 7.5% and the row names the missing condition · the tile says where the weight stands (below the band)", /sdt-badge sdt-b-hold">HOLD</.test(TR.row) && />7\.5%</.test(TR.row) && TR.row.indexOf("<span>ถืออยู่ 7.5% ต่ำกว่าช่วงโอเค 10–15% · ยังไม่เติมกลับ — ROC 3M ≤ 0</span>") >= 0 && text(TR.tile).indexOf("HOLD · 7.5% · ต่ำกว่าช่วง 10–15%") >= 0 && text(TR.tile).indexOf("เติมกลับ") < 0, [TR.row, TR.tile]);
+t("no SMA 200 yet: HOLD stays 7.5% — not judged, so never topped up · the row says the signals are not complete and where the weight stands (below the band), with nothing about a top-up or about ROC: no condition was judged",
+  />7\.5%</.test(TS.row) && /sdt-b-hold">HOLD · สัญญาณไม่ครบ</.test(TS.row) && TS.row.indexOf("สัญญาณไม่ครบ ระบบยังไม่ตัดสิน — คงน้ำหนักที่ถือไว้") >= 0 && TS.row.indexOf("<span>ถืออยู่ 7.5% ต่ำกว่าช่วงโอเค 10–15%</span>") >= 0 && TS.row.indexOf("เติมกลับ") < 0 && TS.row.indexOf("ROC 3M ≤ 0") < 0, TS.row);
 // XXX is held (50%) and did not load · YYY is held at 20% and passes: its top-up takes the 30% that is left — which XXX
 // (same grade, held too, below its cap) would have been offered first
 var TWO = [{ ticker: "XXX", grade: "A", cap: 60 }, { ticker: "YYY", grade: "A", cap: 60 }];
@@ -442,13 +494,15 @@ t("filter with no rows → one line saying there is none, in the filter's own wo
 
 console.log("== Privacy Lock: the user's money is masked, market data is not ==");
 var LH = P.resultsHtml(RES, { filter: "ALL", locked: true });
-t("locked: no dollar amounts of the portfolio ($3,500 · $1,500 · $6,500 gone) → $XXX · share counts → XXX", LH.indexOf("$3,500") < 0 && LH.indexOf("$1,500") < 0 && LH.indexOf("$6,500") < 0 && LH.indexOf("$XXX") >= 0 && />XXX</.test(rowOf(LH, "SHOP")) && !/>2\.22</.test(LH));
-t("locked: prices, percentages and signals stay (close $676.00 · 15% · BUY)", rowOf(LH, "SHOP").indexOf("$676.00") >= 0 && />15%</.test(rowOf(LH, "SHOP")) && /sdt-b-buy">BUY</.test(rowOf(LH, "SHOP")) && /35%/.test(LH));
+t("locked: no amount of the portfolio's money (฿3,500 · ฿1,500 · ฿6,500 gone) → ฿XXX · share counts → XXX", LH.indexOf("฿3,500") < 0 && LH.indexOf("฿1,500") < 0 && LH.indexOf("฿6,500") < 0 && LH.indexOf("฿XXX") >= 0 && />XXX</.test(rowOf(LH, "SHOP")) && !/>2\.22</.test(LH));
+t("locked: prices, percentages and signals stay (close $676.00 · 15% · BUY)", rowOf(LH, "SHOP").indexOf("$676.00") >= 0 && />15%</.test(rowOf(LH, "SHOP")) && /sdt-b-buy">BUY</.test(rowOf(LH, "SHOP")) && card(LH, "invested").pct === "30.0%" && card(LH, "invested").after === "35.0%" && card(LH, "invested").amt === "฿XXX" && card(LH, "invested").afterAmt === "฿XXX");
 var LC = P.configHtml(CFGW, { asOf: RES.asOf, locked: true });
-t("locked: the capital field is blank with a placeholder (10000 not in the HTML)", /<input[^>]*id="sdtCapital"[^>]*value=""/.test(LC) && /placeholder="ล็อกอยู่ — ใส่ค่าใหม่ได้"/.test(LC) && LC.indexOf("10000") < 0, LC.slice(0, 300));
-t("no ฿ anywhere · no title attribute carrying money", (RH + CH + LH).indexOf("฿") < 0 && !/title="[^"]*\$/.test(RH + CH));
+t("locked: the config card is the same as unlocked — it holds no money (the capital field is on the holdings card now)", LC === CH && LC.indexOf("10000") < 0 && LC.indexOf("฿") < 0);
+t("no title / aria-label attribute carries money (฿ or $) — the Privacy Lock cannot mask an attribute", !/(?:title|aria-label)="[^"]*[฿$]/.test(RH + CH + LH + RRH + RTH));
 var nocap = ST.scan({ series: world(demoSeries), holdings: ["META", "PLTR"], capital: null, now: NOW });
-t("no valid capital → percentages only, dollar cells show — and a hint asks for the capital", /กรอกเงินทุน/.test(P.resultsHtml(nocap, { filter: "ALL", capitalInvalid: true })) && P.resultsHtml(nocap, { filter: "ALL", capitalInvalid: true }).indexOf("$NaN") < 0 && P.resultsHtml(nocap, { filter: "ALL", capitalInvalid: true }).indexOf("null") < 0);
+var NCH = P.resultsHtml(nocap, { filter: "ALL", noMoney: "manual" });
+t("no capital → percentages only, the money cells show — and a line asks for the capital in baht, at Current Holdings", /<p class="sdt-warn">กรอกเงินทุนทั้งพอร์ต \(บาท\) ที่ Current Holdings/.test(NCH) && !/฿[\dX]/.test(NCH) && NCH.indexOf("NaN") < 0 && NCH.indexOf("null") < 0 && NCH.indexOf("undefined") < 0 && card(NCH, "invested").pct === "30.0%" && card(NCH, "invested").amt === "—" && card(NCH, "invested").after === "35.0%" && card(NCH, "invested").afterAmt === null, card(NCH, "invested"));
+t("…and with a capital there is no such line, whatever the view says", P.resultsHtml(RES, { filter: "ALL", noMoney: "manual" }).indexOf("กรอกเงินทุน") < 0 && RH.indexOf("กรอกเงินทุน") < 0);
 
 console.log("== Current Holdings: its own card · two sources ==");
 // AI Portfolio Manager's two answers. Portfolio Value 8,000,000 = held 6,000,000 + cash 2,000,000:
@@ -463,8 +517,10 @@ var PM_ROWS = [pmRow("META", 1500000), pmRow("PLTR", 900000), pmRow("QQQM", 3000
 var PM_OK = { holdings: PM_ROWS, portfolio: pmDoc(2000000) };
 var PMX = A.ctx.SystemTradingPM;
 var PV = PMX.viewOf(PM_ROWS, pmDoc(2000000), { now: NOW });
-function pmState(view, at) { return { state: "ok", view: view, at: at === undefined ? "14:32" : at }; }
-var CFGM = P.cleanConfig({ capital: 10000, holdings: ["META", "PLTR"], weights: { PLTR: 12 }, source: "manual" });
+// `at` = when it was read (ms, round six) — by default 14:32 on the test's day, in this computer's time zone
+var AT_1432 = (function () { var d = new Date(NOW); return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 14, 32).getTime(); })();
+function pmState(view, at) { return { state: "ok", view: view, at: at === undefined ? AT_1432 : at }; }
+var CFGM = P.cleanConfig({ capitalThb: 250000, holdings: ["META", "PLTR"], weights: { PLTR: 12 }, source: "manual" });
 t("config: the source of the holdings is stored — \"manual\" when chosen, AI Portfolio Manager (\"pm\") for anything else", CFGM.source === "manual" && P.cleanConfig({ source: "pm" }).source === "pm" && P.cleanConfig({ source: "x" }).source === "pm" && P.cleanConfig({ source: 5 }).source === "pm" && P.cleanConfig(null).source === "pm");
 var HM = P.holdingsHtml(CFGM, {});
 t("the holdings are a card of their own, no longer inside the config card", /^<section class="gc-card gc-neutral sdt-card sdt-holdings"/.test(HM) && CH.indexOf("sdt-holdings") < 0 && CH.indexOf("sdt-tk") < 0 && CH.indexOf("Current Holdings") < 0, HM.slice(0, 200));
@@ -472,16 +528,18 @@ t("two source buttons, the chosen one pressed: จาก AI Portfolio Manager ·
 // ---- source: manual (what the page did before)
 t("กรอกเอง: 19 holding toggles, each a button with its ticker and pressed state", count(HM, /<button type="button" class="sdt-tk"/g) === 19 && ALL.every(function (tk) { return HM.indexOf('data-tk="' + tk + '" aria-pressed=') >= 0; }) &&
   /data-tk="META" aria-pressed="true"/.test(HM) && /data-tk="PLTR" aria-pressed="true"/.test(HM) && /data-tk="SHOP" aria-pressed="false"/.test(HM) && count(HM, /class="sdt-tk" data-tk="[A-Z]+" aria-pressed="true"/g) === 2 && />2<\/b> ตัว/.test(HM));
-t("กรอกเอง: toggles are grouped by grade with the cap written out (A 15% · B 8% · C 5%)", /Grade A · สูงสุด 15% ต่อตัว/.test(text(HM)) && /Grade B · สูงสุด 8% ต่อตัว/.test(text(HM)) && /Grade C · สูงสุด 5% ต่อตัว/.test(text(HM)) &&
+t("กรอกเอง: toggles are grouped by grade with the target written out (A 15% · B 8% · C 5%)", /Grade A · เป้า 15% ต่อตัว/.test(text(HM)) && /Grade B · เป้า 8% ต่อตัว/.test(text(HM)) && /Grade C · เป้า 5% ต่อตัว/.test(text(HM)) &&
   HM.indexOf('data-g="0">A<') < HM.indexOf('data-tk="SPCX"') && HM.indexOf('data-tk="SHOP"') < HM.indexOf('data-g="1">B<') && HM.indexOf('data-g="2">C<') < HM.indexOf('data-tk="HOOD"'), text(HM).slice(0, 300));
 function wl(html, tk) { var m = new RegExp('<label class="sdt-wl" data-tk="' + tk + '"( hidden)?><input[^>]*>').exec(html); return m ? m[0] : ""; }
 t("กรอกเอง: every stock has a weight field · only the held ones show it (META, PLTR) · the rest are hidden", count(HM, /<input class="gc-field sdt-w"/g) === 19 && wl(HM, "PLTR").indexOf(" hidden") < 0 && wl(HM, "META").indexOf(" hidden") < 0 && wl(HM, "SHOP").indexOf(" hidden") > 0 && count(HM, /<label class="sdt-wl" data-tk="[A-Z]+" hidden>/g) === 17);
-t("กรอกเอง: PLTR's field holds the 12 that was entered · META's is blank and shows its grade cap (15) as the placeholder · each is labelled", /value="12"/.test(wl(HM, "PLTR")) && /value=""/.test(wl(HM, "META")) && /placeholder="15"/.test(wl(HM, "META")) && /placeholder="5"/.test(wl(HM, "NVDA")) && /aria-label="น้ำหนักที่ถือจริงของ PLTR เป็นเปอร์เซ็นต์"/.test(wl(HM, "PLTR")), [wl(HM, "PLTR"), wl(HM, "META")]);
+t("กรอกเอง: PLTR's field holds the 12 that was entered · META's is blank and shows its grade's target (15) as the placeholder · each is labelled", /value="12"/.test(wl(HM, "PLTR")) && /value=""/.test(wl(HM, "META")) && /placeholder="15"/.test(wl(HM, "META")) && /placeholder="5"/.test(wl(HM, "NVDA")) && /aria-label="น้ำหนักที่ถือจริงของ PLTR เป็นเปอร์เซ็นต์"/.test(wl(HM, "PLTR")), [wl(HM, "PLTR"), wl(HM, "META")]);
 t("กรอกเอง: nothing of AI Portfolio Manager is shown or claimed (no PM note, no outside line, no error) — whatever the PM read says", HM.indexOf("sdt-pm-") < 0 && HM.indexOf("sdt-warn") < 0 && P.holdingsHtml(CFGM, { pm: pmState(PV) }) === HM && P.holdingsHtml(CFGM, { pm: { state: "error", error: "x" } }) === HM);
-t("กรอกเอง: the same under the Privacy Lock — weights are percentages and stay (PLTR 12)", P.holdingsHtml(CFGM, { locked: true }) === HM && /value="12"/.test(wl(HM, "PLTR")));
-t("กรอกเอง: the card says how to use it — tap to choose · the field is the weight really held, blank = the grade cap", /แตะเพื่อเลือกหุ้นที่ถืออยู่/.test(HM) && /ช่องข้างชื่อ = น้ำหนักที่ถือจริง \(% ของพอร์ต\) · เว้นว่างได้ ระบบจะนับตามเพดานของเกรด/.test(HM));
+function noCapField(h) { return h.replace(/<label class="sdt-field sdt-cap-f">[\s\S]*?<\/label>/, ""); }
+t("กรอกเอง under the Privacy Lock: only the capital field differs (blank — 250000 is not in the page) · the weights are percentages and stay (PLTR 12)",
+  noCapField(P.holdingsHtml(CFGM, { locked: true })) === noCapField(HM) && noCapField(HM) !== HM && P.holdingsHtml(CFGM, { locked: true }) !== HM && P.holdingsHtml(CFGM, { locked: true }).indexOf("250000") < 0 && HM.indexOf('value="250000"') > 0 && /value="12"/.test(wl(P.holdingsHtml(CFGM, { locked: true }), "PLTR")));
+t("กรอกเอง: the card says how to use it — tap to choose · the field is the weight really held, blank = the grade's target", /แตะเพื่อเลือกหุ้นที่ถืออยู่/.test(HM) && /ช่องข้างชื่อ = น้ำหนักที่ถือจริง \(% ของพอร์ต\) · เว้นว่างได้ ระบบจะนับตามน้ำหนักเป้าของเกรด/.test(HM));
 // ---- source: AI Portfolio Manager, read
-var CFGP = P.cleanConfig({ capital: 10000, holdings: ["SHOP"], weights: { SHOP: 3 } });   // what was typed by hand is NOT what shows
+var CFGP = P.cleanConfig({ capitalThb: 250000, holdings: ["SHOP"], weights: { SHOP: 3 } });   // what was typed by hand is NOT what shows
 var HP = P.holdingsHtml(CFGP, { pm: pmState(PV) });
 function chip(html, tk) { var m = new RegExp('<span class="sdt-tk sdt-tk-pm" data-tk="' + tk + '" data-held="(true|false)">(.*?)</span></span>').exec(html); return m ? { held: m[1] === "true", text: text(m[2]) } : null; }
 t("จาก AI Portfolio Manager: the stocks PM holds are marked held with PM's weight — META 18.75% · PLTR 11.25% · count 2", chip(HP, "META").held && chip(HP, "META").text === "META 18.75%" && chip(HP, "PLTR").text === "PLTR 11.25%" && />2<\/b> ตัว/.test(HP) && /data-src="pm" aria-pressed="true"/.test(HP), [chip(HP, "META"), chip(HP, "PLTR")]);
@@ -491,8 +549,8 @@ t("…it says where the numbers come from, with a link to that page, when they w
   /หุ้นที่ถือและน้ำหนักดึงจาก <a href="\/portfolio-manager">AI Portfolio Manager<\/a>/.test(HP) && /<span class="sdt-pm-at"> · อ่านเมื่อ 14:32 น\.<\/span>/.test(HP) && /น้ำหนัก = มูลค่าที่ถือ ÷ \(หุ้นต่างประเทศที่ถือ \+ เงินสดรอซื้อ\)/.test(text(HP)) && /หน้านี้อ่านอย่างเดียว/.test(text(HP)), text(HP).slice(0, 400));
 t("…what PM holds outside the watchlist is named with its weight, and said to be neither a signal nor cash: QQQM 37.5%", /<p class="sdt-pm-out">[^<]*<b>QQQM<\/b> 37\.5%/.test(HP) && /ไม่มีสัญญาณในหน้านี้/.test(text(HP)) && /ไม่นับเป็นเงินสด/.test(text(HP)) && HP.slice(HP.indexOf("sdt-pm-out")).indexOf("SGOV") !== HP.slice(HP.indexOf("sdt-pm-out")).indexOf("QQQM"), HP.slice(HP.indexOf("sdt-pm-out"), HP.indexOf("sdt-pm-out") + 300));
 t("…PM's cash and SGOV (the model's own cash): เงินสดรอซื้อ 25% · SGOV 7.5% นับเป็นเงินสด", /<p class="sdt-pm-cash">[^<]*เงินสดรอซื้อ[^<]*<b>25%<\/b>[^<]*SGOV 7\.5% นับเป็นเงินสด/.test(HP) && !/<p class="sdt-pm-out">[^<]*(?:<b>[A-Z]+<\/b>[^<]*)*<b>SGOV<\/b>/.test(HP), HP.slice(HP.indexOf("sdt-pm-cash"), HP.indexOf("sdt-pm-cash") + 200));
-t("…no money anywhere in the card: percentages only (no ฿, no $, none of the amounts)", HP.indexOf("฿") < 0 && HP.indexOf("$") < 0 && !/1500000|1,500,000|8000000|2000000|2,000,000/.test(HP));
-t("…the same under the Privacy Lock — percentages are not the user's money (AI Portfolio Manager shows them locked too)", P.holdingsHtml(CFGP, { pm: pmState(PV), locked: true }) === HP);
+t("…one amount of money in the card and no other: the Portfolio Value the amounts are sized from (฿8,000,000) — no $, no holding's value, not the capital typed by hand", count(HP, /฿/g) === 1 && HP.indexOf("<b>฿8,000,000</b>") > 0 && HP.indexOf("$") < 0 && !/1500000|1,500,000|2000000|2,000,000|250000|250,000/.test(HP));
+t("…under the Privacy Lock that one amount reads ฿XXX and nothing else changes — percentages are not the user's money (AI Portfolio Manager shows them locked too)", P.holdingsHtml(CFGP, { pm: pmState(PV), locked: true }) === HP.split("฿8,000,000").join("฿XXX") && P.holdingsHtml(CFGP, { pm: pmState(PV), locked: true }).indexOf("8,000,000") < 0);
 var HE = P.holdingsHtml(CFGP, { pm: pmState(PMX.viewOf(PM_ROWS, pmDoc(null), { now: NOW })) });
 t("no cash entered on the PM page: the weights stand on the Quarterly Editor's total (META 20%) and the card says which base it used", chip(HE, "META").text === "META 20%" && /มูลค่าหุ้นต่างประเทศใน Quarterly Editor/.test(text(HE)) && /เงินสดรอซื้อ[^<]*<b>20%<\/b>/.test(HE), text(HE).slice(0, 400));
 var HS2 = P.holdingsHtml(CFGP, { pm: pmState(PMX.viewOf(PM_ROWS, null, { now: NOW })) });
@@ -531,32 +589,64 @@ console.log("== results when the holdings come from AI Portfolio Manager ==");
 var SPL = PMX.splitOf(PV, ALL);
 var RPM = ST.scan({ series: world(scaleSeries), holdings: SPL.holdings, weights: SPL.weights, outside: SPL.outsidePct, capital: 10000, now: NOW });
 var RPH = P.resultsHtml(RPM, { filter: "ALL", pm: true, outside: SPL.outside });
-t("fixture: META 18.75% REDUCE → 7.5% · PLTR 11.25% topped up → 15% · outside 37.5% · SHOP 15 + NVDA 5 → invested 42.5% · cash 20%",
-  rowIn2(RPM, "META").action === "REDUCE" && rowIn2(RPM, "META").weight === 7.5 && rowIn2(RPM, "PLTR").weight === 15 && RPM.totals.outsidePct === 37.5 && RPM.totals.investedPct === 42.5 && RPM.totals.cashPct === 20, RPM.totals);
+t("fixture: META 18.75% REDUCE → 7.5% · PLTR 11.25% inside its band (10–15) → a plain HOLD, not topped up · outside 37.5% · SHOP 15 + NVDA 5 → invested 38.75% · cash 23.75%",
+  rowIn2(RPM, "META").action === "REDUCE" && rowIn2(RPM, "META").weight === 7.5 && rowIn2(RPM, "PLTR").weight === 11.25 && rowIn2(RPM, "PLTR").band === "in" && RPM.totals.outsidePct === 37.5 && RPM.totals.investedPct === 38.75 && RPM.totals.cashPct === 23.75, RPM.totals);
 function rowIn2(res, tk) { return res.rows.filter(function (r) { return r.ticker === tk; })[0]; }
-t("the hints point at AI Portfolio Manager, not at a field that is not there: ลดแล้วแก้มูลค่าที่หน้า AI Portfolio Manager · เติมแล้วแก้มูลค่าที่หน้า AI Portfolio Manager",
-  rowOf(RPH, "META").indexOf("ลดแล้วแก้มูลค่าที่หน้า AI Portfolio Manager") >= 0 && rowOf(RPH, "PLTR").indexOf("เติมแล้วแก้มูลค่าที่หน้า AI Portfolio Manager") >= 0 && RPH.indexOf("กรอกน้ำหนักใหม่ที่ Current Holdings") < 0, [rowOf(RPH, "META"), rowOf(RPH, "PLTR")]);
-t("…the weights are PM's, to two decimals: ลดจาก 18.75% เหลือ 7.5% · ขายออก 11.25% ≈ $1,125 · เติมกลับจาก 11.25% เป็น 15% · ซื้อเพิ่ม 3.75% ≈ $375", rowOf(RPH, "META").indexOf("ลดจาก 18.75% เหลือ 7.5%") >= 0 && rowOf(RPH, "META").indexOf("ขายออก 11.25% ≈ $1,125") >= 0 && rowOf(RPH, "PLTR").indexOf("เติมกลับจาก 11.25% เป็น 15%") >= 0 && rowOf(RPH, "PLTR").indexOf("ซื้อเพิ่ม 3.75% ≈ $375") >= 0, rowOf(RPH, "META"));
-t("the stocks held outside the watchlist have a row of their own above the cash row: นอกระบบ · QQQM 37.5% · 37.5% · $3,750 — so the Target Weight column adds up to 100",
-  /<tr class="sdt-row sdt-outside">/.test(RPH) && RPH.indexOf('<tr class="sdt-row sdt-outside">') < RPH.indexOf('<tr class="sdt-row sdt-cash"') && /sdt-b-watch">นอกระบบ</.test(outsideRow(RPH)) && outsideRow(RPH).indexOf("QQQM 37.5%") >= 0 && />37\.5%</.test(outsideRow(RPH)) && outsideRow(RPH).indexOf("$3,750") >= 0 && outsideRow(RPH).indexOf("ไม่มีสัญญาณ") >= 0, outsideRow(RPH));
+// the same portfolio with PLTR at 0.6M (7.5%, below its band) and the cash at 2.3M — Portfolio Value still 8,000,000
+var SPL75 = PMX.splitOf(PMX.viewOf([pmRow("META", 1500000), pmRow("PLTR", 600000), pmRow("QQQM", 3000000), pmRow("SGOV", 600000)], pmDoc(2300000), { now: NOW }), ALL);
+var RPH75 = P.resultsHtml(ST.scan({ series: world(scaleSeries), holdings: SPL75.holdings, weights: SPL75.weights, outside: SPL75.outsidePct, capital: 10000, now: NOW }), { filter: "ALL", pm: true, outside: SPL75.outside });
+t("the hints point at AI Portfolio Manager, not at a field that is not there: ลดแล้วแก้มูลค่าที่หน้า AI Portfolio Manager · เติมแล้วแก้มูลค่าที่หน้า AI Portfolio Manager (PLTR at 7.5% in PM, below its band)",
+  rowOf(RPH, "META").indexOf("ลดแล้วแก้มูลค่าที่หน้า AI Portfolio Manager") >= 0 && SPL75.weights.PLTR === 7.5 && rowOf(RPH75, "PLTR").indexOf("เติมกลับจาก 7.5% เป็น 15% (ต่ำกว่าช่วงโอเค 10–15%)") >= 0 && rowOf(RPH75, "PLTR").indexOf("เติมแล้วแก้มูลค่าที่หน้า AI Portfolio Manager") >= 0 && (RPH + RPH75).indexOf("กรอกน้ำหนักใหม่ที่ Current Holdings") < 0, [rowOf(RPH, "META"), rowOf(RPH75, "PLTR")]);
+t("…the weights are PM's, to two decimals: ลดจาก 18.75% เหลือ 7.5% · ขายออก 11.25% ≈ ฿1,125 · PLTR ถืออยู่ 11.25% อยู่ในช่วงโอเค 10–15% (nothing to buy)", rowOf(RPH, "META").indexOf("ลดจาก 18.75% เหลือ 7.5%") >= 0 && rowOf(RPH, "META").indexOf("ขายออก 11.25% ≈ ฿1,125") >= 0 && rowOf(RPH, "PLTR").indexOf("<span>ถืออยู่ 11.25% อยู่ในช่วงโอเค 10–15%</span>") >= 0 && rowOf(RPH, "PLTR").indexOf("เติมกลับ") < 0 && rowOf(RPH, "PLTR").indexOf("ซื้อเพิ่ม") < 0 && sigOf(RPH, "PLTR") === "", [rowOf(RPH, "META"), rowOf(RPH, "PLTR")]);
+t("the stocks held outside the watchlist have a row of their own above the cash row: นอกระบบ · QQQM 37.5% · 37.5% · ฿3,750 — so the Target Weight column adds up to 100",
+  /<tr class="sdt-row sdt-outside">/.test(RPH) && RPH.indexOf('<tr class="sdt-row sdt-outside">') < RPH.indexOf('<tr class="sdt-row sdt-cash"') && /sdt-b-watch">นอกระบบ</.test(outsideRow(RPH)) && outsideRow(RPH).indexOf("QQQM 37.5%") >= 0 && />37\.5%</.test(outsideRow(RPH)) && outsideRow(RPH).indexOf("฿3,750") >= 0 && outsideRow(RPH).indexOf("ไม่มีสัญญาณ") >= 0, outsideRow(RPH));
 function outsideRow(html) { var i = html.indexOf('<tr class="sdt-row sdt-outside">'); return i < 0 ? "" : html.slice(i, html.indexOf("</tr>", i)); }
-t("…locked: its money is masked like every other row's ($XXX, no $3,750)", outsideRow(P.resultsHtml(RPM, { filter: "ALL", pm: true, outside: SPL.outside, locked: true })).indexOf("$XXX") >= 0 && P.resultsHtml(RPM, { filter: "ALL", pm: true, outside: SPL.outside, locked: true }).indexOf("$3,750") < 0);
+t("…locked: its money is masked like every other row's (฿XXX, no ฿3,750)", outsideRow(P.resultsHtml(RPM, { filter: "ALL", pm: true, outside: SPL.outside, locked: true })).indexOf("฿XXX") >= 0 && P.resultsHtml(RPM, { filter: "ALL", pm: true, outside: SPL.outside, locked: true }).indexOf("฿3,750") < 0);
 t("…it is not a stock row: gone under any filter, and never counted in ทั้งหมด (still 19)", outsideRow(P.resultsHtml(RPM, { filter: "BUY", pm: true, outside: SPL.outside })) === "" && /data-filter="ALL" aria-pressed="true">ทั้งหมด <b>19<\/b>/.test(RPH));
-t("…and the invested card says it beside the model's own 42.5%: + นอก watchlist 37.5% · cash card 20% · $2,000", /Total Invested in Stocks[\s\S]{0,260}?42\.5%[\s\S]{0,200}?<span class="sdt-sum-out">\+ นอก watchlist 37\.5%<\/span>/.test(RPH) && /Cash \/ SGOV Reserve[\s\S]{0,200}?20%[\s\S]{0,160}?\$2,000/.test(RPH), RPH.slice(RPH.indexOf("Total Invested"), RPH.indexOf("Total Invested") + 400));
+// round six — the user: "ข้อมูลการลงทุน ให้ sync จากหน้า AI Portfolio เลย จำนวนเงินควรเท่ากัน ทั้งส่วนของการลงทุน และเงินสด".
+// Sized as the live page sizes it: from PM's Portfolio Value (฿8,000,000), with PM's own figures for the cards.
+var RPM8 = ST.scan({ series: world(scaleSeries), holdings: SPL.holdings, weights: SPL.weights, outside: SPL.outsidePct, capital: PV.baseValue, now: NOW });
+var FIG8 = P.figuresOf(RPM8, PV), RPH8 = P.resultsHtml(RPM8, { filter: "ALL", pm: true, outside: SPL.outside, figures: FIG8 });
+t("round six: the cards are AI Portfolio Manager's own figures — invested 75.0% · ฿6,000,000 (QQQM and SGOV are invested there, so here too) · cash 25.0% · ฿2,000,000 (the cash entered there) — and say so",
+  PV.baseValue === 8000000 && card(RPH8, "invested").pct === "75.0%" && card(RPH8, "invested").amt === "฿6,000,000" && card(RPH8, "cash").pct === "25.0%" && card(RPH8, "cash").amt === "฿2,000,000" &&
+  card(RPH8, "invested").src === "ตอนนี้ · ตรงกับหน้า AI Portfolio Manager" && card(RPH8, "cash").src === "ตอนนี้ · ตรงกับหน้า AI Portfolio Manager", [card(RPH8, "invested"), card(RPH8, "cash")]);
+t("…after today's signals: + SHOP 15% + NVDA 5% − META's 11.25% = 8.75% more invested → 83.8% · ฿6,700,000 · cash 16.3% · ฿1,300,000 (the table's own cash row still says the model's 23.75%, SGOV included)",
+  card(RPH8, "invested").after === "83.8%" && card(RPH8, "invested").afterAmt === "฿6,700,000" && card(RPH8, "cash").after === "16.3%" && card(RPH8, "cash").afterAmt === "฿1,300,000" && FIG8.after.investedPct === 83.75 && FIG8.after.cashPct === 16.25 && RPM8.totals.cashPct === 23.75, FIG8);
+// independent review, round six: PM counts SGOV as invested, the model spends it as cash — buys beyond PM's cash are paid
+// out of SGOV, which is invested on both sides, so they move nothing between the two cards
+t("…when the buys need more than PM's cash, the rest comes out of SGOV: never above 100% invested, never below 0% cash (META 1.5M · PLTR 0.9M · QQQM 3M · SGOV 2.2M · cash 0.4M → now 95.0% · 5.0%, after 100.0% · ฿8,000,000 · 0.0% · ฿0)",
+  (function () {
+    var v = PMX.viewOf([pmRow("META", 1500000), pmRow("PLTR", 900000), pmRow("QQQM", 3000000), pmRow("SGOV", 2200000)], pmDoc(400000), { now: NOW }), sp = PMX.splitOf(v, ALL);
+    var r = ST.scan({ series: world(scaleSeries), holdings: sp.holdings, weights: sp.weights, outside: sp.outsidePct, capital: v.baseValue, now: NOW }), f = P.figuresOf(r, v);
+    var h = P.resultsHtml(r, { filter: "ALL", pm: true, outside: sp.outside, figures: f });
+    return v.cashPct === 5 && card(h, "invested").pct === "95.0%" && card(h, "cash").pct === "5.0%" && f.after.investedPct === 100 && f.after.cashPct === 0 &&
+      card(h, "invested").after === "100.0%" && card(h, "invested").afterAmt === "฿8,000,000" && card(h, "cash").after === "0.0%" && card(h, "cash").afterAmt === "฿0";
+  })(), (function () { var v = PMX.viewOf([pmRow("META", 1500000), pmRow("PLTR", 900000), pmRow("QQQM", 3000000), pmRow("SGOV", 2200000)], pmDoc(400000), { now: NOW }), sp = PMX.splitOf(v, ALL);
+    return P.figuresOf(ST.scan({ series: world(scaleSeries), holdings: sp.holdings, weights: sp.weights, outside: sp.outsidePct, capital: v.baseValue, now: NOW }), v); })());
+t("…under the Privacy Lock all four amounts read ฿XXX — the percentages stay", (function () { var h = P.resultsHtml(RPM8,{ filter: "ALL", pm: true, outside: SPL.outside, figures: FIG8, locked: true }); return card(h, "invested").amt === "฿XXX" && card(h, "cash").afterAmt === "฿XXX" && card(h, "cash").pct === "25.0%" && h.indexOf("6,000,000") < 0 && h.indexOf("1,300,000") < 0; })());
+t("…a held stock PM has no value for is left out of the 'after' line (what it would trade is not in PM's figures) · no cash total in PM → the cards say so, no 'after' line",
+  (function () {
+    var v = PMX.viewOf([pmRow("META", 1500000), pmRow("PLTR", 0)], pmDoc(500000), { now: NOW }), sp = PMX.splitOf(v, ALL);
+    var r = ST.scan({ series: world(scaleSeries), holdings: sp.holdings, weights: sp.weights, outside: sp.outsidePct, capital: v.baseValue, now: NOW }), f = P.figuresOf(r, v);
+    var nv = PMX.viewOf([pmRow("META", 1500000)], null, { now: NOW }), nf = P.figuresOf(ST.scan({ series: world(scaleSeries), holdings: ["META"], weights: {}, capital: null, now: NOW }), nv);
+    var nh = P.resultsHtml(ST.scan({ series: world(scaleSeries), holdings: ["META"], weights: {}, capital: null, now: NOW }), { filter: "ALL", pm: true, figures: nf });
+    var pltr = r.rows.filter(function (x) { return x.ticker === "PLTR"; })[0];
+    return pltr.held && pltr.heldWeight == null && f.now.cashPct === 25 && nf.now === null && nf.changed === false && card(nh, "invested").pct === "—" && /ยังไม่มีเงินสดหรือมูลค่ารวมให้คิด/.test(card(nh, "cash").src) && card(nh, "cash").after === null;
+  })());
 t("nothing outside → no such row, no such line (the demo)", RH.indexOf("sdt-outside") < 0 && RH.indexOf("sdt-sum-out") < 0 && RH.indexOf("นอก watchlist") < 0);
 var RNV = ST.scan({ series: world(scaleSeries), holdings: ["META", "PLTR"], capital: 10000, now: NOW });
-t("a stock PM holds with no value: the row says the cap was assumed because PM has no value — not \"ไม่ได้กรอก\"", rowOf(P.resultsHtml(RNV, { filter: "ALL", pm: true }), "META").indexOf("ไม่มีมูลค่าใน AI Portfolio Manager — นับตามเพดานเกรด 15%") >= 0 && P.resultsHtml(RNV, { filter: "ALL", pm: true }).indexOf("ไม่ได้กรอกน้ำหนักที่ถือ") < 0 &&
-  rowOf(P.resultsHtml(RNV, { filter: "ALL" }), "META").indexOf("ไม่ได้กรอกน้ำหนักที่ถือ — นับตามเพดานเกรด 15%") >= 0, rowOf(P.resultsHtml(RNV, { filter: "ALL", pm: true }), "META"));
+t("a stock PM holds with no value: the row says the target was assumed because PM has no value — not \"ไม่ได้กรอก\"", rowOf(P.resultsHtml(RNV, { filter: "ALL", pm: true }), "META").indexOf("ไม่มีมูลค่าใน AI Portfolio Manager — นับตามน้ำหนักเป้า 15%") >= 0 && P.resultsHtml(RNV, { filter: "ALL", pm: true }).indexOf("ไม่ได้กรอกน้ำหนักที่ถือ") < 0 &&
+  rowOf(P.resultsHtml(RNV, { filter: "ALL" }), "META").indexOf("ไม่ได้กรอกน้ำหนักที่ถือ — นับตามน้ำหนักเป้า 15%") >= 0, rowOf(P.resultsHtml(RNV, { filter: "ALL", pm: true }), "META"));
 t("nothing of the watchlist held in PM: the board's ถืออยู่ group says that (not \"ยังไม่ได้เลือกหุ้นที่ถือ\")", /ไม่มีหุ้นใน watchlist ที่ถืออยู่ใน AI Portfolio Manager/.test(groupOf(P.resultsHtml(full, { filter: "ALL", pm: true }), "held")) && /ยังไม่ได้เลือกหุ้นที่ถือ/.test(groupOf(FH, "held")));
 var OVP = ST.scan({ series: world(function () { return up(1); }), holdings: ["PLTR", "META"], weights: { PLTR: 50, META: 30 }, outside: 37.5, capital: 10000, now: NOW });
 var ovp = /<p class="sdt-warn sdt-over">([^<]*)<\/p>/.exec(P.resultsHtml(OVP, { filter: "ALL", pm: true, outside: SPL.outside }));
 t("held 80% + outside 37.5% = 117.5%: the warning counts both, says how much of it is outside the watchlist, and points at AI Portfolio Manager",
-  !!ovp && ovp[1].indexOf("น้ำหนักของหุ้นที่ถือรวมกัน 117.5% (รวมหุ้นนอก watchlist 37.5%) — เกิน 100% อยู่ 17.5%") >= 0 && ovp[1].indexOf("ตรวจมูลค่าที่หน้า AI Portfolio Manager (ตัวที่ไม่มีมูลค่าถูกนับตามเพดานเกรด)") >= 0 && ovp[1].indexOf("Current Holdings") < 0 && ovp[1].indexOf("ไม่มีเงินเหลือให้ตัวใหม่หรือเติมกลับ") >= 0, ovp && ovp[1]);
+  !!ovp && ovp[1].indexOf("น้ำหนักของหุ้นที่ถือรวมกัน 117.5% (รวมหุ้นนอก watchlist 37.5%) — เกิน 100% อยู่ 17.5%") >= 0 && ovp[1].indexOf("ตรวจมูลค่าที่หน้า AI Portfolio Manager (ตัวที่ไม่มีมูลค่าถูกนับตามน้ำหนักเป้าของเกรด)") >= 0 && ovp[1].indexOf("Current Holdings") < 0 && ovp[1].indexOf("ไม่มีเงินเหลือให้ตัวใหม่หรือเติมกลับ") >= 0, ovp && ovp[1]);
 // six stocks of equal value and no cash on the PM page: 16.666…% each, exactly 100% together
 var SPL6 = PMX.splitOf(PMX.viewOf(["SPCX", "PLTR", "META", "SHOP", "AMZN", "LLY"].map(function (tk) { return pmRow(tk, 1000000); }), pmDoc(0), { now: NOW }), ALL);
 var R6 = ST.scan({ series: world(function () { return up(1); }), holdings: SPL6.holdings, weights: SPL6.weights, outside: SPL6.outsidePct, capital: 10000, now: NOW });
 t("PM weights that are exactly 100% together (six equal stocks, cash 0) raise no \"over 100%\" warning — the fractions are rounded together, not to 100.02%",
-  SPL6.holdings.length === 6 && R6.totals.heldPct === 100 && R6.totals.overPct === 0 && P.resultsHtml(R6, { filter: "ALL", pm: true, outside: SPL6.outside }).indexOf("sdt-over") < 0 && /Total Invested in Stocks[\s\S]{0,200}?>100%</.test(P.resultsHtml(R6, { filter: "ALL", pm: true, outside: SPL6.outside })), R6.totals);
+  SPL6.holdings.length === 6 && R6.totals.heldPct === 100 && R6.totals.overPct === 0 && P.resultsHtml(R6, { filter: "ALL", pm: true, outside: SPL6.outside }).indexOf("sdt-over") < 0 && card(P.resultsHtml(R6, { filter: "ALL", pm: true, outside: SPL6.outside }), "invested").pct === "100.0%" && card(P.resultsHtml(R6, { filter: "ALL", pm: true, outside: SPL6.outside }), "invested").after === null, R6.totals);
 
 console.log("== the buy / sell signals, large, above everything else ==");
 function sigOf(html, tk) { var i = html.indexOf('data-signal="' + tk + '"'); if (i < 0) return ""; return html.slice(html.lastIndexOf("<div", i), html.indexOf("</div>", i)); }
@@ -567,18 +657,18 @@ t("two sides with their counts — ขาย / ลด 1 (META) · ซื้อ /
 t("SELL (no weight known): the action's own badge, the ticker, its grade, why (Close ≤ SMA 200) and \"all that is held\" — no invented amount",
   /sdt-sig sdt-sig-sell"/.test(sigOf(RH, "META")) && /sdt-badge sdt-b-sell">SELL</.test(sigOf(RH, "META")) && /<b class="sdt-sig-tk">META<\/b>/.test(sigOf(RH, "META")) && /<span class="sdt-sig-amt">ขายทั้งหมดที่ถืออยู่<\/span>/.test(sigOf(RH, "META")) && /<span class="sdt-sig-why">Close ≤ SMA 200<\/span>/.test(sigOf(RH, "META")) && text(sigOf(RH, "META")).indexOf("15%") < 0, sigOf(RH, "META"));
 var metaClose = rowIn2(RW, "META").close;
-t("SELL with the weight known (30%): ขายทั้งหมด 30% ≈ $3,000 · shares at its close", sigOf(RWH, "META").indexOf("ขายทั้งหมด 30% ≈ $3,000 · " + (Math.round(3000 / metaClose * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " หุ้น") >= 0, sigOf(RWH, "META"));
-t("BUY: ซื้อ 15% ≈ $1,500 · 2.22 หุ้น · why: all three conditions met", /sdt-sig sdt-sig-buy"/.test(sigOf(RH, "SHOP")) && /sdt-badge sdt-b-buy">BUY</.test(sigOf(RH, "SHOP")) && sigOf(RH, "SHOP").indexOf("ซื้อ 15% ≈ $1,500 · 2.22 หุ้น") >= 0 && /<span class="sdt-sig-why">ผ่านครบ 3 เงื่อนไข<\/span>/.test(sigOf(RH, "SHOP")) && sigOf(RH, "NVDA").indexOf("ซื้อ 5% ≈ $500 · 1.29 หุ้น") >= 0, sigOf(RH, "SHOP"));
-t("REDUCE 50% still to do, the weight known (PM's 18.75%): on the sell side, with how much to sell and what stays — ขายออก 11.25% ≈ $1,125 · 3.78 หุ้น → เหลือ 7.5%",
-  sideOf(RPH, "sell").indexOf('data-signal="META"') > 0 && /sdt-sig sdt-sig-reduce"/.test(sigOf(RPH, "META")) && /sdt-b-reduce">REDUCE 50%</.test(sigOf(RPH, "META")) && sigOf(RPH, "META").indexOf('<span class="sdt-sig-amt">ขายออก 11.25% ≈ $1,125 · 3.78 หุ้น → เหลือ 7.5%</span>') >= 0 && sigOf(RPH, "META").indexOf("EMA 12 ≤ EMA 26") >= 0, sigOf(RPH, "META"));
+t("SELL with the weight known (30%): ขายทั้งหมด 30% ≈ ฿3,000 · shares at its close", sigOf(RWH, "META").indexOf("ขายทั้งหมด 30% ≈ ฿3,000 · " + (Math.round(3000 / metaClose * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " หุ้น") >= 0, sigOf(RWH, "META"));
+t("BUY: ซื้อ 15% ≈ ฿1,500 · 2.22 หุ้น · why: all three conditions met", /sdt-sig sdt-sig-buy"/.test(sigOf(RH, "SHOP")) && /sdt-badge sdt-b-buy">BUY</.test(sigOf(RH, "SHOP")) && sigOf(RH, "SHOP").indexOf("ซื้อ 15% ≈ ฿1,500 · 2.22 หุ้น") >= 0 && /<span class="sdt-sig-why">ผ่านครบ 3 เงื่อนไข<\/span>/.test(sigOf(RH, "SHOP")) && sigOf(RH, "NVDA").indexOf("ซื้อ 5% ≈ ฿500 · 1.29 หุ้น") >= 0, sigOf(RH, "SHOP"));
+t("REDUCE 50% still to do, the weight known (PM's 18.75%): on the sell side, with how much to sell and what stays — ขายออก 11.25% ≈ ฿1,125 · 3.78 หุ้น → เหลือ 7.5%",
+  sideOf(RPH, "sell").indexOf('data-signal="META"') > 0 && /sdt-sig sdt-sig-reduce"/.test(sigOf(RPH, "META")) && /sdt-b-reduce">REDUCE 50%</.test(sigOf(RPH, "META")) && sigOf(RPH, "META").indexOf('<span class="sdt-sig-amt">ขายออก 11.25% ≈ ฿1,125 · 3.78 หุ้น → เหลือ 7.5%</span>') >= 0 && sigOf(RPH, "META").indexOf("EMA 12 ≤ EMA 26") >= 0, sigOf(RPH, "META"));
 t("REDUCE 50% still to do, the weight NOT known (left blank): the block gives the target — ลดให้เหลือ 7.5% — and no sell order of its own making (a SELL in the same state says \"all that is held\", not an amount)",
   sideOf(RRH, "sell").indexOf('data-signal="META"') > 0 && /sdt-sig sdt-sig-reduce"/.test(sigOf(RRH, "META")) && sigOf(RRH, "META").indexOf('<span class="sdt-sig-amt">ลดให้เหลือ 7.5%</span>') >= 0 && sigOf(RRH, "META").indexOf('sdt-sig-amt">ขายออก') < 0 && sigOf(RRH, "META").indexOf("EMA 12 ≤ EMA 26") >= 0, sigOf(RRH, "META"));
 var R75H = P.resultsHtml(R75.res, { filter: "ALL" });
 t("a REDUCE 50% with nothing left to sell is not a signal to act on: not in the block — the sell side says there is none", sigOf(R75H, "META") === "" && /ขาย \/ ลด <b>0<\/b>/.test(sideOf(R75H, "sell")) && /<p class="sdt-sig-none">ไม่มีสัญญาณขาย<\/p>/.test(sideOf(R75H, "sell")) && /sdt-b-reduce">REDUCE 50%</.test(rowOf(R75H, "META")), sideOf(R75H, "sell"));
-t("เติมกลับ: on the buy side, listed BEFORE the new entries (the held stock gets the cash first) — ซื้อเพิ่ม 7.5% ≈ $750 · " + topSh + " หุ้น → เป็น 15%",
-  /sdt-sig sdt-sig-topup"/.test(sigOf(RTH, "PLTR")) && /sdt-b-hold sdt-b-topup">เติมกลับ</.test(sigOf(RTH, "PLTR")) && sigOf(RTH, "PLTR").indexOf("ซื้อเพิ่ม 7.5% ≈ $750 · " + topSh + " หุ้น → เป็น 15%") >= 0 && sideOf(RTH, "buy").indexOf('data-signal="PLTR"') < sideOf(RTH, "buy").indexOf('data-signal="SHOP"') && /ซื้อ \/ เติม <b>3<\/b>/.test(sideOf(RTH, "buy")), sigOf(RTH, "PLTR"));
+t("เติมกลับ: on the buy side, listed BEFORE the new entries (the held stock gets the cash first) — ซื้อเพิ่ม 7.5% ≈ ฿750 · " + topSh + " หุ้น → เป็น 15%",
+  /sdt-sig sdt-sig-topup"/.test(sigOf(RTH, "PLTR")) && /sdt-b-hold sdt-b-topup">เติมกลับ</.test(sigOf(RTH, "PLTR")) && sigOf(RTH, "PLTR").indexOf("ซื้อเพิ่ม 7.5% ≈ ฿750 · " + topSh + " หุ้น → เป็น 15%") >= 0 && sideOf(RTH, "buy").indexOf('data-signal="PLTR"') < sideOf(RTH, "buy").indexOf('data-signal="SHOP"') && /ซื้อ \/ เติม <b>3<\/b>/.test(sideOf(RTH, "buy")), sigOf(RTH, "PLTR"));
 t("a plain HOLD is no signal: PLTR (HOLD 15%) is not in the block", sigOf(RH, "PLTR") === "" && heroOf(RH).indexOf("PLTR") < 0);
-t("a BUY / top-up cut short by the cash says so (VRT-style partial): ได้เท่าที่เงินเหลือ", sigOf(TP.html, "PLTR").indexOf("ซื้อเพิ่ม 2.5% ≈ $250") >= 0 && sigOf(TP.html, "PLTR").indexOf("ได้เท่าที่เงินเหลือ") >= 0, sigOf(TP.html, "PLTR"));
+t("a BUY / top-up cut short by the cash says so (VRT-style partial): ได้เท่าที่เงินเหลือ", sigOf(TP.html, "PLTR").indexOf("ซื้อเพิ่ม 2.5% ≈ ฿250") >= 0 && sigOf(TP.html, "PLTR").indexOf("ได้เท่าที่เงินเหลือ") >= 0, sigOf(TP.html, "PLTR"));
 t("an unconfirmed BUY is flagged in the block too (ยังไม่ยืนยัน) and looks different · a confirmed one is not", /sdt-sig sdt-sig-buy sdt-sig-unc"/.test(sigOf(UH, "TSLA")) && /<span class="sdt-sig-flag">ยังไม่ยืนยัน<\/span>/.test(sigOf(UH, "TSLA")) && sigOf(UH, "META").indexOf("sdt-sig-unc") < 0 && sigOf(UH, "META").indexOf("ยังไม่ยืนยัน") < 0, sigOf(UH, "TSLA"));
 t("stocks that pass but found no cash are named under the buy side, apart from the signals: 10 of them in the all-rising world — and a held one waiting for its top-up says (เติมกลับ)",
   /<p class="sdt-sig-wait">ผ่านครบ 3 เงื่อนไข แต่เงินจัดสรรครบแล้ว:/.test(sideOf(FH, "buy")) && count(sideOf(FH, "buy").slice(sideOf(FH, "buy").indexOf("sdt-sig-wait")), /<b>[A-Z]+<\/b>/g) === 10 && /ซื้อ \/ เติม <b>9<\/b>/.test(sideOf(FH, "buy")) &&
@@ -587,25 +677,27 @@ var QH = P.resultsHtml(noSell, { filter: "ALL" });
 t("no signal at all: one calm line instead of two empty columns — ไม่มีสัญญาณซื้อหรือขาย", /sdt-signals sdt-sig-quiet"/.test(QH) && /<p class="sdt-sig-calm"><b>ไม่มีสัญญาณซื้อหรือขาย<\/b>/.test(heroOf(QH)) && heroOf(QH).indexOf("data-side=") < 0 && heroOf(QH).indexOf("data-signal=") < 0 && /sdt-signals sdt-sig-on"/.test(RH), heroOf(QH));
 t("…a day with only stocks waiting for cash is still quiet, and names them", (function () { var h = heroOf(TN.html); return /sdt-sig-quiet/.test(TN.html.slice(0, 120)) && /sdt-sig-wait/.test(h) && h.indexOf("PLTR") > 0; })(), heroOf(TN.html));
 var LHero = heroOf(LH);
-t("locked: the block keeps the signals and the percentages, and masks the money and the shares (ซื้อ 15% ≈ $XXX · XXX หุ้น)", sigOf(LH, "SHOP").indexOf("ซื้อ 15% ≈ $XXX · XXX หุ้น") >= 0 && LHero.indexOf("$1,500") < 0 && LHero.indexOf("2.22") < 0 && /sdt-b-buy">BUY</.test(sigOf(LH, "SHOP")), sigOf(LH, "SHOP"));
-t("no capital: the weight alone (ซื้อ 15%)", /<span class="sdt-sig-amt">ซื้อ 15%<\/span>/.test(sigOf(P.resultsHtml(nocap, { filter: "ALL", capitalInvalid: true }), "SHOP")), sigOf(P.resultsHtml(nocap, { filter: "ALL", capitalInvalid: true }), "SHOP"));
+t("locked: the block keeps the signals and the percentages, and masks the money and the shares (ซื้อ 15% ≈ ฿XXX · XXX หุ้น)", sigOf(LH, "SHOP").indexOf("ซื้อ 15% ≈ ฿XXX · XXX หุ้น") >= 0 && LHero.indexOf("฿1,500") < 0 && LHero.indexOf("2.22") < 0 && /sdt-b-buy">BUY</.test(sigOf(LH, "SHOP")), sigOf(LH, "SHOP"));
+t("no capital: the weight alone (ซื้อ 15%)", /<span class="sdt-sig-amt">ซื้อ 15%<\/span>/.test(sigOf(P.resultsHtml(nocap, { filter: "ALL", noMoney: "manual" }), "SHOP")), sigOf(P.resultsHtml(nocap, { filter: "ALL", noMoney: "manual" }), "SHOP"));
 t("the block does not follow the table's filter, and is not a table row (rowOf still finds the table's own row)", heroOf(P.resultsHtml(RES, { filter: "HOLD" })) === heroOf(RH) && rowOf(RH, "META").indexOf("<tr") === 0 && heroOf(RH).indexOf("data-ticker") < 0 && heroOf(RH).indexOf("data-board") < 0);
 t("the block's heading says which close the signals stand on: จากราคาปิด " + RES.asOf, new RegExp('<h2 class="sdt-sig-h">สัญญาณซื้อ / ขายวันนี้ <span class="sdt-sig-asof">จากราคาปิด ' + (+RES.asOf.slice(8)) + " [^ <]+ " + (+RES.asOf.slice(0, 4) + 543) + "</span></h2>").test(heroOf(RH)) && /^\d{4}-\d\d-\d\d$/.test(RES.asOf), heroOf(RH).slice(0, 300));
 t("each signal carries its grade beside the ticker: META Grade A · SHOP Grade A · NVDA Grade C", /<b class="sdt-sig-tk">META<\/b><span class="sdt-sig-g">Grade A<\/span>/.test(sigOf(RH, "META")) && /<b class="sdt-sig-tk">SHOP<\/b><span class="sdt-sig-g">Grade A<\/span>/.test(sigOf(RH, "SHOP")) && /<b class="sdt-sig-tk">NVDA<\/b><span class="sdt-sig-g">Grade C<\/span>/.test(sigOf(RH, "NVDA")), sigOf(RH, "NVDA"));
 t("a signal on a close older than the others says so (NVDA: ราคาล่าสุด 10 ธ.ค.) · one on the latest close does not", /<span class="sdt-sig-note">ราคาล่าสุด 10 ธ\.ค\.<\/span>/.test(sigOf(RH, "NVDA")) && sigOf(RH, "SHOP").indexOf("ราคาล่าสุด") < 0, sigOf(RH, "NVDA"));
-t("…the amount is there only as what it would be at the full cap, with why it is not known: typed by hand → ไม่ได้กรอกน้ำหนักที่ถือ · from PM → ไม่มีมูลค่าใน AI Portfolio Manager · a known weight (PM's 18.75%) has no such note",
-  sigOf(RRH, "META").indexOf('<span class="sdt-sig-note">ไม่ได้กรอกน้ำหนักที่ถือ — ถ้าถือเต็มเพดานเกรด 15% คือขายออก 7.5% ≈ $750 · 2.52 หุ้น</span>') >= 0 &&
-  sigOf(P.resultsHtml(RR, { filter: "ALL", pm: true }), "META").indexOf('<span class="sdt-sig-note">ไม่มีมูลค่าใน AI Portfolio Manager — ถ้าถือเต็มเพดานเกรด 15% คือขายออก 7.5% ≈ $750 · 2.52 หุ้น</span>') >= 0 &&
-  sigOf(RPH, "META").indexOf("ถ้าถือเต็มเพดาน") < 0 && sigOf(RPH, "META").indexOf("sdt-sig-note") < 0, sigOf(RRH, "META"));
-t("…locked: that note hides its money and shares too (คือขายออก 7.5% ≈ $XXX · XXX หุ้น)", (function () { var s = sigOf(P.resultsHtml(RR, { filter: "ALL", locked: true }), "META"); return s.indexOf("คือขายออก 7.5% ≈ $XXX · XXX หุ้น") >= 0 && s.indexOf("$750") < 0 && s.indexOf("2.52") < 0; })());
-// the weights are AI Portfolio Manager's; the money and the shares are not — they come from Total Capital, typed on this page
+t("…the amount is there only as what it would be at the full target weight, with why it is not known: typed by hand → ไม่ได้กรอกน้ำหนักที่ถือ · from PM → ไม่มีมูลค่าใน AI Portfolio Manager · a known weight (PM's 18.75%) has no such note",
+  sigOf(RRH, "META").indexOf('<span class="sdt-sig-note">ไม่ได้กรอกน้ำหนักที่ถือ — ถ้าถือเต็มน้ำหนักเป้า 15% คือขายออก 7.5% ≈ ฿750 · 2.52 หุ้น</span>') >= 0 &&
+  sigOf(P.resultsHtml(RR, { filter: "ALL", pm: true }), "META").indexOf('<span class="sdt-sig-note">ไม่มีมูลค่าใน AI Portfolio Manager — ถ้าถือเต็มน้ำหนักเป้า 15% คือขายออก 7.5% ≈ ฿750 · 2.52 หุ้น</span>') >= 0 &&
+  sigOf(RPH, "META").indexOf("ถ้าถือเต็มน้ำหนักเป้า") < 0 && sigOf(RPH, "META").indexOf("sdt-sig-note") < 0, sigOf(RRH, "META"));
+t("…locked: that note hides its money and shares too (คือขายออก 7.5% ≈ ฿XXX · XXX หุ้น)", (function () { var s = sigOf(P.resultsHtml(RR, { filter: "ALL", locked: true }), "META"); return s.indexOf("คือขายออก 7.5% ≈ ฿XXX · XXX หุ้น") >= 0 && s.indexOf("฿750") < 0 && s.indexOf("2.52") < 0; })());
+// what the amounts stand on is said in the block, under the two sides (the wording itself: "round five: money in baht")
 function capNote(html) { var m = /<p class="sdt-sig-cap">(.*?)<\/p>/.exec(heroOf(html)); return m ? m[1] : ""; }
-t("holdings from PM: the block says what its money stands on — ≈ $ and shares come from the Total Capital typed above, PM gave the weights (%) only, not the portfolio's value",
-  capNote(RPH) === "≈ $ และจำนวนหุ้นคิดจาก Total Capital ที่กรอกด้านบน — AI Portfolio Manager ให้มาเฉพาะน้ำหนัก (%) ไม่ได้ดึงมูลค่าพอร์ตมา" && heroOf(RPH).indexOf("sdt-sig-cap") > heroOf(RPH).indexOf('data-side="buy"'), heroOf(RPH).slice(-400));
-t("…locked: the note stays (it holds no amount) · typed by hand: no such note — the capital and the weights are both the user's own · no capital, or no signal: nothing in $ to explain",
-  capNote(P.resultsHtml(RPM, { filter: "ALL", pm: true, outside: SPL.outside, locked: true })) === capNote(RPH) && capNote(RRH) === "" && capNote(RH) === "" &&
-  capNote(P.resultsHtml(ST.scan({ series: world(scaleSeries), holdings: SPL.holdings, weights: SPL.weights, outside: SPL.outsidePct, capital: null, now: NOW }), { filter: "ALL", pm: true, capitalInvalid: true })) === "" &&
-  capNote(P.resultsHtml(noSell, { filter: "ALL", pm: true })) === "", capNote(RRH));
+var RATE = { thb: 34, date: "2026-12-15" };
+var RPHF = P.resultsHtml(RPM, { filter: "ALL", pm: true, outside: SPL.outside, fx: RATE });
+t("holdings from PM: the block says what its money stands on — AI Portfolio Manager's Portfolio Value × the weight, and the rate behind the share counts — after the two sides",
+  capNote(RPHF) === "จำนวนเงิน (฿) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก · จำนวนหุ้นคิดที่ USD/THB 34.00 (ECB 15 ธ.ค.)" && heroOf(RPHF).indexOf("sdt-sig-cap") > heroOf(RPHF).indexOf('data-side="buy"'), heroOf(RPHF).slice(-400));
+t("…locked: the line stays as it is (it holds no amount of the user's) · typed by hand: it names the typed capital instead · no capital, or no signal: no such line in the block",
+  capNote(P.resultsHtml(RPM, { filter: "ALL", pm: true, outside: SPL.outside, locked: true, fx: RATE })) === capNote(RPHF) && capNote(P.resultsHtml(RR, { filter: "ALL", fx: RATE })).indexOf("จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก · ") === 0 &&
+  capNote(P.resultsHtml(ST.scan({ series: world(scaleSeries), holdings: SPL.holdings, weights: SPL.weights, outside: SPL.outsidePct, capital: null, now: NOW }), { filter: "ALL", pm: true, noMoney: "pm", fx: RATE })) === "" &&
+  capNote(P.resultsHtml(noSell, { filter: "ALL", pm: true, fx: RATE })) === "", capNote(P.resultsHtml(RR, { filter: "ALL", fx: RATE })));
 t("…and the stylesheet has that line (.sdt-sig-cap)", /\.sdt-sig-cap\s*[,{]/.test(read("system-daily-trading.css")));
 
 console.log("== a held stock whose signals are not complete is not judged ==");
@@ -630,14 +722,175 @@ t("…on a day with signals the line is still there, under the two sides (SPCX) 
   /sdt-sig-on/.test(MXH.slice(0, 120)) && sigOf(MXH, "META").indexOf("ขายทั้งหมด") >= 0 && unjOf(MXH).indexOf("<b>SPCX</b>") > 0 && count(unjOf(MXH), /<b>[A-Z]+<\/b>/g) === 1 && heroOf(MXH).indexOf("sdt-sig-unj") > heroOf(MXH).indexOf('data-side="buy"') && heroOf(RH).indexOf("sdt-sig-unj") < 0 && heroOf(QH).indexOf("sdt-sig-unj") < 0, heroOf(MXH).slice(-300));
 t("…a held stock with its full history has no such mark (the demo's PLTR)", rowOf(RH, "PLTR").indexOf("sdt-unjudged") < 0 && /sdt-badge sdt-b-hold">HOLD</.test(rowOf(RH, "PLTR")) && text(tileOf(RH, "PLTR")).indexOf("สัญญาณไม่ครบ") < 0 && tileOf(RH, "PLTR").indexOf("sdt-t-unjudged") < 0, tileOf(RH, "PLTR"));
 
+console.log("== round five: the OK band of a grade — config ==");
+// the user, 2026-12-16: "เกรด A ให้อยู่ในช่วง 10-15% ถือว่าโอเค · B 7-10% · C 3-6%" — targets stay 15 / 8 / 5
+var DEF_BANDS = [{ name: "A", cap: 15, min: 10, max: 15 }, { name: "B", cap: 8, min: 7, max: 10 }, { name: "C", cap: 5, min: 3, max: 6 }];
+t("a fresh config carries Model 7C's bands beside the targets: A 15 (10–15) · B 8 (7–10) · C 5 (3–6)", same(P.loadConfig().grades, DEF_BANDS) && same(DEF_GRADES, DEF_BANDS), P.loadConfig().grades);
+var OLD5 = page({ storedV2: { capital: 10000, grades: [{ name: "A", cap: 15 }, { name: "B", cap: 8 }, { name: "C", cap: 5 }], gradeOf: DEF_OF, holdings: ["META"], weights: {}, source: "manual" } }).P.loadConfig();
+t("what the previous version stored (grades with no band) gets the bands of Model 7C's grades of the same name", same(OLD5.grades, DEF_BANDS), OLD5.grades);
+function gradesOf(list) { return P.cleanConfig({ grades: list }).grades; }
+t("…a stored target that was changed keeps the default band stretched to hold it: A at 12 → 10–15 · a at 20 → 10–20 · B at 5 → 5–10 · C at 2 → 2–6",
+  same(gradesOf([{ name: "A", cap: 12 }]), [{ name: "A", cap: 12, min: 10, max: 15 }]) && same(gradesOf([{ name: "a", cap: 20 }]), [{ name: "a", cap: 20, min: 10, max: 20 }]) &&
+  same(gradesOf([{ name: "B", cap: 5 }]), [{ name: "B", cap: 5, min: 5, max: 10 }]) && same(gradesOf([{ name: "C", cap: 2 }]), [{ name: "C", cap: 2, min: 2, max: 6 }]), [gradesOf([{ name: "A", cap: 12 }]), gradesOf([{ name: "B", cap: 5 }])]);
+t("…a grade of the user's own (no Model 7C grade of that name) has the target itself as its band: S 20 → 20–20", same(gradesOf([{ name: "S", cap: 20 }]), [{ name: "S", cap: 20, min: 20, max: 20 }]));
+t("a stored band is kept when it holds the target (numbers or text): A 15 with 12–18 · S 20 with \"5\"–\"40\"", same(gradesOf([{ name: "A", cap: 15, min: 12, max: 18 }]), [{ name: "A", cap: 15, min: 12, max: 18 }]) && same(gradesOf([{ name: "S", cap: 20, min: "5", max: "40" }]), [{ name: "S", cap: 20, min: 5, max: 40 }]));
+t("…a stored bound that is not one is replaced on its own, the other stays: A 15 with min 16 → 10 (max 18 kept) · max 14 → 15 (min 12 kept) · min 0 / \"x\" / max 101 → the defaults",
+  same(gradesOf([{ name: "A", cap: 15, min: 16, max: 18 }]), [{ name: "A", cap: 15, min: 10, max: 18 }]) && same(gradesOf([{ name: "A", cap: 15, min: 12, max: 14 }]), [{ name: "A", cap: 15, min: 12, max: 15 }]) &&
+  same(gradesOf([{ name: "A", cap: 15, min: 0, max: 101 }]), [{ name: "A", cap: 15, min: 10, max: 15 }]) && same(gradesOf([{ name: "S", cap: 20, min: "x", max: null }]), [{ name: "S", cap: 20, min: 20, max: 20 }]));
+t("a band on the edge is a band: min = the target, max = 100", same(gradesOf([{ name: "S", cap: 20, min: 20, max: 100 }]), [{ name: "S", cap: 20, min: 20, max: 100 }]));
+t("watchlistOf hands each stock its grade's band along with the target — the engine's own default list when nothing was changed", same(P.watchlistOf(P.cleanConfig(null)), ST.WATCHLIST) && same(P.watchlistOf(P.cleanConfig({ grades: [{ name: "A", cap: 15, min: 12, max: 18 }] }))[0], { ticker: "SPCX", grade: "A", cap: 15, min: 12, max: 18 }));
+t("saveConfig stores the band with each grade", (function () { var X = page(); var c = X.P.cleanConfig(null); X.P.saveConfig(c); return same(X.saved().grades, DEF_BANDS); })());
+
+console.log("== round five: band edits ==");
+var gb = P.cleanConfig(null);
+t("setMin: above 0 and no more than the target (A: 12.5 ✓ · 15 ✓) · 0, text, blank, above the target, a grade that is not there are refused",
+  G.setMin(gb, 0, "12.5") === true && gb.grades[0].min === 12.5 && G.setMin(gb, 0, "15") === true && gb.grades[0].min === 15 && G.setMin(gb, 0, "15.01") === false && G.setMin(gb, 0, "0") === false && G.setMin(gb, 0, "abc") === false && G.setMin(gb, 0, "") === false && G.setMin(gb, 9, "5") === false && gb.grades[0].min === 15, gb.grades[0]);
+t("setMax: no less than the target and no more than 100 (B: 8 ✓ · 12 ✓ · 100 ✓) · below the target, above 100, text, blank are refused",
+  G.setMax(gb, 1, "8") === true && gb.grades[1].max === 8 && G.setMax(gb, 1, "12") === true && G.setMax(gb, 1, "100") === true && gb.grades[1].max === 100 && G.setMax(gb, 1, "7.99") === false && G.setMax(gb, 1, "100.5") === false && G.setMax(gb, 1, "x") === false && G.setMax(gb, 1, "") === false && G.setMax(gb, 9, "50") === false && gb.grades[1].max === 100, gb.grades[1]);
+var gs = P.cleanConfig(null);
+t("setCap keeps the target inside its band — the band is stretched, never left behind: C (3–6) target 8 → 3–8 · then target 2 → 2–8 · a target inside the band moves nothing (A 12: still 10–15)",
+  G.setCap(gs, 2, "8") === true && same(gs.grades[2], { name: "C", cap: 8, min: 3, max: 8 }) && G.setCap(gs, 2, "2") === true && same(gs.grades[2], { name: "C", cap: 2, min: 2, max: 8 }) && G.setCap(gs, 0, "12") === true && same(gs.grades[0], { name: "A", cap: 12, min: 10, max: 15 }), gs.grades);
+t("…a refused target changes nothing (band included)", G.setCap(gs, 0, "0") === false && same(gs.grades[0], { name: "A", cap: 12, min: 10, max: 15 }));
+t("add: the new grade takes the target AND the band of the one above it", G.add(gs) === true && same(gs.grades[3], { name: "D", cap: 2, min: 2, max: 8 }));
+t("reset: Model 7C's targets and bands are back", G.reset(gs) === true && same(gs.grades, DEF_BANDS));
+
+console.log("== round five: the editor shows the band ==");
+var ED5 = P.configHtml(P.cleanConfig(null), { editorOpen: true });
+t("each grade row has three fields: the target and the two ends of its OK band (A 15 · 10 · 15 / B 8 · 7 · 10 / C 5 · 3 · 6)",
+  /น้ำหนักเป้าต่อตัว \(%\)<input class="gc-field sdt-g-cap" data-g="0"[^>]*value="15"/.test(ED5) && /ช่วงโอเค ต่ำสุด \(%\)<input class="gc-field sdt-g-min" data-g="0"[^>]*value="10"/.test(ED5) && /ช่วงโอเค สูงสุด \(%\)<input class="gc-field sdt-g-max" data-g="0"[^>]*value="15"/.test(ED5) &&
+  /sdt-g-min" data-g="1"[^>]*value="7"/.test(ED5) && /sdt-g-max" data-g="1"[^>]*value="10"/.test(ED5) && /sdt-g-min" data-g="2"[^>]*value="3"/.test(ED5) && /sdt-g-max" data-g="2"[^>]*value="6"/.test(ED5) && count(ED5, /class="gc-field sdt-g-min"/g) === 3 && count(ED5, /class="gc-field sdt-g-max"/g) === 3, ED5.slice(ED5.indexOf("sdt-ed-grade"), ED5.indexOf("sdt-ed-grade") + 900));
+t("…they are number fields, 0–100", /<input class="gc-field sdt-g-min" data-g="0" type="number" min="0" max="100" step="any" inputmode="decimal"/.test(ED5) && /<input class="gc-field sdt-g-max" data-g="0" type="number" min="0" max="100" step="any" inputmode="decimal"/.test(ED5));
+t("the section is titled for what it now holds, and says what a target and a band are",
+  /<summary>จัดหุ้นที่ติดตาม เกรด น้ำหนักเป้า และช่วงโอเค<\/summary>/.test(ED5) && /น้ำหนักเป้า = น้ำหนักที่หุ้นเข้าใหม่และเติมกลับไปให้ถึง \(REDUCE 50% ลดให้เหลือครึ่งหนึ่งของค่านี้\)/.test(ED5) && /ช่วงโอเค = ถืออยู่ในช่วงนี้ไม่ต้องทำอะไร — ต่ำกว่าช่วงจึงเติมกลับจนถึงน้ำหนักเป้า · สูงกว่าช่วงแค่แจ้ง ไม่มีสัญญาณขาย/.test(ED5), ED5.slice(ED5.indexOf("sdt-ed-help"), ED5.indexOf("sdt-ed-help") + 500));
+t("…no \"เพดาน\" (ceiling) left in the editor: with a band that can reach above the target, the target is not one", ED5.indexOf("เพดาน") < 0);
+t("the reset button names what comes back: the 19 stocks (round six), targets and bands", /sdt-g-reset">คืนค่าเริ่มต้นของ Model 7C \(หุ้น 19 ตัว · เป้า A 15% · B 8% · C 5% · ช่วงโอเค 10–15 · 7–10 · 3–6\)</.test(ED5));
+
+console.log("== round five: the holdings card — grade headings with the band · the capital in baht ==");
+var CFG5 = P.cleanConfig({ capitalThb: 250000, holdings: ["META", "PLTR"], weights: { PLTR: 12 }, source: "manual" });
+var HM5 = P.holdingsHtml(CFG5, {});
+t("each grade's heading gives its target and its OK band (A เป้า 15% · ช่วงโอเค 10–15% / B 8% · 7–10% / C 5% · 3–6%)",
+  /Grade A · เป้า 15% ต่อตัว · ช่วงโอเค 10–15%/.test(text(HM5)) && /Grade B · เป้า 8% ต่อตัว · ช่วงโอเค 7–10%/.test(text(HM5)) && /Grade C · เป้า 5% ต่อตัว · ช่วงโอเค 3–6%/.test(text(HM5)) &&
+  /<b class="sdt-gcap" data-g="1">8<\/b>/.test(HM5) && /<b class="sdt-gband" data-g="1">7–10<\/b>/.test(HM5), text(HM5).slice(0, 400));
+t("…a band that is a single point is written as that number, not as a range (S 20 → ช่วงโอเค 20%)", /Grade S · เป้า 20% ต่อตัว · ช่วงโอเค 20%/.test(text(P.holdingsHtml(P.cleanConfig({ source: "manual", grades: [{ name: "S", cap: 20 }] }), {}))));
+t("กรอกเอง: the capital is typed here, in baht — a number field holding what is stored (250000)", /<label class="sdt-field sdt-cap-f">เงินทุนทั้งพอร์ต \(บาท\)<input class="gc-field" id="sdtCapital" name="capital" type="number" min="0" step="any" inputmode="decimal" value="250000"/.test(HM5), HM5.slice(HM5.indexOf("sdt-cap-f") - 30, HM5.indexOf("sdt-cap-f") + 330));
+t("…it is no longer in the config card (which keeps the scan button, the EOD line and the editor)", P.configHtml(CFG5, {}).indexOf("sdtCapital") < 0 && P.configHtml(CFG5, {}).indexOf("Capital") < 0 && /id="sdtScan"/.test(P.configHtml(CFG5, {})) && /id="sdtEditor"/.test(P.configHtml(CFG5, {})));
+t("…nothing stored → the field is empty with an example, never a made-up amount", /id="sdtCapital"[^>]*value=""[^>]*placeholder="เช่น 1000000"/.test(P.holdingsHtml(P.cleanConfig({ source: "manual" }), {})));
+t("…under the Privacy Lock the amount is not put in the page at all (empty field, a placeholder that says so)", /id="sdtCapital"[^>]*value=""[^>]*placeholder="ล็อกอยู่ — ใส่ค่าใหม่ได้"/.test(P.holdingsHtml(CFG5, { locked: true })) && P.holdingsHtml(CFG5, { locked: true }).indexOf("250000") < 0);
+t("a capital stored in dollars by the previous version is NOT read as baht: { capital: 10000 } → no capital (the user types it again, in baht)",
+  P.cleanConfig({ capital: 10000 }).capitalThb === null && !("capital" in P.cleanConfig({ capital: 10000 })) && page({ stored: { capital: "25000", holdings: ["META"] } }).P.loadConfig().capitalThb === null && page({ storedV2: { capital: 5000, source: "manual" } }).P.loadConfig().capitalThb === null);
+t("capitalThb: a number above 0 (or text that is one) · anything else = none", P.cleanConfig({ capitalThb: "1500000.5" }).capitalThb === 1500000.5 && P.cleanConfig({ capitalThb: 0 }).capitalThb === null && P.cleanConfig({ capitalThb: -1 }).capitalThb === null && P.cleanConfig({ capitalThb: "x" }).capitalThb === null && P.cleanConfig(null).capitalThb === null);
+t("saveConfig writes capitalThb — and no dollar `capital` any more", (function () { var X = page(); X.P.saveConfig(X.P.cleanConfig({ capitalThb: 777, capital: 5 })); return X.saved().capitalThb === 777 && !("capital" in X.saved()); })());
+// from AI Portfolio Manager: the value the weights are measured against is the capital — shown, never typed
+var HP5 = P.holdingsHtml(P.cleanConfig({ capitalThb: 250000 }), { pm: pmState(PV) });
+t("จาก AI Portfolio Manager: the card shows the Portfolio Value the amounts are sized from — ฿8,000,000 — and has no capital field (the typed 250,000 is not used, not shown)",
+  /<p class="sdt-pm-val">มูลค่าพอร์ตที่ใช้คิดจำนวนเงิน <b>฿8,000,000<\/b> — ฐานเดียวกับน้ำหนัก<\/p>/.test(HP5) && HP5.indexOf("sdtCapital") < 0 && HP5.indexOf("250") < 0, HP5.slice(HP5.indexOf("sdt-pm-val") - 20, HP5.indexOf("sdt-pm-val") + 200));
+t("…under the Privacy Lock: ฿XXX — the figure is not in the page", /<p class="sdt-pm-val">มูลค่าพอร์ตที่ใช้คิดจำนวนเงิน <b>฿XXX<\/b>/.test(P.holdingsHtml(P.cleanConfig(null), { pm: pmState(PV), locked: true })) && P.holdingsHtml(P.cleanConfig(null), { pm: pmState(PV), locked: true }).indexOf("8,000,000") < 0);
+t("…PM holds stocks with no value at all → the card says the amounts cannot be worked out (weights only)", /<p class="sdt-pm-val">ยังไม่มีมูลค่าใน AI Portfolio Manager — หน้านี้แสดงได้เฉพาะน้ำหนัก \(%\)<\/p>/.test(P.holdingsHtml(P.cleanConfig(null), { pm: pmState(PMX.viewOf([pmRow("META", 0)], null, { now: NOW })) })));
+t("…when the read failed the hand-typed holdings are used — and so is the hand-typed capital: its field is there",
+  /id="sdtCapital"[^>]*value="250000"/.test(P.holdingsHtml(P.cleanConfig({ capitalThb: 250000 }), { pm: { state: "error", error: "HTTP 500" } })) && /sdt-pm-err/.test(P.holdingsHtml(P.cleanConfig({ capitalThb: 250000 }), { pm: { state: "error", error: "HTTP 500" } })));
+
+console.log("== round five: results — a held stock against its band ==");
+// PLTR 12% (A, in 10–15) healthy · AMZN 11% (B, above 7–10) healthy · NVDA 2.5% (C, below 3–6) healthy · LLY 5% (B, below) healthy but ROC < 0 ·
+// META 15% held (no weight known) healthy · everything else fails
+function bandSeries(tk) { return tk === "PLTR" || tk === "AMZN" || tk === "NVDA" || tk === "META" ? up(1) : tk === "LLY" ? BULL_ROC_NEG() : DOWN(); }
+var BRES = ST.scan({ series: world(bandSeries), holdings: ["PLTR", "AMZN", "NVDA", "LLY", "META"], weights: { PLTR: 12, AMZN: 11, NVDA: 2.5, LLY: 5 }, capital: 1000000, fx: 34, now: NOW });
+var FX34 = { thb: 34, date: "2026-12-15" };
+var BH = P.resultsHtml(BRES, { filter: "ALL", locked: false, fx: FX34 });
+t("fixture: PLTR in · AMZN above · NVDA below + topped up (2.5% → 5%) · LLY below, not topped up · META counted at its target", rowB("PLTR").band === "in" && rowB("AMZN").band === "above" && rowB("NVDA").band === "below" && rowB("NVDA").weight === 5 && rowB("LLY").band === "below" && rowB("LLY").weight === 5 && rowB("META").heldWeight === null, BRES.rows.filter(function (r) { return r.held; }).map(function (r) { return r.ticker + ":" + r.band + ":" + r.weight; }));
+function rowB(tk) { return BRES.rows.filter(function (r) { return r.ticker === tk; })[0]; }
+t("inside the band (PLTR 12% of 10–15): a plain HOLD row that says so — ถืออยู่ 12% อยู่ในช่วงโอเค 10–15% — and nothing to buy or sell", /sdt-badge sdt-b-hold">HOLD</.test(rowOf(BH, "PLTR")) && text(rowOf(BH, "PLTR")).indexOf("ถืออยู่ 12% อยู่ในช่วงโอเค 10–15%") >= 0 && rowOf(BH, "PLTR").indexOf("เติมกลับ") < 0 && rowOf(BH, "PLTR").indexOf("ซื้อเพิ่ม") < 0 && sigOf(BH, "PLTR") === "", rowOf(BH, "PLTR"));
+t("…its tile: HOLD · 12% · ในช่วงโอเค", text(tileOf(BH, "PLTR")).indexOf("HOLD · 12% · ในช่วงโอเค") >= 0 && tileOf(BH, "PLTR").indexOf("sdt-t-above") < 0, tileOf(BH, "PLTR"));
+t("above the band (AMZN 11% of 7–10): still HOLD, the row says it is above and that there is no sell signal — ถืออยู่ 11% เกินช่วงโอเค 7–10% — ไม่มีสัญญาณขาย",
+  /sdt-badge sdt-b-hold">HOLD</.test(rowOf(BH, "AMZN")) && text(rowOf(BH, "AMZN")).indexOf("ถืออยู่ 11% เกินช่วงโอเค 7–10% — ไม่มีสัญญาณขาย") >= 0 && /class="sdt-row sdt-hold sdt-above"/.test(rowOf(BH, "AMZN")) && rowOf(BH, "AMZN").indexOf("ขายออก") < 0 && sigOf(BH, "AMZN") === "", rowOf(BH, "AMZN"));
+t("…its tile is marked and says by how much it may weigh: HOLD · 11% · เกินช่วง 7–10%", text(tileOf(BH, "AMZN")).indexOf("HOLD · 11% · เกินช่วง 7–10%") >= 0 && /class="sdt-tile sdt-t-hold sdt-t-above"/.test(tileOf(BH, "AMZN")), tileOf(BH, "AMZN"));
+function aboveOf(html) { var m = /<p class="sdt-sig-above">(.*?)<\/p>/.exec(heroOf(html)); return m ? m[1] : ""; }
+t("…and the signals block names it, quietly, under the two sides — told, not ordered: ถือเกินช่วงโอเคของเกรด (ไม่มีสัญญาณขาย): AMZN 11% (ช่วง 7–10%)",
+  aboveOf(BH) === "ถือเกินช่วงโอเคของเกรด (ไม่มีสัญญาณขาย): <b>AMZN</b> 11% (ช่วง 7–10%)" && sideOf(BH, "sell").indexOf("AMZN") < 0 && /data-count="SELL">0</.test(BH), heroOf(BH).slice(-400));
+t("below the band and passing (NVDA 2.5% of 3–6): topped up to the TARGET — the signal says why and how far: ซื้อเพิ่ม 2.5% ≈ ฿25,000 · … หุ้น → เป็น 5% · ถืออยู่ 2.5% ต่ำกว่าช่วงโอเค 3–6%",
+  sigOf(BH, "NVDA").indexOf("ซื้อเพิ่ม 2.5% ≈ ฿25,000 · " + (Math.round(25000 / (388 * 34) * 100) / 100) + " หุ้น → เป็น 5%") >= 0 && sigOf(BH, "NVDA").indexOf("ผ่านครบ 3 เงื่อนไข · ถืออยู่ 2.5% ต่ำกว่าช่วงโอเค 3–6%") >= 0 && text(rowOf(BH, "NVDA")).indexOf("เติมกลับจาก 2.5% เป็น 5% (ต่ำกว่าช่วงโอเค 3–6%)") >= 0, sigOf(BH, "NVDA"));
+t("below the band but ROC 3M ≤ 0 (LLY 5% of 7–10): HOLD, and the row says what is missing — ถืออยู่ 5% ต่ำกว่าช่วงโอเค 7–10% · ยังไม่เติมกลับ — ROC 3M ≤ 0 · tile: HOLD · 5% · ต่ำกว่าช่วง 7–10%",
+  text(rowOf(BH, "LLY")).indexOf("ถืออยู่ 5% ต่ำกว่าช่วงโอเค 7–10% · ยังไม่เติมกลับ — ROC 3M ≤ 0") >= 0 && text(tileOf(BH, "LLY")).indexOf("HOLD · 5% · ต่ำกว่าช่วง 7–10%") >= 0 && sigOf(BH, "LLY") === "", [rowOf(BH, "LLY"), tileOf(BH, "LLY")]);
+t("no weight known (META): counted at its target, and the row says so in the new words — ไม่ได้กรอกน้ำหนักที่ถือ — นับตามน้ำหนักเป้า 15% · no band claim on row or tile", text(rowOf(BH, "META")).indexOf("ไม่ได้กรอกน้ำหนักที่ถือ — นับตามน้ำหนักเป้า 15%") >= 0 && rowOf(BH, "META").indexOf("ช่วงโอเค") < 0 && text(tileOf(BH, "META")).indexOf("ช่วง") < 0, rowOf(BH, "META"));
+t("a day with nothing above its band has no such line (the demo)", aboveOf(RH) === "" && heroOf(RH).indexOf("sdt-sig-above") < 0);
+// nothing to trade, one stock above its band: the quiet block still names it
+var ARES = ST.scan({ series: world(function (tk) { return tk === "AMZN" ? up(1) : DOWN(); }), holdings: ["AMZN"], weights: { AMZN: 11 }, capital: 1000000, fx: 34, now: NOW });
+t("…on a day with no signal at all the quiet block still names the stock above its band", /sdt-sig-quiet/.test(heroOf(P.resultsHtml(ARES, { fx: FX34 })).slice(0, 120)) && aboveOf(P.resultsHtml(ARES, { fx: FX34 })).indexOf("<b>AMZN</b> 11% (ช่วง 7–10%)") > 0, heroOf(P.resultsHtml(ARES, { fx: FX34 })));
+// a band that is one point (a watchlist without bands — a grade of the user's own)
+var PRES = ST.scan({ series: world(function (tk) { return tk === "PLTR" ? BULL_ROC_NEG() : DOWN(); }), holdings: ["PLTR"], weights: { PLTR: 12 }, capital: 1000000, fx: 34, now: NOW, watchlist: ST.WATCHLIST.map(function (w) { return { ticker: w.ticker, grade: w.grade, cap: w.cap }; }) });
+t("a one-point band is written as one number: ถืออยู่ 12% ต่ำกว่าช่วงโอเค 15%", text(rowOf(P.resultsHtml(PRES, { fx: FX34 }), "PLTR")).indexOf("ถืออยู่ 12% ต่ำกว่าช่วงโอเค 15% · ยังไม่เติมกลับ — ROC 3M ≤ 0") >= 0, rowOf(P.resultsHtml(PRES, { fx: FX34 }), "PLTR"));
+t("REDUCE 50% speaks of the target, not of a ceiling: ลดจาก 12% เหลือ 7.5% (ครึ่งหนึ่งของน้ำหนักเป้า 15%)", (function () {
+  var r = ST.scan({ series: world(function (tk) { return tk === "PLTR" ? EMA_BEAR_ABOVE() : DOWN(); }), holdings: ["PLTR"], weights: { PLTR: 12 }, capital: 1000000, fx: 34, now: NOW });
+  var h = P.resultsHtml(r, { fx: FX34 });
+  return text(rowOf(h, "PLTR")).indexOf("ลดจาก 12% เหลือ 7.5% (ครึ่งหนึ่งของน้ำหนักเป้า 15%)") >= 0 && h.indexOf("เพดาน") < 0;
+})());
+// held, not judged (128 bars: no SMA 200), the weight known: where it stands against the band is a fact and is said — and
+// nothing more. No condition was judged, so there is no "not topped up because…" and no "no sell signal" to report.
+var URES = ST.scan({ series: world(function (tk) { return tk === "PLTR" || tk === "SPCX" || tk === "META" ? SHORT_UP() : DOWN(); }), holdings: ["PLTR", "SPCX", "META"], weights: { PLTR: 12, SPCX: 5, META: 20 }, capital: 1000000, fx: 34, now: NOW });
+var UBH = P.resultsHtml(URES, { fx: FX34 });
+t("held and not judged, the weight known — inside the band (PLTR 12%): the row says both — not judged · ถืออยู่ 12% อยู่ในช่วงโอเค 10–15% — and the tile too",
+  /sdt-b-hold">HOLD · สัญญาณไม่ครบ</.test(rowOf(UBH, "PLTR")) && rowOf(UBH, "PLTR").indexOf("<span>ถืออยู่ 12% อยู่ในช่วงโอเค 10–15%</span>") >= 0 && text(tileOf(UBH, "PLTR")).indexOf("HOLD · 12% · ในช่วงโอเค") >= 0, [rowOf(UBH, "PLTR"), tileOf(UBH, "PLTR")]);
+t("…below the band (SPCX 5%): said, with no reason given for not topping up — no condition was judged · the weight is kept",
+  rowOf(UBH, "SPCX").indexOf("<span>ถืออยู่ 5% ต่ำกว่าช่วงโอเค 10–15%</span>") >= 0 && rowOf(UBH, "SPCX").indexOf("เติมกลับ") < 0 && rowOf(UBH, "SPCX").indexOf("ROC 3M ≤ 0") < 0 && rowIn(URES, "SPCX").weight === 5 && sigOf(UBH, "SPCX") === "", rowOf(UBH, "SPCX"));
+t("…above the band (META 20%): said as a fact, WITHOUT \"no sell signal\" — nothing was judged, so that would read as an all-clear · not marked or listed as a judged stock above its band: it stands in the not-judged line",
+  rowOf(UBH, "META").indexOf("<span>ถืออยู่ 20% เกินช่วงโอเค 10–15%</span>") >= 0 && rowOf(UBH, "META").indexOf("ไม่มีสัญญาณขาย") < 0 && rowOf(UBH, "META").indexOf("sdt-above") < 0 && tileOf(UBH, "META").indexOf("sdt-t-above") < 0 && text(tileOf(UBH, "META")).indexOf("HOLD · 20% · เกินช่วง 10–15%") >= 0 &&
+  aboveOf(UBH) === "" && unjOf(UBH).indexOf("<b>META</b>") > 0 && /class="sdt-row sdt-hold sdt-unjudged"/.test(rowOf(UBH, "META")), [rowOf(UBH, "META"), tileOf(UBH, "META"), aboveOf(UBH)]);
+// a stock above its band that DOES have a sell signal (REDUCE 50% · SELL): the "above the band — no sell signal" marker and
+// line are for a HOLD only — on these they would contradict the signal beside them
+var SRES = ST.scan({ series: world(function (tk) { return tk === "META" ? EMA_BEAR_ABOVE() : DOWN(); }), holdings: ["META", "PLTR"], weights: { META: 20, PLTR: 18 }, capital: 1000000, fx: 34, now: NOW });
+var SBH = P.resultsHtml(SRES, { fx: FX34 });
+t("a REDUCE 50% (META 20%) and a SELL (PLTR 18%) that weigh more than their band are not marked, and not listed, as \"above the band — no sell signal\": they have one",
+  rowIn(SRES, "META").action === "REDUCE" && rowIn(SRES, "META").band === "above" && rowIn(SRES, "PLTR").action === "SELL" && rowIn(SRES, "PLTR").band === "above" &&
+  rowOf(SBH, "META").indexOf("sdt-above") < 0 && rowOf(SBH, "PLTR").indexOf("sdt-above") < 0 && tileOf(SBH, "META").indexOf("sdt-t-above") < 0 && tileOf(SBH, "PLTR").indexOf("sdt-t-above") < 0 &&
+  aboveOf(SBH) === "" && SBH.indexOf("sdt-sig-above") < 0 && sigOf(SBH, "META").indexOf("ขายออก 12.5%") >= 0 && sigOf(SBH, "PLTR").indexOf("ขายทั้งหมด 18%") >= 0, [rowOf(SBH, "META").slice(0, 200), aboveOf(SBH)]);
+t("no \"เพดาน\" anywhere in the results or the holdings card any more", BH.indexOf("เพดาน") < 0 && HM5.indexOf("เพดาน") < 0 && HP5.indexOf("เพดาน") < 0 && P.resultsHtml(RES, { fx: FX34 }).indexOf("เพดาน") < 0);
+
+console.log("== round five: money in baht ==");
+var MRES = ST.scan({ series: world(demoSeries), holdings: ["META", "PLTR"], capital: 1000000, fx: 34, now: NOW });
+var MH = P.resultsHtml(MRES, { filter: "ALL", locked: false, fx: FX34 });
+t("the cards are in baht, whole baht: now invested 30% = ฿300,000 · cash 70% = ฿700,000 → after today's signals 35% = ฿350,000 · 65% = ฿650,000",
+  card(MH, "invested").amt === "฿300,000" && card(MH, "cash").amt === "฿700,000" && card(MH, "invested").after === "35.0%" && card(MH, "invested").afterAmt === "฿350,000" && card(MH, "cash").after === "65.0%" && card(MH, "cash").afterAmt === "฿650,000", MH.slice(MH.indexOf("sdt-summary"), MH.indexOf("sdt-summary") + 600));
+t("the table's money column is baht (Target Allocation (฿)) · the price column stays dollars (Close ($))", /<th class="gc-cell-num">Target Allocation \(฿\)<\/th>/.test(MH) && /<th class="gc-cell-num">Close \(\$\)<\/th>/.test(MH) && MH.indexOf("Target Allocation ($)") < 0);
+t("SHOP BUY 15%: ฿150,000 and 150,000 ÷ ($676 × 34) = 6.53 shares · the close itself stays $676.00", rowOf(MH, "SHOP").indexOf(">฿150,000<") > 0 && rowOf(MH, "SHOP").indexOf(">" + (Math.round(150000 / (676 * 34) * 100) / 100) + "<") > 0 && rowOf(MH, "SHOP").indexOf(">$676.00<") > 0, rowOf(MH, "SHOP"));
+t("…the only dollar signs left in the results are closing prices (one per row with a price) and the Close ($) heading", count(MH, /\$/g) === count(MH, /<td class="gc-cell-num">\$[\d,]+\.\d\d<\/td>/g) + 1 && count(MH, /<td class="gc-cell-num">\$[\d,]+\.\d\d<\/td>/g) === 18, count(MH, /\$/g));
+t("satang are not shown: ฿1,234.56 reads ฿1,235", (function () { var r = ST.scan({ series: world(demoSeries), holdings: [], capital: 8230.4, fx: 34, now: NOW }); return P.resultsHtml(r, { fx: FX34 }).indexOf(">฿1,235<") > 0; })());
+t("handed a rate that is not one (0 · text · none) the results say there is no rate — never \"USD/THB 0.00\", never a text printed as a rate",
+  [{ thb: 0, date: "2026-12-15" }, { thb: "34", date: "2026-12-15" }, null].every(function (fx) { var h = P.resultsHtml(MRES, { fx: fx }); return h.indexOf("ดึงอัตราแลกเปลี่ยน USD/THB ไม่ได้ — ยังไม่มีจำนวนหุ้น") > 0 && h.indexOf("USD/THB 0") < 0 && h.indexOf("USD/THB 34") < 0; }));
+function noteOf(html, cls) { var m = new RegExp('<p class="' + cls + '">(.*?)</p>').exec(html); return m ? m[1] : null; }
+t("where the money comes from, and the rate behind the share counts, is said beside the signals — typed capital: จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก · จำนวนหุ้นคิดที่ USD/THB 34.00 (ECB 15 ธ.ค.)",
+  noteOf(MH, "sdt-sig-cap") === "จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก · จำนวนหุ้นคิดที่ USD/THB 34.00 (ECB 15 ธ.ค.)", noteOf(MH, "sdt-sig-cap"));
+t("…from AI Portfolio Manager: จำนวนเงิน (฿) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก · …", noteOf(P.resultsHtml(MRES, { pm: true, fx: FX34 }), "sdt-sig-cap") === "จำนวนเงิน (฿) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก · จำนวนหุ้นคิดที่ USD/THB 34.00 (ECB 15 ธ.ค.)", noteOf(P.resultsHtml(MRES, { pm: true, fx: FX34 }), "sdt-sig-cap"));
+t("…the same line stands under the table (its Est. Shares column needs it on a day with no signal too)", noteOf(MH, "sdt-legend sdt-tnote sdt-money") === noteOf(MH, "sdt-sig-cap") && noteOf(P.resultsHtml(ARES, { fx: FX34 }), "sdt-legend sdt-tnote sdt-money") !== null && heroOf(P.resultsHtml(ARES, { fx: FX34 })).indexOf("sdt-sig-cap") < 0);
+var NFX = ST.scan({ series: world(demoSeries), holdings: ["META", "PLTR"], capital: 1000000, fx: null, now: NOW });
+var NFH = P.resultsHtml(NFX, { filter: "ALL", fx: null });
+t("no exchange rate: the baht amounts are still there (SHOP ฿150,000), the share counts are a dash, and the line says why — ดึงอัตราแลกเปลี่ยน USD/THB ไม่ได้ — ยังไม่มีจำนวนหุ้น",
+  rowOf(NFH, "SHOP").indexOf(">฿150,000<") > 0 && /<td class="gc-cell-num">฿150,000<\/td><td class="gc-cell-num">—<\/td><\/tr>/.test(rowOf(NFH, "SHOP") + "</tr>") && sigOf(NFH, "SHOP").indexOf("ซื้อ 15% ≈ ฿150,000<") >= 0 && sigOf(NFH, "SHOP").indexOf("หุ้น") < 0 &&
+  noteOf(NFH, "sdt-sig-cap") === "จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก · ดึงอัตราแลกเปลี่ยน USD/THB ไม่ได้ — ยังไม่มีจำนวนหุ้น", [rowOf(NFH, "SHOP"), noteOf(NFH, "sdt-sig-cap")]);
+t("a rate with no date is shown without one: USD/THB 34.50", noteOf(P.resultsHtml(MRES, { fx: { thb: 34.5, date: null } }), "sdt-sig-cap").indexOf("จำนวนหุ้นคิดที่ USD/THB 34.50") > 0 && noteOf(P.resultsHtml(MRES, { fx: { thb: 34.5, date: null } }), "sdt-sig-cap").indexOf("ECB") < 0);
+var NOCAP = ST.scan({ series: world(demoSeries), holdings: ["META", "PLTR"], capital: null, fx: 34, now: NOW });
+t("no money to size with — typed: the page asks for the capital, in baht, where it is typed · no money line, no ฿ figure",
+  /<p class="sdt-warn">กรอกเงินทุนทั้งพอร์ต \(บาท\) ที่ Current Holdings เพื่อดูจำนวนเงินและจำนวนหุ้น — ตอนนี้แสดงเฉพาะน้ำหนัก \(%\)<\/p>/.test(P.resultsHtml(NOCAP, { noMoney: "manual", fx: FX34 })) && P.resultsHtml(NOCAP, { noMoney: "manual", fx: FX34 }).indexOf("sdt-sig-cap") < 0 && !/฿[\d,]/.test(P.resultsHtml(NOCAP, { noMoney: "manual", fx: FX34 })), P.resultsHtml(NOCAP, { noMoney: "manual", fx: FX34 }).slice(0, 300));
+t("…from AI Portfolio Manager: it says that page has no value yet", /<p class="sdt-warn">AI Portfolio Manager ยังไม่มีมูลค่าของหุ้นต่างประเทศ — ตอนนี้แสดงเฉพาะน้ำหนัก \(%\)<\/p>/.test(P.resultsHtml(NOCAP, { pm: true, noMoney: "pm", fx: FX34 })));
+t("…with money there is no such line", MH.indexOf("ตอนนี้แสดงเฉพาะน้ำหนัก") < 0);
+var MLOCK = P.resultsHtml(MRES, { filter: "ALL", locked: true, fx: FX34 });
+t("Privacy Lock: every baht amount reads ฿XXX and every share count XXX — no amount is in the page (350,000 · 650,000 · 150,000 · 6.53)", MLOCK.indexOf("฿XXX") > 0 && !/฿[\d,]/.test(MLOCK) && MLOCK.indexOf("350,000") < 0 && MLOCK.indexOf("650,000") < 0 && MLOCK.indexOf("150,000") < 0 && /<td class="gc-cell-num">฿XXX<\/td><td class="gc-cell-num">XXX<\/td>$/.test(rowOf(MLOCK, "SHOP")) && rowOf(MLOCK, "SHOP").indexOf("6.53") < 0 && sigOf(MLOCK, "SHOP").indexOf("ซื้อ 15% ≈ ฿XXX · XXX หุ้น") >= 0 && rowOf(MLOCK, "SHOP").indexOf(">$676.00<") > 0, rowOf(MLOCK, "SHOP"));
+var PVJ = require(path.join(PUB, "privacy.js"));
+t("…privacy.js's own masker agrees with the page: it hides an unlocked ฿ amount, and leaves the rate line alone (USD/THB 34.00 is market data, not the user's money)",
+  PVJ.maskText("ซื้อ 15% ≈ ฿150,000 · 6.53 หุ้น").indexOf("150,000") < 0 && PVJ.maskText(noteOf(MH, "sdt-sig-cap")) === noteOf(MH, "sdt-sig-cap") && PVJ.maskText("เงินทุนทั้งพอร์ต (บาท)") === "เงินทุนทั้งพอร์ต (บาท)");
+t("no ฿ inside a title or an aria-label anywhere (a tooltip is not masked by the lock)", [MH, BH, HM5, HP5, ED5].every(function (h) { return !/(?:title|aria-label)="[^"]*฿/.test(h); }));
+t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)", (function () {
+  var r = ST.scan({ series: world(demoSeries), holdings: ["META", "PLTR"], weights: { META: 18.75, PLTR: 11.25 }, outside: 37.5, capital: 1000000, fx: 34, now: NOW });
+  var h = P.resultsHtml(r, { pm: true, fx: FX34, outside: [{ ticker: "QQQM", weightPct: 37.5 }] });
+  return /class="sdt-row sdt-outside"[\s\S]*?>37\.5%<\/td><td class="gc-cell-num">฿375,000<\/td>/.test(h);
+})());
+
 (async function () {
   console.log("== loading: 19 series through the site's own /api/ohlc ==");
-  var L = page({ series: holdSeries, stored: { source: "manual", capital: 10000, holdings: ["META", "PLTR"] } });
+  var L = page({ series: holdSeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META", "PLTR"] } });
   var root = new Root();
   L.doc.rootEl = root;
   t("before the page runs there is no #sdtConfig / #sdtHoldings / #sdtResults (the page must put them there itself)", root.querySelector("#sdtConfig") === null && root.querySelector("#sdtHoldings") === null && root.querySelector("#sdtResults") === null);
   await L.P.load(root);
-  t("first load mounts the config bar, the holdings card, the results (in that order) and the rules — once", root.mounts === 1 && same(root.boxes.map(function (b) { return b.id; }), ["sdtConfig", "sdtHoldings", "sdtResults"]) && /<details class="[^"]*sdt-rules/.test(root.innerHTML), root.mounts);
+  t("first load mounts the alert banner (round six), the config bar, the holdings card, the results (in that order) and the rules — once", root.mounts === 1 && same(root.boxes.map(function (b) { return b.id; }), ["sdtAlert", "sdtConfig", "sdtHoldings", "sdtResults"]) && /<details class="[^"]*sdt-rules/.test(root.innerHTML), root.mounts);
   t("19 requests, one per ticker, to /api/ohlc with 420 days (≥ 250 trading days)", L.calls.length === 19 && ALL.every(function (tk) { return L.calls.indexOf("/api/ohlc?symbol=" + tk + "&days=420") >= 0; }), L.calls.slice(0, 3));
   t("…and, the holdings being typed by hand, AI Portfolio Manager is not asked anything", L.pmCalls.length === 0 && /data-src="manual" aria-pressed="true"/.test(holdingsOf(root)) && root.querySelector("#sdtHoldings").draws === 1, L.pmCalls);
   var res = resultsOf(root);
@@ -647,15 +900,15 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   t("one ticker failing (CBRS 502) does not break the page — its row says no data and a line names it", rowOf(res, "CBRS").indexOf("ไม่มีข้อมูลราคา") >= 0 && /โหลดราคาไม่ได้ 1 ตัว[^<]*CBRS/.test(res));
   var rulesAt = root.innerHTML.indexOf('<details class="gc-card gc-neutral sdt-card sdt-rules"'), rules = rulesAt < 0 ? "" : text(root.innerHTML.slice(rulesAt));
   t("the rules card is titled Scale Out 50% and states the three rules for a held stock: SELL on Close ≤ SMA 200 · REDUCE 50% on EMA 12 ≤ EMA 26 above it · HOLD otherwise",
-    /กติกาของ Model 7C \(Daily EOD \+ Scale Out 50%\)/.test(rules) && /SELL เมื่อ Close ≤ SMA 200 — ขายออกทั้งหมด/.test(rules) && /REDUCE 50% เมื่อ EMA 12 ≤ EMA 26 แต่ Close ยังเหนือ SMA 200 — ลดให้เหลือครึ่งหนึ่งของเพดานเกรด/.test(rules) && /HOLD เมื่อ EMA 12 &gt; EMA 26 และ Close &gt; SMA 200/.test(rules), rules.slice(0, 700));
-  t("…and the top-up: a HOLD below its grade cap, all three conditions, cash left — up to the cap and no more than the cash · BEFORE any new entry, whatever its grade (the user's rule: a stock already held is filled first)",
-    /เติมกลับ:[^:]*ต่ำกว่าเพดานเกรด[^:]*EMA 12 &gt; EMA 26[^:]*Close &gt; SMA 200[^:]*ROC 63 วัน &gt; 0[^:]*ไม่เกินเพดานเกรดและไม่เกินเงินที่เหลือ[^:]*ได้เติมก่อนหุ้นเข้าใหม่เสมอ ไม่ว่าเกรดไหน/.test(rules) && rules.indexOf("คิวเดียวกับหุ้นเข้าใหม่") < 0 && /เข้าใหม่:[^:]*หลังเติมกลับหุ้นที่ถืออยู่แล้ว/.test(rules), rules.slice(0, 1600));
+    /กติกาของ Model 7C \(Daily EOD \+ Scale Out 50%\)/.test(rules) && /SELL เมื่อ Close ≤ SMA 200 — ขายออกทั้งหมด/.test(rules) && /REDUCE 50% เมื่อ EMA 12 ≤ EMA 26 แต่ Close ยังเหนือ SMA 200 — ลดให้เหลือครึ่งหนึ่งของน้ำหนักเป้า/.test(rules) && /HOLD เมื่อ EMA 12 &gt; EMA 26 และ Close &gt; SMA 200/.test(rules), rules.slice(0, 700));
+  t("…and the top-up: a HOLD below its grade's OK band, all three conditions, cash left — up to the grade's target or what the cash allows · BEFORE any new entry, whatever its grade (the user's rule: a stock already held is filled first)",
+    /เติมกลับ:[^:]*ถือต่ำกว่าช่วงโอเคของเกรด[^:]*EMA 12 &gt; EMA 26[^:]*Close &gt; SMA 200[^:]*ROC 63 วัน &gt; 0[^:]*จะได้เติมจนถึงน้ำหนักเป้าของเกรด หรือเท่าที่เงินเหลือ[^:]*ได้เติมก่อนหุ้นเข้าใหม่เสมอ ไม่ว่าเกรดไหน/.test(rules) && rules.indexOf("คิวเดียวกับหุ้นเข้าใหม่") < 0 && /เข้าใหม่:[^:]*หลังเติมกลับหุ้นที่ถืออยู่แล้ว/.test(rules), rules.slice(0, 1600));
   t("…where the holdings come from: AI Portfolio Manager by default, read only, the weight on that page's own base · what is held outside the watchlist gets no signal and is not cash · SGOV is cash · typed by hand when chosen or when PM cannot be read",
     /ที่มาของหุ้นที่ถือ:[^:]*AI Portfolio Manager[^:]*อ่านอย่างเดียว[^:]*น้ำหนัก = มูลค่าที่ถือ ÷ \(หุ้นต่างประเทศที่ถือ \+ เงินสดรอซื้อ\)[^:]*นอก watchlist ไม่มีสัญญาณและไม่นับเป็นเงินสด[^:]*SGOV นับเป็นเงินสด[^:]*กรอกเอง/.test(rules), rules.slice(rules.indexOf("ที่มาของหุ้นที่ถือ"), rules.indexOf("ที่มาของหุ้นที่ถือ") + 500));
   t("…a held stock whose signals are not complete is not judged: HOLD · สัญญาณไม่ครบ, weight kept, no SELL / REDUCE 50% / top-up — the old \"judged on EMA alone\" is gone from the rules and from the page",
     /ถ้าถืออยู่ ระบบยังไม่ตัดสิน[^:]*“HOLD · สัญญาณไม่ครบ”[^:]*คงน้ำหนักเดิม[^:]*ไม่ขึ้น SELL ไม่ขึ้น REDUCE 50% และไม่เติมกลับ/.test(rules) && rules.indexOf("ตัดสินจาก EMA") < 0 && read("system-daily-trading-page.js").indexOf("ตัดสินจาก EMA") < 0, rules.slice(rules.indexOf("ข้อมูล:"), rules.indexOf("ข้อมูล:") + 600));
 
-  t("…the cash line gives a REDUCE 50%'s target as it is computed: half the grade cap — or what is held, when that is less", /REDUCE 50% = ครึ่งหนึ่งของเพดานเกรด หรือเท่าที่ถืออยู่ถ้าน้อยกว่านั้น/.test(rules) && /ถ้าน้ำหนักที่ถือรวมกันเกิน 100% หน้าจะเตือน/.test(rules), rules.slice(rules.indexOf("เงินที่เหลือ"), rules.indexOf("เงินที่เหลือ") + 400));
+  t("…the cash line gives a REDUCE 50%'s target as it is computed: half the grade's target weight — or what is held, when that is less", /REDUCE 50% = ครึ่งหนึ่งของน้ำหนักเป้า หรือเท่าที่ถืออยู่ถ้าน้อยกว่านั้น/.test(rules) && /ถ้าน้ำหนักที่ถือรวมกันเกิน 100% หน้าจะเตือน/.test(rules), rules.slice(rules.indexOf("เงินที่เหลือ"), rules.indexOf("เงินที่เหลือ") + 400));
   t("…a stock that did not load: no BUY / SELL / REDUCE 50% — and if it is held, the rules say what it shows (HOLD · ไม่มีข้อมูล, weight kept)", /โหลดราคาไม่ได้จะไม่ขึ้น BUY ไม่ขึ้น SELL และไม่ขึ้น REDUCE 50% — ถ้าถืออยู่จะขึ้น “HOLD · ไม่มีข้อมูล” และนับน้ำหนักเท่าเดิม/.test(rules), rules.slice(rules.indexOf("โหลดราคาไม่ครบ")));
   t("…the old exit rule is gone from everything a user reads: no \"Hold Buffer\", no \"SELL เมื่อ EMA 12 ≤ EMA 26\" (the rules card · the page's texts · the menu's subtitle)",
     rules.indexOf("Hold Buffer") < 0 && rules.indexOf("SELL เมื่อ EMA 12 ≤ EMA 26") < 0 && read("system-daily-trading-page.js").indexOf("Hold Buffer") < 0 && read("app-navigation.js").indexOf("Hold Buffer") < 0 && /"\/system-daily-trading": \{[^}]*Scale Out 50%/.test(read("app-navigation.js")));
@@ -669,22 +922,22 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   pick(root, ".sdt-tk", "data-tk", "SHOP").fire("click");
   t("tap SHOP again → not held · BUY again · count 2", same(L.saved().holdings, ["PLTR", "META"]) && pick(root, ".sdt-tk", "data-tk", "SHOP").getAttribute("aria-pressed") === "false" && root.querySelector("#sdtHeldCount").textContent === "2" && /sdt-b-buy">BUY</.test(rowOf(resultsOf(root), "SHOP")));
   var cap = root.querySelector("#sdtCapital");
-  t("the capital field shows the stored 10000", cap.value === "10000");
+  t("the capital field (in the holdings card, baht) shows the stored 10000 — SHOP's 15% is ฿1,500", cap.value === "10000" && holdingsOf(root).indexOf('id="sdtCapital"') > 0 && rowOf(resultsOf(root), "SHOP").indexOf("฿1,500") >= 0, rowOf(resultsOf(root), "SHOP"));
   cap.value = "20000"; cap.fire("input");
-  t("type 20000 → saved · SHOP's 15% is now $3,000 · the field keeps what was typed", L.saved().capital === 20000 && rowOf(resultsOf(root), "SHOP").indexOf("$3,000") >= 0 && cap.value === "20000", rowOf(resultsOf(root), "SHOP"));
+  t("type 20000 → saved · SHOP's 15% is now ฿3,000 · the field keeps what was typed", L.saved().capitalThb === 20000 && rowOf(resultsOf(root), "SHOP").indexOf("฿3,000") >= 0 && cap.value === "20000" && root.querySelector("#sdtCapital") === cap, rowOf(resultsOf(root), "SHOP"));
   cap.fire("change");
-  t("…leaving the field (unlocked) changes nothing: still 20000 on screen and in store", cap.value === "20000" && L.saved().capital === 20000);
+  t("…leaving the field (unlocked) changes nothing: still 20000 on screen and in store", cap.value === "20000" && L.saved().capitalThb === 20000);
   cap.value = ""; cap.fire("input");
-  t("clear the field → a line asks for the capital · no dollar figures · the saved 20000 is not thrown away", /กรอกเงินทุน/.test(resultsOf(root)) && rowOf(resultsOf(root), "SHOP").indexOf("$3,000") < 0 && L.saved().capital === 20000);
+  t("clear the field → a line asks for the capital · no baht figures · the saved 20000 is not thrown away", /กรอกเงินทุน/.test(resultsOf(root)) && rowOf(resultsOf(root), "SHOP").indexOf("฿3,000") < 0 && !/฿[\d,]/.test(resultsOf(root)) && L.saved().capitalThb === 20000);
   cap.value = "20000"; cap.fire("input");
   pick(root, ".sdt-filter", "data-filter", "BUY").fire("click");
   t("tap the BUY filter → only the 2 BUY rows, BUY pressed", count(resultsOf(root), /<tr class="sdt-row /g) === 2 && /data-filter="BUY" aria-pressed="true"/.test(resultsOf(root)), count(resultsOf(root), /<tr class="sdt-row /g));
   pick(root, ".sdt-filter", "data-filter", "ALL").fire("click");
   t("tap ทั้งหมด → all 19 + the cash row are back", count(resultsOf(root), /<tr class="sdt-row /g) === 20);
   L.lock.on = true; L.fire("portfolio-privacy-changed");
-  t("lock → the money cells turn to $XXX and the capital field goes blank", resultsOf(root).indexOf("$3,000") < 0 && resultsOf(root).indexOf("$XXX") >= 0 && root.querySelector("#sdtCapital").value === "" && configOf(root).indexOf("20000") < 0);
+  t("lock → the money cells turn to ฿XXX and the capital field goes blank (20000 is in neither card)", resultsOf(root).indexOf("฿3,000") < 0 && resultsOf(root).indexOf("฿XXX") >= 0 && root.querySelector("#sdtCapital").value === "" && configOf(root).indexOf("20000") < 0 && holdingsOf(root).indexOf("20000") < 0);
   L.lock.on = false; L.fire("portfolio-privacy-changed");
-  t("unlock → the figures and the capital come back", rowOf(resultsOf(root), "SHOP").indexOf("$3,000") >= 0 && root.querySelector("#sdtCapital").value === "20000");
+  t("unlock → the figures and the capital come back", rowOf(resultsOf(root), "SHOP").indexOf("฿3,000") >= 0 && root.querySelector("#sdtCapital").value === "20000");
   t("after all those redraws every button still has exactly one click handler", root.querySelectorAll(".sdt-tk").length === 19 && root.querySelectorAll(".sdt-tk").every(function (b) { return (b.listeners.click || []).length === 1; }) && root.querySelectorAll(".sdt-filter").length === 7 && root.querySelectorAll(".sdt-filter").every(function (b) { return (b.listeners.click || []).length === 1; }) && (root.querySelector("#sdtScan").listeners.click || []).length === 1 &&
     root.querySelectorAll(".sdt-src").length === 2 && root.querySelectorAll(".sdt-src").every(function (b) { return (b.listeners.click || []).length === 1; }));
   t("none of this fetched anything again (still 19 requests, none to AI Portfolio Manager)", L.calls.length === 19 && L.pmCalls.length === 0);
@@ -694,10 +947,10 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   cfgDraws = cfgBox.draws; holdDraws = holdBox.draws;
   function wField(tk) { return pick(root, ".sdt-w", "data-tk", tk); }
   function wWrap(tk) { return pick(root, ".sdt-wl", "data-tk", tk); }
-  function cashOf() { var m = /Cash \/ SGOV Reserve[\s\S]{0,200}?>([\d.]+%)</.exec(resultsOf(root)); return m ? m[1] : null; }
+  function cashOf() { return afterCash(resultsOf(root)); }   // the cash once today's signals are acted on
   t("held stocks show their weight field (PLTR), the others keep it hidden (SHOP) · before any weight: PLTR 15 + SHOP 15 + NVDA 5 → cash 65%", wWrap("PLTR").hidden === false && wWrap("SHOP").hidden === true && cashOf() === "65%", cashOf());
   wField("PLTR").value = "8"; wField("PLTR").fire("input");
-  t("type 8 beside PLTR → saved · PLTR's row is HOLD 8% · $800 · cash grows to 72% — no rescan, no redraw of the config bar", L.saved().weights.PLTR === 8 && />8%</.test(rowOf(resultsOf(root), "PLTR")) && rowOf(resultsOf(root), "PLTR").indexOf("$800") >= 0 && cashOf() === "72%" && cfgBox.draws === cfgDraws && holdBox.draws === holdDraws && L.calls.length === 19, [L.saved().weights, cashOf()]);
+  t("type 8 beside PLTR → saved · PLTR's row is HOLD 8% · ฿800 · cash grows to 72% — no rescan, no redraw of the config bar", L.saved().weights.PLTR === 8 && />8%</.test(rowOf(resultsOf(root), "PLTR")) && rowOf(resultsOf(root), "PLTR").indexOf("฿800") >= 0 && cashOf() === "72%" && cfgBox.draws === cfgDraws && holdBox.draws === holdDraws && L.calls.length === 19, [L.saved().weights, cashOf()]);
   wField("PLTR").value = "150"; wField("PLTR").fire("input");
   t("type 150 (not a weight) → the field is marked invalid · the stored 8 stays and so does the table", wField("PLTR").getAttribute("aria-invalid") === "true" && L.saved().weights.PLTR === 8 && cashOf() === "72%", L.saved().weights);
   wField("PLTR").value = "abc"; wField("PLTR").fire("input");
@@ -714,9 +967,12 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   pick(root, ".sdt-tk", "data-tk", "SHOP").fire("click");
   t("tap SHOP (now held) → its weight field appears", wWrap("SHOP").hidden === false && wField("SHOP").value === "");
   wField("SHOP").value = "10"; wField("SHOP").fire("input");
-  t("SHOP held at 10% (healthy, all three conditions met) → saved · topped back up: HOLD · เติมกลับ, target 15% · $1,500 · cash stays 65% (PLTR 15 + SHOP 15 + NVDA 5)", L.saved().weights.SHOP === 10 && /sdt-b-topup">HOLD · เติมกลับ</.test(rowOf(resultsOf(root), "SHOP")) && />15%</.test(rowOf(resultsOf(root), "SHOP")) && rowOf(resultsOf(root), "SHOP").indexOf("$1,500") >= 0 && rowOf(resultsOf(root), "SHOP").indexOf("เติมกลับจาก 10% เป็น 15%") >= 0 && cashOf() === "65%", [rowOf(resultsOf(root), "SHOP"), cashOf()]);
+  t("SHOP held at 10% (healthy, all three conditions met) — the bottom of Grade A's OK band (10–15): saved · a plain HOLD at 10% · ฿1,000, no top-up · cash 70% (PLTR 15 + SHOP 10 + NVDA 5)",
+    L.saved().weights.SHOP === 10 && /sdt-badge sdt-b-hold">HOLD</.test(rowOf(resultsOf(root), "SHOP")) && />10%</.test(rowOf(resultsOf(root), "SHOP")) && rowOf(resultsOf(root), "SHOP").indexOf("฿1,000") >= 0 && rowOf(resultsOf(root), "SHOP").indexOf("ถืออยู่ 10% อยู่ในช่วงโอเค 10–15%") >= 0 && rowOf(resultsOf(root), "SHOP").indexOf("เติมกลับ") < 0 && cashOf() === "70%", [rowOf(resultsOf(root), "SHOP"), cashOf()]);
+  wField("SHOP").value = "9.9"; wField("SHOP").fire("input");
+  t("SHOP held at 9.9% (just below the band) → topped back up to the target: HOLD · เติมกลับ, target 15% · ฿1,500 · cash 65% (PLTR 15 + SHOP 15 + NVDA 5)", L.saved().weights.SHOP === 9.9 && /sdt-b-topup">HOLD · เติมกลับ</.test(rowOf(resultsOf(root), "SHOP")) && />15%</.test(rowOf(resultsOf(root), "SHOP")) && rowOf(resultsOf(root), "SHOP").indexOf("฿1,500") >= 0 && rowOf(resultsOf(root), "SHOP").indexOf("เติมกลับจาก 9.9% เป็น 15% (ต่ำกว่าช่วงโอเค 10–15%)") >= 0 && cashOf() === "65%", [rowOf(resultsOf(root), "SHOP"), cashOf()]);
   wField("SHOP").value = "20"; wField("SHOP").fire("input");
-  t("SHOP held at 20% (above its cap) → plain HOLD 20% · $2,000 · cash 60% — nothing is trimmed, nothing topped up", /sdt-badge sdt-b-hold">HOLD</.test(rowOf(resultsOf(root), "SHOP")) && />20%</.test(rowOf(resultsOf(root), "SHOP")) && rowOf(resultsOf(root), "SHOP").indexOf("$2,000") >= 0 && cashOf() === "60%", [rowOf(resultsOf(root), "SHOP"), cashOf()]);
+  t("SHOP held at 20% (above its band) → plain HOLD 20% · ฿2,000 · cash 60% — nothing is trimmed, nothing topped up, and the row says it is above the band with no sell signal", /sdt-badge sdt-b-hold">HOLD</.test(rowOf(resultsOf(root), "SHOP")) && />20%</.test(rowOf(resultsOf(root), "SHOP")) && rowOf(resultsOf(root), "SHOP").indexOf("฿2,000") >= 0 && rowOf(resultsOf(root), "SHOP").indexOf("ถืออยู่ 20% เกินช่วงโอเค 10–15% — ไม่มีสัญญาณขาย") >= 0 && cashOf() === "60%", [rowOf(resultsOf(root), "SHOP"), cashOf()]);
   pick(root, ".sdt-tk", "data-tk", "SHOP").fire("click");
   t("tap SHOP again (sold) → its weight is forgotten, the field is emptied and hidden · SHOP is a BUY at the cap again", !("SHOP" in L.saved().weights) && wWrap("SHOP").hidden === true && wField("SHOP").value === "" && /sdt-b-buy">BUY</.test(rowOf(resultsOf(root), "SHOP")) && />15%</.test(rowOf(resultsOf(root), "SHOP")), L.saved());
   pick(root, ".sdt-tk", "data-tk", "SHOP").fire("click");
@@ -725,20 +981,20 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   t("each weight field has exactly one input handler · still no rescan, and the card was never rebuilt under the typing", holdBox.draws === holdDraws && root.querySelectorAll(".sdt-w").length === 19 && root.querySelectorAll(".sdt-w").every(function (f) { return (f.listeners.input || []).length === 1; }) && L.calls.length === 19);
 
   console.log("== using the page: Scale Out 50% follows the weights as they are typed ==");
-  var SO = page({ series: scaleSeries, stored: { source: "manual", capital: 10000, holdings: ["META", "PLTR"] } });
+  var SO = page({ series: scaleSeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META", "PLTR"] } });
   var so = new Root();
   SO.doc.rootEl = so;
   await SO.P.load(so);
   function soRow(tk) { return rowOf(resultsOf(so), tk); }
-  function soCash() { var m = /Cash \/ SGOV Reserve[\s\S]{0,200}?>([\d.]+%)</.exec(resultsOf(so)); return m ? m[1] : null; }
+  function soCash() { return afterCash(resultsOf(so)); }
   function soW(tk) { return pick(so, ".sdt-w", "data-tk", tk); }
-  t("after loading: META is REDUCE 50%, down to 7.5% (its weight was not entered: counted at the cap, 15%) · cash 57.5% · the filter row has 7 buttons", /sdt-b-reduce">REDUCE 50%</.test(soRow("META")) && soRow("META").indexOf("ลดให้เหลือ 7.5%") >= 0 && soRow("META").indexOf("นับตามเพดานเกรด 15%") >= 0 && soCash() === "57.5%" && so.querySelectorAll(".sdt-filter").length === 7, [soRow("META"), soCash()]);
+  t("after loading: META is REDUCE 50%, down to 7.5% (its weight was not entered: counted at the target, 15%) · cash 57.5% · the filter row has 7 buttons", /sdt-b-reduce">REDUCE 50%</.test(soRow("META")) && soRow("META").indexOf("ลดให้เหลือ 7.5%") >= 0 && soRow("META").indexOf("นับตามน้ำหนักเป้า 15%") >= 0 && soCash() === "57.5%" && so.querySelectorAll(".sdt-filter").length === 7, [soRow("META"), soCash()]);
   soW("META").value = "7.5"; soW("META").fire("input");
   t("type 7.5 beside META (the half was sold) → still REDUCE 50%, now marked done: nothing more to sell · cash unchanged · no rescan", /class="sdt-row sdt-reduce sdt-done"/.test(soRow("META")) && soRow("META").indexOf("ไม่ต้องลดเพิ่ม") >= 0 && SO.saved().weights.META === 7.5 && soCash() === "57.5%" && SO.calls.length === 19, [soRow("META"), soCash()]);
   soW("META").value = "20"; soW("META").fire("input");
   t("type 20 → to be reduced again, from 20% to 7.5%", soRow("META").indexOf("ลดจาก 20% เหลือ 7.5%") >= 0 && soRow("META").indexOf("sdt-done") < 0 && soCash() === "57.5%", soRow("META"));
   soW("PLTR").value = "6"; soW("PLTR").fire("input");
-  t("type 6 beside PLTR (healthy, below its 15% cap) → HOLD · เติมกลับ, from 6% to 15% · cash still 57.5%", /sdt-b-hold sdt-b-topup">HOLD · เติมกลับ</.test(soRow("PLTR")) && soRow("PLTR").indexOf("เติมกลับจาก 6% เป็น 15%") >= 0 && />15%</.test(soRow("PLTR")) && soCash() === "57.5%", [soRow("PLTR"), soCash()]);
+  t("type 6 beside PLTR (healthy, below its OK band 10–15%) → HOLD · เติมกลับ, from 6% to the 15% target · cash still 57.5%", /sdt-b-hold sdt-b-topup">HOLD · เติมกลับ</.test(soRow("PLTR")) && soRow("PLTR").indexOf("เติมกลับจาก 6% เป็น 15%") >= 0 && />15%</.test(soRow("PLTR")) && soCash() === "57.5%", [soRow("PLTR"), soCash()]);
   pick(so, ".sdt-filter", "data-filter", "REDUCE").fire("click");
   t("tap the REDUCE 50% filter → only META's row, the button pressed", count(resultsOf(so), /<tr class="sdt-row /g) === 1 && soRow("META") !== "" && /data-filter="REDUCE" aria-pressed="true"/.test(resultsOf(so)), count(resultsOf(so), /<tr class="sdt-row /g));
   pick(so, ".sdt-filter", "data-filter", "ALL").fire("click");
@@ -760,7 +1016,7 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   half.value = "B";
 
   console.log("== using the page: caps and names (edited in place — the card is not rebuilt) ==");
-  var E = page({ series: holdSeries, stored: { source: "manual", capital: 10000, holdings: ["META", "PLTR"] } });
+  var E = page({ series: holdSeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META", "PLTR"] } });
   var er = new Root();
   E.doc.rootEl = er;
   await E.P.load(er);
@@ -769,19 +1025,19 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   function msg() { return er.querySelector("#sdtEdMsg").textContent; }
   function names() { return E.saved().grades.map(function (g) { return g.name + ":" + g.cap; }).join(" "); }
   ed(".sdt-g-cap", 0).value = "10"; ed(".sdt-g-cap", 0).fire("change");
-  t("Grade A's cap 15 → 10: saved · SHOP's BUY is now 10% · $1,000 · PLTR (held, no weight entered) counts 10% too", names() === "A:10 B:8 C:5" && />10%</.test(rowOf(resultsOf(er), "SHOP")) && rowOf(resultsOf(er), "SHOP").indexOf("$1,000") >= 0 && />10%</.test(rowOf(resultsOf(er), "PLTR")) && rowOf(resultsOf(er), "PLTR").indexOf("นับตามเพดานเกรด 10%") >= 0, [names(), rowOf(resultsOf(er), "SHOP")]);
+  t("Grade A's target 15 → 10: saved · SHOP's BUY is now 10% · ฿1,000 · PLTR (held, no weight entered) counts 10% too · the band (10–15) still holds the target, so it is left as it is", names() === "A:10 B:8 C:5" && />10%</.test(rowOf(resultsOf(er), "SHOP")) && rowOf(resultsOf(er), "SHOP").indexOf("฿1,000") >= 0 && />10%</.test(rowOf(resultsOf(er), "PLTR")) && rowOf(resultsOf(er), "PLTR").indexOf("นับตามน้ำหนักเป้า 10%") >= 0 && E.saved().grades[0].min === 10 && E.saved().grades[0].max === 15 && msg() === "", [names(), rowOf(resultsOf(er), "SHOP"), msg()]);
   t("…neither card was rebuilt: the heading and the weight placeholders of that grade were rewritten in place (A → 10 · C stays 5)", eBox.draws === eDraws && eHold.draws === eHoldDraws && pick(er, ".sdt-gcap", "data-g", "0").textContent === "10" && pick(er, ".sdt-gcap", "data-g", "2").textContent === "5" &&
     pick(er, ".sdt-w", "data-tk", "SHOP").getAttribute("placeholder") === "10" && pick(er, ".sdt-w", "data-tk", "SPCX").getAttribute("placeholder") === "10" && pick(er, ".sdt-w", "data-tk", "NVDA").getAttribute("placeholder") === "5" && pick(er, ".sdt-w", "data-tk", "LLY").getAttribute("placeholder") === "8");
   ["0", "abc", "101", ""].forEach(function (bad) {
     ed(".sdt-g-cap", 0).value = bad; ed(".sdt-g-cap", 0).fire("change");
-    t("cap " + JSON.stringify(bad) + " is refused: the field goes back to 10, a line says what a cap must be, nothing is saved", ed(".sdt-g-cap", 0).value === "10" && /เพดานต้องเป็นตัวเลขมากกว่า 0 และไม่เกิน 100/.test(msg()) && names() === "A:10 B:8 C:5", [ed(".sdt-g-cap", 0).value, msg()]);
+    t("target " + JSON.stringify(bad) + " is refused: the field goes back to 10, a line says what a target weight must be, nothing is saved", ed(".sdt-g-cap", 0).value === "10" && msg() === "น้ำหนักเป้าต้องเป็นตัวเลขมากกว่า 0 และไม่เกิน 100" && names() === "A:10 B:8 C:5", [ed(".sdt-g-cap", 0).value, msg()]);
   });
   ed(".sdt-g-cap", 0).value = "15"; ed(".sdt-g-cap", 0).fire("change");
   t("a good cap clears the line", msg() === "" && names() === "A:15 B:8 C:5");
   ed(".sdt-g-name", 0).value = " S "; ed(".sdt-g-name", 0).fire("change");
   t("rename Grade A to S: saved · its stocks follow (PLTR, SHOP → S) · the field shows the trimmed name", names() === "S:15 B:8 C:5" && E.saved().gradeOf.PLTR === "S" && E.saved().gradeOf.SHOP === "S" && E.saved().gradeOf.NVDA === "C" && ed(".sdt-g-name", 0).value === "S", E.saved().gradeOf);
-  t("…the table's Grade column says S · the heading and all 19 pickers' first option were rewritten in place (no rebuild)", /<td>S<\/td>/.test(rowOf(resultsOf(er), "SHOP")) && /<td>C<\/td>/.test(rowOf(resultsOf(er), "NVDA")) && eBox.draws === eDraws && eHold.draws === eHoldDraws &&
-    er.querySelectorAll(".sdt-gname").filter(function (x) { return x.getAttribute("data-g") === "0"; }).length === 20 && er.querySelectorAll(".sdt-gname").filter(function (x) { return x.getAttribute("data-g") === "0"; }).every(function (x) { return x.textContent === "S"; }) &&
+  t("…the table's Grade column says S · the heading, all 19 pickers' first option and the add-a-ticker grade picker's were rewritten in place (no rebuild)", /<td>S<\/td>/.test(rowOf(resultsOf(er), "SHOP")) && /<td>C<\/td>/.test(rowOf(resultsOf(er), "NVDA")) && eBox.draws === eDraws && eHold.draws === eHoldDraws &&
+    er.querySelectorAll(".sdt-gname").filter(function (x) { return x.getAttribute("data-g") === "0"; }).length === 21 && er.querySelectorAll(".sdt-gname").filter(function (x) { return x.getAttribute("data-g") === "0"; }).every(function (x) { return x.textContent === "S"; }) &&
     er.querySelectorAll(".sdt-gname").filter(function (x) { return x.getAttribute("data-g") === "1"; }).every(function (x) { return x.textContent === "B"; }), er.querySelectorAll(".sdt-gname").length);
   [["b", "another grade's name"], ["", "empty"], ["SEVENCH", "longer than 6 characters"]].forEach(function (c) {
     ed(".sdt-g-name", 0).value = c[0]; ed(".sdt-g-name", 0).fire("change");
@@ -821,7 +1077,7 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   ed(".sdt-g-up", 0).fire("click");
   t("…a tap on the disabled ▲ changes nothing", names() === "S:20 A:15 B:8 C:5");
   sel("SHOP").value = "0"; sel("SHOP").fire("change");
-  t("put SHOP in S: it is the first BUY now, at 20% · $2,000", E.saved().gradeOf.SHOP === "S" && />20%</.test(rowOf(resultsOf(er), "SHOP")) && rowOf(resultsOf(er), "SHOP").indexOf("$2,000") >= 0 && /<td>S<\/td>/.test(rowOf(resultsOf(er), "SHOP")) &&
+  t("put SHOP in S: it is the first BUY now, at 20% · ฿2,000", E.saved().gradeOf.SHOP === "S" && />20%</.test(rowOf(resultsOf(er), "SHOP")) && rowOf(resultsOf(er), "SHOP").indexOf("฿2,000") >= 0 && /<td>S<\/td>/.test(rowOf(resultsOf(er), "SHOP")) &&
     resultsOf(er).indexOf('data-ticker="SHOP"') < resultsOf(er).indexOf('data-ticker="NVDA"'), rowOf(resultsOf(er), "SHOP"));
   ed(".sdt-g-down", 0).fire("click");
   t("▼ on S: A is first again, S second · the keyboard stays on S's ▼", names() === "A:15 S:20 B:8 C:5" && focused === ed(".sdt-g-down", 1), names());
@@ -842,17 +1098,17 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   reset().fire("click");
   t("…so the next tap only asks again", /กดอีกครั้งเพื่อยืนยัน/.test(reset().textContent) && names() === "A:15 B:12 C:6");
   reset().fire("click");
-  t("second tap: A 15 · B 8 · C 5 and every stock back in its own grade (NVDA → C) — holdings, PLTR's 9% and the capital stay", names() === "A:15 B:8 C:5" && same(E.saved().gradeOf, DEF_OF) && same(E.saved().holdings, ["PLTR", "META"]) && E.saved().weights.PLTR === 9 && E.saved().capital === 10000 &&
+  t("second tap: A 15 · B 8 · C 5 and every stock back in its own grade (NVDA → C) — holdings, PLTR's 9% and the capital stay", names() === "A:15 B:8 C:5" && same(E.saved().gradeOf, DEF_OF) && same(E.saved().holdings, ["PLTR", "META"]) && E.saved().weights.PLTR === 9 && E.saved().capitalThb === 10000 && same(E.saved().grades, DEF_GRADES) &&
     />5%</.test(rowOf(resultsOf(er), "NVDA")) && />9%</.test(rowOf(resultsOf(er), "PLTR")) && /คืนค่าเริ่มต้นของ Model 7C/.test(reset().textContent), E.saved());
   // the capital field emptied (a line asks for it), then the card is rebuilt by an edit: the field shows the stored
   // capital again, so the "enter the capital" state must go with the text that caused it
   var capE = er.querySelector("#sdtCapital");
   capE.value = ""; capE.fire("input");
-  var asked = /กรอกเงินทุน/.test(resultsOf(er)) && rowOf(resultsOf(er), "SHOP").indexOf("$1,500") < 0;
+  var asked = /กรอกเงินทุน/.test(resultsOf(er)) && rowOf(resultsOf(er), "SHOP").indexOf("฿1,500") < 0;
   er.querySelector(".sdt-g-add").fire("click");
-  t("capital emptied (a line asks for it), then + เพิ่มเกรด rebuilds the card: the field shows the stored 10000 again — the line is gone and the dollar figures are back", asked && er.querySelector("#sdtCapital").value === "10000" && !/กรอกเงินทุน/.test(resultsOf(er)) && rowOf(resultsOf(er), "SHOP").indexOf("$1,500") >= 0, [asked, er.querySelector("#sdtCapital").value, rowOf(resultsOf(er), "SHOP")]);
+  t("capital emptied (a line asks for it), then + เพิ่มเกรด rebuilds the cards: the field shows the stored 10000 again — the line is gone and the baht figures are back", asked && er.querySelector("#sdtCapital").value === "10000" && !/กรอกเงินทุน/.test(resultsOf(er)) && rowOf(resultsOf(er), "SHOP").indexOf("฿1,500") >= 0, [asked, er.querySelector("#sdtCapital").value, rowOf(resultsOf(er), "SHOP")]);
   ed(".sdt-g-del", 3).fire("click");
-  t("after all those rebuilds every editor control has exactly one handler", [[".sdt-g-up", "click", 3], [".sdt-g-down", "click", 3], [".sdt-g-del", "click", 3], [".sdt-g-add", "click", 1], [".sdt-g-reset", "click", 1], [".sdt-g-name", "change", 3], [".sdt-g-cap", "change", 3], [".sdt-s-grade", "change", 19]].every(function (c) {
+  t("after all those rebuilds every editor control has exactly one handler", [[".sdt-g-up", "click", 3], [".sdt-g-down", "click", 3], [".sdt-g-del", "click", 3], [".sdt-g-add", "click", 1], [".sdt-g-reset", "click", 1], [".sdt-g-name", "change", 3], [".sdt-g-cap", "change", 3], [".sdt-g-min", "change", 3], [".sdt-g-max", "change", 3], [".sdt-s-grade", "change", 19]].every(function (c) {
     var els = er.querySelectorAll(c[0]); return els.length === c[2] && els.every(function (x) { return (x.listeners[c[1]] || []).length === 1; });
   }) && (er.querySelector("#sdtEditor").listeners.toggle || []).length === 1);
   t("none of the editing fetched anything (19 requests, the first scan)", E.calls.length === 19);
@@ -862,23 +1118,23 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   var E2 = page({ series: holdSeries, storedV2: E.saved() });
   var er2 = new Root();
   await E2.P.load(er2);
-  t("a new visit reads it all back: PLTR held at 9% → HOLD 9% · $900", />9%</.test(rowOf(resultsOf(er2), "PLTR")) && rowOf(resultsOf(er2), "PLTR").indexOf("$900") >= 0 && /value="9"/.test(wl(holdingsOf(er2), "PLTR")) && E2.pmCalls.length === 0, rowOf(resultsOf(er2), "PLTR"));
+  t("a new visit reads it all back: PLTR held at 9% → HOLD 9% · ฿900", />9%</.test(rowOf(resultsOf(er2), "PLTR")) && rowOf(resultsOf(er2), "PLTR").indexOf("฿900") >= 0 && /value="9"/.test(wl(holdingsOf(er2), "PLTR")) && E2.pmCalls.length === 0, rowOf(resultsOf(er2), "PLTR"));
 
   console.log("== typing while locked must not destroy the hidden capital ==");
-  var K = page({ locked: true, series: demoSeries, stored: { source: "manual", capital: 10000, holdings: ["META", "PLTR"] } });
+  var K = page({ locked: true, series: demoSeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META", "PLTR"] } });
   var rk = new Root();
   await K.P.load(rk);
-  var capK = rk.querySelector("#sdtCapital");
-  t("locked: the field is blank", capK.value === "");
+  var capK = rk.querySelector("#sdtCapital"), storedK = K.store.sdtConfig_v2;
+  t("locked: the field is blank", capK.value === "" && holdingsOf(rk).indexOf("10000") < 0);
   capK.value = "5"; capK.fire("input");
-  t("locked: one keystroke (\"5\", on the way to a bigger number) does not overwrite the stored 10000", !("sdtConfig_v2" in K.store) && K.P.loadConfig().capital === 10000, K.store);
+  t("locked: one keystroke (\"5\", on the way to a bigger number) does not overwrite the stored 10000 — nothing is written at all", K.store.sdtConfig_v2 === storedK && K.P.loadConfig().capitalThb === 10000, K.store);
   capK.value = "50000"; capK.fire("input"); capK.fire("change");
-  t("locked: leaving the field commits the finished number (50000)", K.saved().capital === 50000, K.saved());
-  t("…and the number goes back behind the lock: the field is blank again, 50000 is not left on screen", capK.value === "" && configOf(rk).indexOf("50000") < 0, capK.value);
+  t("locked: leaving the field commits the finished number (50000)", K.saved().capitalThb === 50000, K.saved());
+  t("…and the number goes back behind the lock: the field is blank again, 50000 is not left on screen", capK.value === "" && configOf(rk).indexOf("50000") < 0 && holdingsOf(rk).indexOf("50000") < 0 && resultsOf(rk).indexOf("50000") < 0, capK.value);
   capK.value = ""; capK.fire("input"); capK.fire("change");
-  t("locked: an emptied field keeps the stored capital and raises no warning", K.saved().capital === 50000 && !/กรอกเงินทุน/.test(resultsOf(rk)));
+  t("locked: an emptied field keeps the stored capital and raises no warning", K.saved().capitalThb === 50000 && !/กรอกเงินทุน/.test(resultsOf(rk)));
   capK.value = "-3"; capK.fire("input"); capK.fire("change");
-  t("locked: a number that is not above 0 is refused with the hint · the stored capital stays", K.saved().capital === 50000 && /กรอกเงินทุน/.test(resultsOf(rk)));
+  t("locked: a number that is not above 0 is refused with the hint · the stored capital stays", K.saved().capitalThb === 50000 && /กรอกเงินทุน/.test(resultsOf(rk)));
 
   console.log("== failures: error card · retry · one scan at a time ==");
   var failing = true;
@@ -898,16 +1154,50 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   var Bt = page({ series: demoSeries });
   var rb = new Root();
   Bt.doc.rootEl = rb;
-  t("a document still loading: nothing is fetched yet", Bt.calls.length === 0);
+  t("a document still loading: nothing is fetched yet", Bt.calls.length === 0 && Bt.pmCalls.length === 0);
   Bt.fire("DOMContentLoaded");
+  var openedT = Bt.pmCalls.length;
+  await Bt.P.open(rb);
+  // round six — the user: "เมื่อกดเข้ามาที่หน้า system daily trading ไม่ต้อง load ดึงค่าทุกครั้งที่เข้ามาให้จำค่าเดิมเอาไว้"
+  t("round six: the page opens itself when the document is ready and fetches NO price — nothing is kept in this browser yet, so it says how to get a scan, with the button · the rate is not asked either",
+    Bt.calls.length === 0 && Bt.fxCalls.length === 0 && /class="gc-card gc-neutral sdt-card sdt-empty"/.test(resultsOf(rb)) && /ยังไม่มีผลสแกนที่จำไว้ในเครื่องนี้/.test(resultsOf(rb)) && /<button type="button" class="gc-btn sdt-retry">Refresh \/ Scan Signals<\/button>/.test(resultsOf(rb)), [Bt.calls.length, resultsOf(rb).slice(0, 300)]);
+  t("…AI Portfolio Manager alone is read, quietly, the moment the page opens (its two GETs — the answer is kept for the next visit)", openedT === 2 && Bt.pmCalls.length === 2 && !!Bt.kept("sdt_pm_v1") && Array.isArray(Bt.kept("sdt_pm_v1").view.positions), Bt.pmCalls);
+  rb.querySelector(".sdt-retry").fire("click");
   var started = Bt.calls.length;
   await Bt.P.load(rb);
-  t("the page starts itself when the document is ready (5 requests in flight at once) — one scan, the table drawn", started === 5 && Bt.calls.length === 19 && /<table/.test(resultsOf(rb)), [started, Bt.calls.length]);
+  t("…its button scans (5 requests in flight at once): 19 requests, the table drawn — and the scan is kept (sdt_scan_v1: every series, the failed one, when the bars were judged and when it ran)",
+    started === 5 && Bt.calls.length === 19 && /<table/.test(resultsOf(rb)) && !!Bt.kept("sdt_scan_v1") && Object.keys(Bt.kept("sdt_scan_v1").series).length === 18 && same(Bt.kept("sdt_scan_v1").failed, ["CBRS"]) && Bt.kept("sdt_scan_v1").scanAt === NOW && Bt.kept("sdt_scan_v1").scannedAt === NOW, [started, Bt.calls.length]);
+  var KEPT_SCAN = Bt.kept("sdt_scan_v1"), KEPT_PM = Bt.kept("sdt_pm_v1");
   var rd = new Root();
-  var Bd = page({ series: demoSeries, ready: rd });
-  var startedD = Bd.calls.length;
-  await Bd.P.load(rd);
-  t("a document already loaded when the script runs: the scan starts right away", startedD === 5 && Bd.calls.length === 19 && /<table/.test(resultsOf(rd)), [startedD, Bd.calls.length]);
+  var Bd = page({ series: demoSeries, ready: rd, big: { sdt_scan_v1: KEPT_SCAN, sdt_pm_v1: KEPT_PM }, now: "2026-12-15T09:30:00.000Z" });
+  t("a document already loaded when the script runs: the page opens at once — and while the kept scan is read back it says so", /กำลังเปิดผลสแกนล่าสุดที่จำไว้…/.test(resultsOf(rd)) && Bd.calls.length === 0, resultsOf(rd).slice(0, 200));
+  await Bd.P.open(rd);
+  t("…a scan kept from an earlier visit is drawn with no price request: the same rows, the same EOD date, and when it ran (the kept moment, not the moment the page opened 6½ hours later)",
+    Bd.calls.length === 0 && Bd.fxCalls.length === 0 && /<table/.test(resultsOf(rd)) && rowOf(resultsOf(rd), "SHOP") === rowOf(resultsOf(rb), "SHOP") && rowOf(resultsOf(rd), "META") === rowOf(resultsOf(rb), "META") &&
+    /14 ธ\.ค\. 2569/.test(asofOf(rd)) && asofOf(rd) === asofOf(rb), [Bd.calls.length, asofOf(rd), asofOf(rb)]);
+  t("…and AI Portfolio Manager is read again quietly (2 GETs) — the kept read stood in while it was asked", Bd.pmCalls.length === 2, Bd.pmCalls);
+  // ---- independent review, round six
+  function flushQ() { var p = Promise.resolve(); for (var i = 0; i < 40; i++) p = p.then(function () { return new Promise(function (r) { setTimeout(r, 0); }); }); return p; }
+  // holding-revalue.js marks PM's values to the new close 1.5 s after Load Latest Data and saves them: the read made with
+  // the scan can be a day behind — the page reads PM again when it hears so
+  Bd.pm.answer = PM_OK;
+  Bd.fireWin("holdings-revalued");
+  await flushQ();
+  t("review: holdings-revalued while the page is open → AI Portfolio Manager read again (2 GETs) and drawn (META 18.75% now held) — no price fetched",
+    Bd.pmCalls.length === 4 && Bd.calls.length === 0 && chip(holdingsOf(rd), "META") && chip(holdingsOf(rd), "META").text === "META 18.75%" && /sdt-b-sell">SELL</.test(rowOf(resultsOf(rd), "META")), [Bd.pmCalls.length, Bd.calls.length]);
+  // Load Latest Data on another page, and the user clicked on to this page before its background scan finished: the
+  // mark it left says the kept scan is out of date
+  var rdue = new Root();
+  var Du = page({ series: demoSeries, ready: rdue, big: { sdt_scan_v1: KEPT_SCAN, sdt_pm_v1: KEPT_PM }, local: { sdtScanDue_v1: { at: KEPT_SCAN.scannedAt + 3600e3 } }, now: "2026-12-15T09:30:00.000Z" });
+  await Du.P.open(rdue);
+  await flushQ();   // the scan open() started (P.load here would start one itself)
+  t("review: Load Latest Data pressed after the kept scan (its background scan never finished) → opening the page scans: 19 requests, the new scan kept, the mark cleared",
+    Du.calls.length === 19 && /<table/.test(resultsOf(rdue)) && Du.kept("sdt_scan_v1").scannedAt === Date.parse("2026-12-15T09:30:00.000Z") && Du.store.sdtScanDue_v1 === undefined, [Du.calls.length, Du.store.sdtScanDue_v1]);
+  var rnd = new Root();
+  var Dn = page({ series: demoSeries, ready: rnd, big: { sdt_scan_v1: KEPT_SCAN, sdt_pm_v1: KEPT_PM }, local: { sdtScanDue_v1: { at: KEPT_SCAN.scannedAt - 1000 } }, now: "2026-12-15T09:30:00.000Z" });
+  await Dn.P.open(rnd);
+  await flushQ();
+  t("…pressed before the kept scan (that scan is its answer) → no price fetched", Dn.calls.length === 0 && /<table/.test(resultsOf(rnd)), Dn.calls.length);
   var L3 = page({ series: demoSeries, cached: true });
   var root3 = new Root();
   await L3.P.load(root3);
@@ -915,7 +1205,7 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
 
   console.log("== an open session's bar never becomes a close ==");
   function todaySeries(tk) { return tk === "META" ? WITH_TODAY() : DOWN(); }
-  var C = page({ now: "2026-12-15T20:00:00.000Z", series: todaySeries, stored: { source: "manual", capital: 10000, holdings: ["META"] } });
+  var C = page({ now: "2026-12-15T20:00:00.000Z", series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
   var rc = new Root();
   C.doc.rootEl = rc;
   await C.P.load(rc);
@@ -929,19 +1219,19 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   pick(rc, ".sdt-g-cap", "data-g", "0").value = "10"; pick(rc, ".sdt-g-cap", "data-g", "0").fire("change");
   t("…and editing a grade hours later recomputes from the same closes (META still HOLD at $388.00, now 10%)", /sdt-b-hold">HOLD</.test(rowOf(resultsOf(rc), "META")) && rowOf(resultsOf(rc), "META").indexOf("$388.00") >= 0 && />10%</.test(rowOf(resultsOf(rc), "META")), rowOf(resultsOf(rc), "META"));
   async function eodOf(o) { var X = page(o), r = new Root(); await X.P.load(r); return { cfg: asofOf(r), meta: rowOf(resultsOf(r), "META") }; }
-  var F1 = await eodOf({ now: "2026-12-16T00:05:00.000Z", fetchedAt: "2026-12-15T23:55:00.000Z", series: todaySeries, stored: { source: "manual", capital: 10000, holdings: ["META"] } });
+  var F1 = await eodOf({ now: "2026-12-16T00:05:00.000Z", fetchedAt: "2026-12-15T23:55:00.000Z", series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
   t("a copy the server fetched at 23:55 UTC, delivered at 00:05 (CDN): judged at the server's time → 15 Dec is not final", /<b>14 ธ\.ค\. 2569<\/b>/.test(F1.cfg) && /sdt-b-hold">HOLD</.test(F1.meta), F1.meta);
-  var F2 = await eodOf({ now: "2026-12-16T00:05:00.000Z", fetchedAt: "2026-12-16T00:01:00.000Z", series: todaySeries, stored: { source: "manual", capital: 10000, holdings: ["META"] } });
+  var F2 = await eodOf({ now: "2026-12-16T00:05:00.000Z", fetchedAt: "2026-12-16T00:01:00.000Z", series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
   t("fetched by the server after midnight UTC → the 15 Dec bar is the close (EOD 15 ธ.ค. · META at $50.00 → SELL)", /<b>15 ธ\.ค\. 2569<\/b>/.test(F2.cfg) && /sdt-b-sell">SELL</.test(F2.meta) && F2.meta.indexOf("$50.00") >= 0, F2.meta);
-  var F3 = await eodOf({ now: "2026-12-16T00:05:00.000Z", fetchedAt: null, series: todaySeries, stored: { source: "manual", capital: 10000, holdings: ["META"] } });
+  var F3 = await eodOf({ now: "2026-12-16T00:05:00.000Z", fetchedAt: null, series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
   t("no server stamp → the moment the answer arrived is used (00:05 UTC 16 Dec → 15 Dec counts)", /<b>15 ธ\.ค\. 2569<\/b>/.test(F3.cfg), F3.cfg.slice(0, 120));
-  var F4 = await eodOf({ now: "2026-12-17T09:00:00.000Z", fetchedAt: "2026-12-15T20:00:00.000Z", series: todaySeries, stored: { source: "manual", capital: 10000, holdings: ["META"] } });
+  var F4 = await eodOf({ now: "2026-12-17T09:00:00.000Z", fetchedAt: "2026-12-15T20:00:00.000Z", series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
   t("this computer's clock a day fast (or the server's backup saved mid-session): the server's stamp wins → 15 Dec is not final", /<b>14 ธ\.ค\. 2569<\/b>/.test(F4.cfg) && /sdt-b-hold">HOLD</.test(F4.meta), F4.meta);
   var F5 = await eodOf({ now: "2026-12-16T00:05:00.000Z", fetchedAt: function (tk) { return tk === "META" ? "2026-12-15T23:55:00.000Z" : "2026-12-16T00:01:00.000Z"; },
-    series: function (tk) { return tk === "META" || tk === "PLTR" ? WITH_TODAY() : DOWN(); }, stored: { source: "manual", capital: 10000, holdings: ["META"] } });
+    series: function (tk) { return tk === "META" || tk === "PLTR" ? WITH_TODAY() : DOWN(); }, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
   t("each answer is judged at its OWN fetch time: PLTR (fetched 00:01) gives EOD 15 ธ.ค. · META's older copy (23:55) keeps its 14 Dec close — HOLD at $388.00, marked with its date",
     /<b>15 ธ\.ค\. 2569<\/b>/.test(F5.cfg) && /sdt-b-hold">HOLD</.test(F5.meta) && F5.meta.indexOf("$388.00") >= 0 && /ราคาล่าสุด 14 ธ\.ค\./.test(F5.meta), F5.meta);
-  var S = page({ now: "2026-12-15T00:05:00.000Z", fetchedAt: "2026-12-16T00:01:00.000Z", series: todaySeries, stored: { source: "manual", capital: 10000, holdings: ["META"] } });
+  var S = page({ now: "2026-12-15T00:05:00.000Z", fetchedAt: "2026-12-16T00:01:00.000Z", series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
   var rs = new Root();
   await S.P.load(rs);
   t("this computer's clock a day slow: the server's stamp still decides → 15 Dec is the close (EOD 15 ธ.ค. · META SELL)", /<b>15 ธ\.ค\. 2569<\/b>/.test(asofOf(rs)) && /sdt-b-sell">SELL</.test(rowOf(resultsOf(rs), "META")), rowOf(resultsOf(rs), "META"));
@@ -952,7 +1242,7 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
 
   console.log("== the live page: holdings and weights read from AI Portfolio Manager (the default) ==");
   function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
-  var HAND = { capital: 10000, holdings: ["SHOP"], weights: { SHOP: 3 } };   // typed by hand earlier · nothing stored about the source
+  var HAND = { capitalThb: 10000, holdings: ["SHOP"], weights: { SHOP: 3 } };   // typed by hand earlier · nothing stored about the source
   var M = page({ series: scaleSeries, pm: PM_OK, storedV2: HAND });
   var storedM = M.store.sdtConfig_v2;
   var rm = new Root();
@@ -964,10 +1254,11 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   t("…beside the 19 price requests", M.calls.length === 19, M.calls.length);
   t("the holdings card shows what PM holds, with PM's weights: META 18.75% · PLTR 11.25% · 2 held · when it was read", chip(mh, "META").text === "META 18.75%" && chip(mh, "PLTR").text === "PLTR 11.25%" && rm.querySelector("#sdtHeldCount").textContent === "2" && /<span class="sdt-pm-at"> · อ่านเมื่อ [^<]+ น\.<\/span>/.test(mh) && /data-src="pm" aria-pressed="true"/.test(mh), mh.slice(0, 600));
   t("…SHOP, held only in what was typed by hand, is not held here — and is a BUY in the table", chip(mh, "SHOP").held === false && /sdt-b-buy">BUY</.test(rowOf(mr, "SHOP")), rowOf(mr, "SHOP"));
-  t("the signals come from PM's weights: META REDUCE 50% from 18.75% to 7.5% · PLTR topped up from 11.25% to 15% · QQQM (37.5%) outside · cash 20%",
-    rowOf(mr, "META").indexOf("ลดจาก 18.75% เหลือ 7.5%") >= 0 && rowOf(mr, "PLTR").indexOf("เติมกลับจาก 11.25% เป็น 15%") >= 0 && outsideRow(mr).indexOf("QQQM 37.5%") >= 0 && /Cash \/ SGOV Reserve[\s\S]{0,200}?>20%</.test(mr), [rowOf(mr, "META"), outsideRow(mr)]);
-  t("…and the signals block leads with them: META on the sell side (ขายออก 11.25% ≈ $1,125) · PLTR first on the buy side, then SHOP and NVDA",
-    sigOf(mr, "META").indexOf("ขายออก 11.25% ≈ $1,125") >= 0 && sideOf(mr, "buy").indexOf('data-signal="PLTR"') > 0 && sideOf(mr, "buy").indexOf('data-signal="PLTR"') < sideOf(mr, "buy").indexOf('data-signal="SHOP"') && sideOf(mr, "buy").indexOf('data-signal="NVDA"') > 0, sigOf(mr, "META"));
+  t("the signals come from PM's weights: META REDUCE 50% from 18.75% to 7.5% · PLTR at 11.25% is inside its band (10–15) — a plain HOLD · QQQM (37.5%) outside · cash 23.75%",
+    rowOf(mr, "META").indexOf("ลดจาก 18.75% เหลือ 7.5%") >= 0 && rowOf(mr, "PLTR").indexOf("ถืออยู่ 11.25% อยู่ในช่วงโอเค 10–15%") >= 0 && rowOf(mr, "PLTR").indexOf("เติมกลับ") < 0 && outsideRow(mr).indexOf("QQQM 37.5%") >= 0 && /<tr class="sdt-row sdt-cash">[\s\S]*?>23\.75%</.test(mr), [rowOf(mr, "META"), rowOf(mr, "PLTR"), outsideRow(mr)]);
+  t("…round six: the invested · cash cards carry AI Portfolio Manager's own figures — 75.0% · 25.0% now, as that page prints them", card(mr, "invested").pct === "75.0%" && card(mr, "cash").pct === "25.0%" && card(mr, "cash").src === "ตอนนี้ · ตรงกับหน้า AI Portfolio Manager", [card(mr, "invested"), card(mr, "cash")]);
+  t("…and the signals block leads with them, sized from PM's Portfolio Value (฿8,000,000): META on the sell side (ขายออก 11.25% ≈ ฿900,000) · SHOP then NVDA on the buy side · PLTR, a plain HOLD, is not in the block",
+    sigOf(mr, "META").indexOf("ขายออก 11.25% ≈ ฿900,000") >= 0 && sideOf(mr, "buy").indexOf('data-signal="SHOP"') > 0 && sideOf(mr, "buy").indexOf('data-signal="SHOP"') < sideOf(mr, "buy").indexOf('data-signal="NVDA"') && sigOf(mr, "PLTR") === "" && /ซื้อ \/ เติม <b>2<\/b>/.test(sideOf(mr, "buy")), sigOf(mr, "META"));
   t("…the rows point at AI Portfolio Manager for what to do afterwards (there is no field to fill on this page)", rowOf(mr, "META").indexOf("ลดแล้วแก้มูลค่าที่หน้า AI Portfolio Manager") >= 0 && mr.indexOf("กรอกน้ำหนักใหม่ที่ Current Holdings") < 0, rowOf(mr, "META"));
   t("read only: the chips are not buttons — no click handler on any, no weight field · nothing was written to this browser's store",
     rm.querySelectorAll(".sdt-tk").length === 19 && rm.querySelectorAll(".sdt-tk").every(function (b) { return b.tag === "span" && !(b.listeners.click || []).length; }) && rm.querySelectorAll(".sdt-w").length === 0 && M.store.sdtConfig_v2 === storedM);
@@ -1008,21 +1299,26 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   console.log("== grades and the lock, with PM's holdings on screen ==");
   mHoldDraws = mHold.draws;
   pick(rm, ".sdt-g-cap", "data-g", "0").value = "10"; pick(rm, ".sdt-g-cap", "data-g", "0").fire("change");
-  t("Grade A's cap 15 → 10: PLTR (11.25% in PM) is now above its cap — a plain HOLD at 11.25%, said so · the card's heading was rewritten in place (no rebuild, no request)",
-    />11\.25%</.test(rowOf(resultsOf(rm), "PLTR")) && rowOf(resultsOf(rm), "PLTR").indexOf("ถือเกินเพดานเกรด 10%") >= 0 && pick(rm, ".sdt-gcap", "data-g", "0").textContent === "10" && mHold.draws === mHoldDraws && M.pmCalls.length === 4, rowOf(resultsOf(rm), "PLTR"));
+  t("Grade A's target 15 → 10 (its band 10–15 still holds it): PLTR (11.25% in PM) stays inside the band — a plain HOLD at 11.25% · the card's heading was rewritten in place (no rebuild, no request)",
+    />11\.25%</.test(rowOf(resultsOf(rm), "PLTR")) && rowOf(resultsOf(rm), "PLTR").indexOf("ถืออยู่ 11.25% อยู่ในช่วงโอเค 10–15%") >= 0 && pick(rm, ".sdt-gcap", "data-g", "0").textContent === "10" && pick(rm, ".sdt-gband", "data-g", "0").textContent === "10–15" && mHold.draws === mHoldDraws && M.pmCalls.length === 4, rowOf(resultsOf(rm), "PLTR"));
+  pick(rm, ".sdt-g-max", "data-g", "0").value = "11"; pick(rm, ".sdt-g-max", "data-g", "0").fire("change");
+  t("…the band's upper end 15 → 11: PLTR is now above its band — still a plain HOLD at 11.25%, said so, with no sell signal · the heading follows (10–11), still no rebuild and no request",
+    />11\.25%</.test(rowOf(resultsOf(rm), "PLTR")) && /sdt-badge sdt-b-hold">HOLD</.test(rowOf(resultsOf(rm), "PLTR")) && rowOf(resultsOf(rm), "PLTR").indexOf("ถืออยู่ 11.25% เกินช่วงโอเค 10–11% — ไม่มีสัญญาณขาย") >= 0 && /class="sdt-row sdt-hold sdt-above"/.test(rowOf(resultsOf(rm), "PLTR")) && sigOf(resultsOf(rm), "PLTR") === "" &&
+    /<p class="sdt-sig-above">[^<]*<b>PLTR<\/b> 11\.25% \(ช่วง 10–11%\)<\/p>/.test(heroOf(resultsOf(rm))) && pick(rm, ".sdt-gband", "data-g", "0").textContent === "10–11" && mHold.draws === mHoldDraws && M.pmCalls.length === 4, [rowOf(resultsOf(rm), "PLTR"), heroOf(resultsOf(rm)).slice(-300)]);
   pick(rm, ".sdt-g-cap", "data-g", "0").value = "15"; pick(rm, ".sdt-g-cap", "data-g", "0").fire("change");
+  t("…the target back to 15 takes the band with it (10–15 again): PLTR is inside once more", M.saved().grades[0].max === 15 && rowOf(resultsOf(rm), "PLTR").indexOf("ถืออยู่ 11.25% อยู่ในช่วงโอเค 10–15%") >= 0 && heroOf(resultsOf(rm)).indexOf("sdt-sig-above") < 0, M.saved().grades[0]);
   pick(rm, ".sdt-s-grade", "data-tk", "PLTR").value = "1"; pick(rm, ".sdt-s-grade", "data-tk", "PLTR").fire("change");
-  t("move PLTR to Grade B: its chip moves to that grade's group, still PM's 11.25% and still not a button · PLTR (cap 8% now) is above its cap",
+  t("move PLTR to Grade B: its chip moves to that grade's group, still PM's 11.25% and still not a button · PLTR (band 7–10% now) is above its band",
     holdingsOf(rm).indexOf('data-tk="PLTR" data-held="true"') > holdingsOf(rm).indexOf('data-g="1">B<') && holdingsOf(rm).indexOf('data-tk="PLTR" data-held="true"') < holdingsOf(rm).indexOf('data-g="2">C<') && chip(holdingsOf(rm), "PLTR").text === "PLTR 11.25%" &&
-    rm.querySelectorAll(".sdt-tk").every(function (b) { return !(b.listeners.click || []).length; }) && rowOf(resultsOf(rm), "PLTR").indexOf("ถือเกินเพดานเกรด 8%") >= 0, rowOf(resultsOf(rm), "PLTR"));
+    rm.querySelectorAll(".sdt-tk").every(function (b) { return !(b.listeners.click || []).length; }) && rowOf(resultsOf(rm), "PLTR").indexOf("ถืออยู่ 11.25% เกินช่วงโอเค 7–10% — ไม่มีสัญญาณขาย") >= 0, rowOf(resultsOf(rm), "PLTR"));
   pick(rm, ".sdt-s-grade", "data-tk", "PLTR").value = "0"; pick(rm, ".sdt-s-grade", "data-tk", "PLTR").fire("change");
   var unlockedHold = holdingsOf(rm);
   M.lock.on = true; M.fire("portfolio-privacy-changed");
-  t("lock → the card is the same (PM's percentages are not money) · the signals block and the outside row hide theirs ($XXX, no $ figure left in the block)",
-    holdingsOf(rm) === unlockedHold && heroOf(resultsOf(rm)).indexOf("$XXX") >= 0 && !/\$[0-9]/.test(heroOf(resultsOf(rm))) && outsideRow(resultsOf(rm)).indexOf("$XXX") >= 0 && !/\$[0-9]/.test(outsideRow(resultsOf(rm))), heroOf(resultsOf(rm)).slice(0, 600));
+  t("lock → the card keeps PM's percentages (they are not money) and hides the one amount in it, the Portfolio Value · the signals block and the outside row hide theirs (฿XXX, no baht figure left)",
+    holdingsOf(rm) === unlockedHold.split("฿8,000,000").join("฿XXX") && unlockedHold.indexOf("฿8,000,000") > 0 && heroOf(resultsOf(rm)).indexOf("฿XXX") >= 0 && !/฿[\d,]/.test(heroOf(resultsOf(rm))) && outsideRow(resultsOf(rm)).indexOf("฿XXX") >= 0 && !/฿[\d,]/.test(outsideRow(resultsOf(rm))), heroOf(resultsOf(rm)).slice(0, 600));
   M.lock.on = false; M.fire("portfolio-privacy-changed");
   t("unlock → the figures are back · still PM's holdings, still one handler per source button, no request for any of it",
-    /\$[0-9]/.test(heroOf(resultsOf(rm))) && chip(holdingsOf(rm), "PLTR").text === "PLTR 11.25%" && rm.querySelectorAll(".sdt-src").every(function (b) { return (b.listeners.click || []).length === 1; }) && M.pmCalls.length === 4 && M.calls.length === 38, [M.pmCalls.length, M.calls.length]);
+    /฿[\d,]/.test(heroOf(resultsOf(rm))) && holdingsOf(rm) === unlockedHold && chip(holdingsOf(rm), "PLTR").text === "PLTR 11.25%" && rm.querySelectorAll(".sdt-src").every(function (b) { return (b.listeners.click || []).length === 1; }) && M.pmCalls.length === 4 && M.calls.length === 38, [M.pmCalls.length, M.calls.length]);
 
   console.log("== while AI Portfolio Manager has not answered ==");
   var release, gate = new Promise(function (r) { release = r; });
@@ -1034,7 +1330,7 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
     W.calls.length === 19 && rw.querySelector("#sdtScan").disabled === false && /กำลังอ่านหุ้นที่ถือจาก AI Portfolio Manager…/.test(holdingsOf(rw)) && /กำลังอ่านหุ้นที่ถือจาก AI Portfolio Manager…/.test(resultsOf(rw)) && resultsOf(rw).indexOf("<table") < 0 && resultsOf(rw).indexOf("sdt-signals") < 0, resultsOf(rw).slice(0, 300));
   release(PM_OK);
   await wp;
-  t("PM answers → the card and the table are drawn from it (META 18.75% held and below SMA 200: SELL, all 18.75% of it)", chip(holdingsOf(rw), "META").text === "META 18.75%" && /sdt-b-sell">SELL</.test(rowOf(resultsOf(rw), "META")) && sigOf(resultsOf(rw), "META").indexOf("ขายทั้งหมด 18.75% ≈ $1,875") >= 0, sigOf(resultsOf(rw), "META"));
+  t("PM answers → the card and the table are drawn from it (META 18.75% held and below SMA 200: SELL, all 18.75% of it)", chip(holdingsOf(rw), "META").text === "META 18.75%" && /sdt-b-sell">SELL</.test(rowOf(resultsOf(rw), "META")) && sigOf(resultsOf(rw), "META").indexOf("ขายทั้งหมด 18.75% ≈ ฿1,500,000") >= 0, sigOf(resultsOf(rw), "META"));
   var release2, gate2 = new Promise(function (r) { release2 = r; });
   var W2 = page({ series: demoSeries, pm: function () { return gate2; }, storedV2: HAND });
   var rw2 = new Root();
@@ -1062,7 +1358,7 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   await q1; await tick();
   t("a slow first read that answers after the rescan's read is ignored: the newer answer stays (META 18.75%, SHOP not held)", !!shownNew && shownNew.text === "META 18.75%" && chip(holdingsOf(rq), "META").text === "META 18.75%" && chip(holdingsOf(rq), "SHOP").held === false && Q.pmCalls.length === 4, [shownNew, chip(holdingsOf(rq), "SHOP")]);
   // switching to AI Portfolio Manager on a page that never read it (the visit started on กรอกเอง)
-  var SW = page({ series: demoSeries, pm: PM_OK, storedV2: { source: "manual", capital: 10000, holdings: ["SHOP"], weights: { SHOP: 3 } } });
+  var SW = page({ series: demoSeries, pm: PM_OK, storedV2: { source: "manual", capitalThb: 10000, holdings: ["SHOP"], weights: { SHOP: 3 } } });
   var rsw = new Root();
   await SW.P.load(rsw);
   pick(rsw, ".sdt-src", "data-src", "pm").fire("click");
@@ -1124,44 +1420,424 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
   F401.X.pm.answer = "throw";
   F401.r.querySelector("#sdtScan").fire("click");
   await F401.X.P.load(F401.r);
-  t("…and a read that fails after a good one is not papered over with the old answer: the warning is back, the hand-typed holdings are used",
-    /sdt-pm-err/.test(holdingsOf(F401.r)) && holdingsOf(F401.r).indexOf("sdt-tk-pm") < 0 && /sdt-b-watch">ไม่ครบเงื่อนไข</.test(rowOf(resultsOf(F401.r), "META")) && /sdt-b-hold">HOLD/.test(rowOf(resultsOf(F401.r), "NVDA")), holdingsOf(F401.r).slice(0, 300));
-  // the read has just failed (the warning is up). Asked again, PM takes its time:
+  // round six — the user: "ให้จำค่าเดิมเอาไว้": a read that fails after a good one keeps the good one, said out loud
+  t("…round six: a read that fails after a good one keeps that good one — the card says the re-read failed, why, and when the kept one was read · PM's holdings stay in use (META still SELL, nothing typed by hand shown)",
+    /<p class="sdt-warn sdt-pm-kept" role="status">อ่านหุ้นที่ถือจาก AI Portfolio Manager ใหม่ไม่ได้ — เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ · ใช้ค่าที่อ่านไว้เมื่อ [^<]+ น\. · กด Refresh \/ Scan Signals เพื่อลองอ่านใหม่<\/p>/.test(holdingsOf(F401.r)) &&
+    holdingsOf(F401.r).indexOf("sdt-pm-err") < 0 && chip(holdingsOf(F401.r), "META").text === "META 18.75%" && /sdt-b-sell">SELL</.test(rowOf(resultsOf(F401.r), "META")) && holdingsOf(F401.r).indexOf('<button type="button" class="sdt-tk"') < 0, holdingsOf(F401.r).slice(0, 500));
+  // independent review, round six: the cards must not claim to match PM's page when they show a read that could not be renewed
+  t("…and the two cards say they show PM's last read, not that they match PM's page now",
+    card(resultsOf(F401.r), "invested").src === "ตามที่อ่านจาก AI Portfolio Manager ครั้งล่าสุด (อ่านใหม่ไม่ได้)" && card(resultsOf(F401.r), "cash").src === "ตามที่อ่านจาก AI Portfolio Manager ครั้งล่าสุด (อ่านใหม่ไม่ได้)",
+    [card(resultsOf(F401.r), "invested").src]);
+  // asked again while the kept read is up, PM takes its time:
   var relR, gateR = new Promise(function (r) { relR = r; });
   F401.X.pm.answer = function () { return gateR; };
   var retry = F401.X.P.load(F401.r);
   await tick(); await tick();
-  t("a retry after a failed read: while PM is being asked again the card says it is reading — the old failure is not left up — and the results wait for the answer (the scan button is usable)",
-    /กำลังอ่านหุ้นที่ถือจาก AI Portfolio Manager…/.test(holdingsOf(F401.r)) && holdingsOf(F401.r).indexOf("sdt-pm-err") < 0 && /กำลังอ่านหุ้นที่ถือจาก AI Portfolio Manager…/.test(resultsOf(F401.r)) && resultsOf(F401.r).indexOf("<table") < 0 && F401.r.querySelector("#sdtScan").disabled === false, holdingsOf(F401.r).slice(0, 300));
+  t("a retry with a kept read on screen: the kept read stays (no \"reading…\" in its place) and so does the table while PM is asked again · the scan button is usable",
+    chip(holdingsOf(F401.r), "META").text === "META 18.75%" && holdingsOf(F401.r).indexOf("กำลังอ่าน") < 0 && /<table/.test(resultsOf(F401.r)) && F401.r.querySelector("#sdtScan").disabled === false, holdingsOf(F401.r).slice(0, 300));
   relR(PM_OK);
   await retry;
-  t("…and its answer is drawn (META 18.75% from PM)", chip(holdingsOf(F401.r), "META").text === "META 18.75%" && /sdt-b-sell">SELL</.test(rowOf(resultsOf(F401.r), "META")), holdingsOf(F401.r).slice(0, 300));
+  t("…and its answer is drawn — the 'could not re-read' line is gone (META 18.75% from PM) and the cards match PM's page again", chip(holdingsOf(F401.r), "META").text === "META 18.75%" && holdingsOf(F401.r).indexOf("sdt-pm-kept") < 0 && /sdt-b-sell">SELL</.test(rowOf(resultsOf(F401.r), "META")) &&
+    card(resultsOf(F401.r), "cash").src === "ตอนนี้ · ตรงกับหน้า AI Portfolio Manager", holdingsOf(F401.r).slice(0, 300));
+  // no good read ever (FHALF: HTTP 500 above). Asked again, PM takes its time:
+  var relH, gateH = new Promise(function (r) { relH = r; });
+  FHALF.X.pm.answer = function () { return gateH; };
+  var retryH = FHALF.X.P.load(FHALF.r);
+  await tick(); await tick();
+  t("a retry after a failed read with no good one to keep: while PM is being asked again the card says it is reading — the old failure is not left up — and the results wait for the answer (the scan button is usable)",
+    /กำลังอ่านหุ้นที่ถือจาก AI Portfolio Manager…/.test(holdingsOf(FHALF.r)) && holdingsOf(FHALF.r).indexOf("sdt-pm-err") < 0 && /กำลังอ่านหุ้นที่ถือจาก AI Portfolio Manager…/.test(resultsOf(FHALF.r)) && resultsOf(FHALF.r).indexOf("<table") < 0 && FHALF.r.querySelector("#sdtScan").disabled === false, holdingsOf(FHALF.r).slice(0, 300));
+  relH(PM_OK);
+  await retryH;
+  t("…and its answer is drawn (META 18.75% from PM)", chip(holdingsOf(FHALF.r), "META").text === "META 18.75%" && /sdt-b-sell">SELL</.test(rowOf(resultsOf(FHALF.r), "META")), holdingsOf(FHALF.r).slice(0, 300));
   var D0 = page({ series: demoSeries }), rd0 = new Root();
   await D0.P.load(rd0);
   t("a first visit (nothing stored) asks AI Portfolio Manager · it holds no foreign stock: the card says so, nothing is held, and the board says the same — nothing is stored by looking",
     D0.pmCalls.length === 2 && /AI Portfolio Manager ยังไม่มีหุ้นต่างประเทศที่ถืออยู่/.test(holdingsOf(rd0)) && rd0.querySelector("#sdtHeldCount").textContent === "0" && /ไม่มีหุ้นใน watchlist ที่ถืออยู่ใน AI Portfolio Manager/.test(groupOf(resultsOf(rd0), "held")) && !("sdtConfig_v2" in D0.store), holdingsOf(rd0).slice(0, 400));
 
+  console.log("== round five: the live page — money in baht, sized from AI Portfolio Manager's Portfolio Value ==");
+  // PM_OK: Portfolio Value ฿8,000,000 · META 18.75% (EMA 12 ≤ EMA 26 → REDUCE to 7.5%) · PLTR 11.25% (inside 10–15 → plain HOLD) ·
+  // QQQM 37.5% outside · 43.75% left → SHOP 15% · NVDA 5% · the capital typed by hand earlier (250,000) is not used
+  var FX_URL = "https://api.frankfurter.dev/v1/latest?base=USD&symbols=THB";
+  var R5 = page({ series: scaleSeries, pm: PM_OK, storedV2: { capitalThb: 250000, holdings: ["SHOP"], weights: { SHOP: 3 } } });
+  var r5 = new Root();
+  R5.doc.rootEl = r5;
+  await R5.P.load(r5);
+  var r5h = holdingsOf(r5), r5r = resultsOf(r5);
+  function sh2(baht, close, rate) { return Math.round(baht / (close * rate) * 100) / 100; }
+  t("the page asks for USD/THB once — the ECB rate, the site's usual source — and sends nothing with it (no header, no body, no credentials)",
+    same(R5.fxCalls, [FX_URL]) && R5.fxOpts.every(function (o) { return !!o && o.cache === "no-store" && o.method === undefined && o.body === undefined && o.headers === undefined && o.credentials === undefined; }) && R5.calls.length === 19 && R5.pmCalls.length === 2, [R5.fxCalls, R5.fxOpts]);
+  t("the holdings card shows the value the amounts are sized from (฿8,000,000) and no capital field", /<p class="sdt-pm-val">มูลค่าพอร์ตที่ใช้คิดจำนวนเงิน <b>฿8,000,000<\/b>/.test(r5h) && r5.querySelector("#sdtCapital") === null, r5h.slice(0, 500));
+  t("REDUCE 50% in baht and shares: META ขายออก 11.25% ≈ ฿900,000 · " + sh2(900000, 298, 34) + " หุ้น → เหลือ 7.5%", sigOf(r5r, "META").indexOf("ขายออก 11.25% ≈ ฿900,000 · " + sh2(900000, 298, 34) + " หุ้น → เหลือ 7.5%") >= 0 && sh2(900000, 298, 34) === 88.83, sigOf(r5r, "META"));
+  t("PLTR at 11.25% is inside its band (10–15%): a plain HOLD that says so — no เติมกลับ any more, not on the buy side", text(rowOf(r5r, "PLTR")).indexOf("ถืออยู่ 11.25% อยู่ในช่วงโอเค 10–15%") >= 0 && rowOf(r5r, "PLTR").indexOf("เติมกลับ") < 0 && sigOf(r5r, "PLTR") === "" && /sdt-badge sdt-b-hold">HOLD</.test(rowOf(r5r, "PLTR")), rowOf(r5r, "PLTR"));
+  t("a BUY in baht and shares: SHOP ซื้อ 15% ≈ ฿1,200,000 · " + sh2(1200000, 676, 34) + " หุ้น · NVDA 5% ≈ ฿400,000", sigOf(r5r, "SHOP").indexOf("ซื้อ 15% ≈ ฿1,200,000 · " + sh2(1200000, 676, 34) + " หุ้น") >= 0 && sigOf(r5r, "NVDA").indexOf("ซื้อ 5% ≈ ฿400,000 · ") >= 0, [sigOf(r5r, "SHOP"), sigOf(r5r, "NVDA")]);
+  t("the cards (round six): AI Portfolio Manager's own figures — invested 75.0% = ฿6,000,000 · cash 25.0% = ฿2,000,000 — then after today's signals 83.8% = ฿6,700,000 · 16.3% = ฿1,300,000 · the outside row ฿3,000,000 · the table's cash row the model's 23.75% = ฿1,900,000",
+    card(r5r, "invested").pct === "75.0%" && card(r5r, "invested").amt === "฿6,000,000" && card(r5r, "cash").pct === "25.0%" && card(r5r, "cash").amt === "฿2,000,000" &&
+    card(r5r, "invested").afterAmt === "฿6,700,000" && card(r5r, "cash").afterAmt === "฿1,300,000" && outsideRow(r5r).indexOf("฿3,000,000") > 0 && /<tr class="sdt-row sdt-cash">[\s\S]*?>23\.75%<\/td><td class="gc-cell-num">฿1,900,000</.test(r5r), r5r.slice(r5r.indexOf("sdt-summary"), r5r.indexOf("sdt-summary") + 700));
+  t("…the line beside the signals says where the money comes from and the rate used", /<p class="sdt-sig-cap">จำนวนเงิน \(฿\) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก · จำนวนหุ้นคิดที่ USD\/THB 34\.00 \(ECB 15 ธ\.ค\.\)<\/p>/.test(r5r), heroOf(r5r).slice(-300));
+  t("…the capital typed by hand (250,000) sizes nothing while PM is the source (15% of it would be ฿37,500) · no dollar amount anywhere but the closes", r5r.indexOf("37,500") < 0 && r5r.indexOf("250,000") < 0 && !/≈ \$/.test(r5r) && r5r.indexOf("Total Capital") < 0);
+  t("the rate is kept for the day in this browser (sdtFx_v1: day · thb · the ECB's date)", same(JSON.parse(R5.store.sdtFx_v1), { day: "2026-12-15", thb: 34, date: "2026-12-15" }), R5.store.sdtFx_v1);
+  r5.querySelector("#sdtScan").fire("click");
+  await R5.P.load(r5);
+  t("a rescan the same day does not ask for the rate again (1 request so far) — prices and PM are asked again", R5.fxCalls.length === 1 && R5.calls.length === 38 && R5.pmCalls.length === 4, [R5.fxCalls.length, R5.calls.length, R5.pmCalls.length]);
+  R5.clock.now = "2026-12-16T03:00:00.000Z";
+  R5.fx.answer = 35;
+  r5.querySelector("#sdtScan").fire("click");
+  await R5.P.load(r5);
+  t("the next day it does (2 requests) and the new rate is used: USD/THB 35.00", R5.fxCalls.length === 2 && resultsOf(r5).indexOf("USD/THB 35.00") > 0 && JSON.parse(R5.store.sdtFx_v1).thb === 35 && JSON.parse(R5.store.sdtFx_v1).day === "2026-12-16", [R5.fxCalls.length, R5.store.sdtFx_v1]);
+  R5.lock.on = true;
+  R5.fire("portfolio-privacy-changed");
+  t("Privacy Lock: the Portfolio Value and every amount read ฿XXX, the share counts XXX — none of the figures is in the page · weights and closes stay",
+    /<p class="sdt-pm-val">มูลค่าพอร์ตที่ใช้คิดจำนวนเงิน <b>฿XXX<\/b>/.test(holdingsOf(r5)) && holdingsOf(r5).indexOf("8,000,000") < 0 && !/฿[\d,]/.test(resultsOf(r5)) && resultsOf(r5).indexOf("900,000") < 0 && sigOf(resultsOf(r5), "META").indexOf("ขายออก 11.25% ≈ ฿XXX · XXX หุ้น → เหลือ 7.5%") >= 0 && chip(holdingsOf(r5), "META").text === "META 18.75%", sigOf(resultsOf(r5), "META"));
+  R5.lock.on = false;
+  R5.fire("portfolio-privacy-changed");
+  t("…unlocked again: the figures are back", holdingsOf(r5).indexOf("฿8,000,000") > 0 && sigOf(resultsOf(r5), "META").indexOf("≈ ฿900,000") > 0);
+
+  console.log("== round five: the exchange rate cannot be read ==");
+  async function fxPage(fx, storedFx, extra) { var o = { series: scaleSeries, pm: PM_OK, fx: fx, storedFx: storedFx }; Object.keys(extra || {}).forEach(function (k) { o[k] = extra[k]; }); var X = page(o), r = new Root(); X.doc.rootEl = r; await X.P.load(r); return { X: X, r: r, res: resultsOf(r) }; }
+  var NOFX = "ดึงอัตราแลกเปลี่ยน USD/THB ไม่ได้ — ยังไม่มีจำนวนหุ้น";
+  var FXT = await fxPage("throw");
+  t("offline for the rate only: the page still draws all 19 rows, the baht amounts are there, the share counts are not, and it says why",
+    count(FXT.res, /<tr class="sdt-row sdt-(?:sell|reduce|buy|hold|wait|watch)/g) === 19 && sigOf(FXT.res, "META").indexOf("ขายออก 11.25% ≈ ฿900,000 → เหลือ 7.5%") >= 0 && FXT.res.indexOf(NOFX) > 0 && FXT.res.indexOf("USD/THB 3") < 0 && FXT.X.store.sdtFx_v1 === undefined, sigOf(FXT.res, "META"));
+  var FX5 = await fxPage({ status: 500 }), FXB = await fxPage({ body: { rates: { THB: "abc" } } }), FXZ = await fxPage({ body: { rates: { THB: 0 } } }), FXE = await fxPage({ body: {} }), FXJ = await fxPage({ badJson: true });
+  t("HTTP 500, a rate that is not a number, a rate of 0, an answer with no rate, an answer that is not JSON: all the same — no share counts, nothing stored", [FX5, FXB, FXZ, FXE, FXJ].every(function (f) { return f.res.indexOf(NOFX) > 0 && f.res.indexOf("≈ ฿900,000 → เหลือ") > 0 && f.X.store.sdtFx_v1 === undefined; }));
+  var FX5B = await fxPage({ status: 500, body: { date: "2026-12-15", rates: { THB: 34 } } }), FXS = await fxPage({ body: { date: "2026-12-15", rates: { THB: "34" } } }), FXI = await fxPage({ body: { date: "2026-12-15", rates: { THB: Infinity } } });
+  t("an error answer that still carries a rate (HTTP 500 with JSON), a rate sent as text (\"34\"), an infinite rate: none is taken for the rate — no share counts, nothing stored",
+    [FX5B, FXS, FXI].every(function (f) { return f.res.indexOf(NOFX) > 0 && f.res.indexOf("USD/THB 34") < 0 && f.res.indexOf("USD/THB Infinity") < 0 && f.res.indexOf("≈ ฿900,000 → เหลือ") > 0 && f.X.store.sdtFx_v1 === undefined; }), [FX5B.X.store.sdtFx_v1, FXS.X.store.sdtFx_v1, FXI.X.store.sdtFx_v1]);
+  var FXC = await fxPage("throw", { day: "2026-12-10", thb: 33, date: "2026-12-09" });
+  t("…with an earlier day's rate in this browser that one is used, and its date is shown (USD/THB 33.00 · ECB 9 ธ.ค.) — " + sh2(900000, 298, 33) + " shares", FXC.res.indexOf("จำนวนหุ้นคิดที่ USD/THB 33.00 (ECB 9 ธ.ค.)") > 0 && sigOf(FXC.res, "META").indexOf("≈ ฿900,000 · " + sh2(900000, 298, 33) + " หุ้น") > 0 && FXC.X.fxCalls.length === 1 && JSON.parse(FXC.X.store.sdtFx_v1).thb === 33, sigOf(FXC.res, "META"));
+  var FXD = await fxPage(36, { day: "2026-12-15", thb: 35, date: "2026-12-12" });
+  t("today's rate already in this browser → no request at all, that rate is used (35.00, not the 36 the source would say now)", FXD.X.fxCalls.length === 0 && FXD.res.indexOf("USD/THB 35.00 (ECB 12 ธ.ค.)") > 0, [FXD.X.fxCalls.length]);
+  var FXG = await fxPage(34, "{oops"), FXN = await fxPage(34, { day: "2026-12-15", thb: -3 });
+  t("a broken or impossible stored rate is not used: the page asks again and uses the answer (34.00)", FXG.X.fxCalls.length === 1 && FXG.res.indexOf("USD/THB 34.00") > 0 && FXN.X.fxCalls.length === 1 && FXN.res.indexOf("USD/THB 34.00") > 0);
+  var FXQ = await fxPage(34, { day: "2026-12-15", thb: "35", date: "2026-12-12" });
+  t("a stored rate that is text (\"35\") is not a rate either: the page asks again and uses the answer", FXQ.X.fxCalls.length === 1 && FXQ.res.indexOf("USD/THB 34.00") > 0 && FXQ.res.indexOf("USD/THB 35") < 0, [FXQ.X.fxCalls.length]);
+  var FXW = await fxPage(36, { day: "2026-12-15", thb: 35, date: "garbage" });
+  t("today's stored rate whose date is not a date: the rate is used and shown without a date — never \"NaN\" or \"undefined\" on the page", FXW.X.fxCalls.length === 0 && /USD\/THB 35\.00<\/p>/.test(FXW.res) && FXW.res.indexOf("NaN") < 0 && FXW.res.indexOf("undefined") < 0, (/<p class="sdt-sig-cap">.*?<\/p>/.exec(FXW.res) || [""])[0]);
+  var FXP = await fxPage(34, undefined, { noStorage: true });
+  t("storage blocked (private window): the rate still works for this visit, no throw", FXP.res.indexOf("USD/THB 34.00") > 0);
+  FXP.r.querySelector("#sdtScan").fire("click");
+  await FXP.X.P.load(FXP.r);
+  t("…and a rescan that day does not ask for it again — with nowhere to keep it, the rate is remembered for the visit", FXP.X.fxCalls.length === 1 && resultsOf(FXP.r).indexOf("USD/THB 34.00") > 0, FXP.X.fxCalls.length);
+  // the rate answers late — after the prices and PM are in
+  var relFx, gateFx = new Promise(function (r) { relFx = r; });
+  var LATE = page({ series: scaleSeries, pm: PM_OK, fx: function () { return gateFx; } }), rl = new Root();
+  LATE.doc.rootEl = rl;
+  var lateDone = LATE.P.load(rl);
+  for (var li = 0; li < 40; li++) await tick();
+  t("the rate still on its way: the scan is not held up — the results are drawn in baht, without share counts, and the button is usable", rl.querySelector("#sdtScan").disabled === false && sigOf(resultsOf(rl), "META").indexOf("≈ ฿900,000 → เหลือ") > 0 && resultsOf(rl).indexOf(NOFX) > 0, sigOf(resultsOf(rl), "META"));
+  rl.querySelector("#sdtScan").fire("click");
+  for (li = 0; li < 40; li++) await tick();
+  t("a second scan while the rate is still on its way joins that request — the source is not asked twice", LATE.fxCalls.length === 1 && rl.querySelector("#sdtScan").disabled === false && resultsOf(rl).indexOf(NOFX) > 0, LATE.fxCalls.length);
+  var drawsLate = rl.querySelector("#sdtHoldings").draws, cfgLate = rl.querySelector("#sdtConfig").draws;
+  relFx(34);
+  await lateDone;
+  t("…when it arrives the results are redrawn with the share counts — the config and holdings cards are left alone", sigOf(resultsOf(rl), "META").indexOf("≈ ฿900,000 · 88.83 หุ้น") > 0 && rl.querySelector("#sdtHoldings").draws === drawsLate && rl.querySelector("#sdtConfig").draws === cfgLate, sigOf(resultsOf(rl), "META"));
+
+  console.log("== round five: กรอกเอง — the capital is typed in baht, in the holdings card ==");
+  var MN = page({ series: scaleSeries, storedV2: { source: "manual", capitalThb: 1000000, holdings: ["META"], weights: { META: 15 } } }), rn = new Root();
+  MN.doc.rootEl = rn;
+  await MN.P.load(rn);
+  var capF = rn.querySelector("#sdtCapital"), holdDraws = rn.querySelector("#sdtHoldings").draws;
+  t("the capital field sits in the holdings card and holds what is stored (1000000)", !!capF && capF.value === "1000000" && holdingsOf(rn).indexOf('id="sdtCapital"') > 0 && configOf(rn).indexOf("sdtCapital") < 0);
+  t("amounts are that capital × the weight, shares at the rate: META ขายออก 7.5% ≈ ฿75,000 · " + sh2(75000, 298, 34) + " หุ้น → เหลือ 7.5% · the line says the capital was typed",
+    sigOf(resultsOf(rn), "META").indexOf("ขายออก 7.5% ≈ ฿75,000 · " + sh2(75000, 298, 34) + " หุ้น → เหลือ 7.5%") >= 0 && resultsOf(rn).indexOf("จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก · จำนวนหุ้นคิดที่ USD/THB 34.00 (ECB 15 ธ.ค.)") > 0 && MN.pmCalls.length === 0 && MN.fxCalls.length === 1, sigOf(resultsOf(rn), "META"));
+  capF.value = "2000000"; capF.fire("input");
+  t("typing a new capital recomputes at once and saves it as baht (capitalThb 2000000) — the card is not rebuilt, the field keeps the keyboard", sigOf(resultsOf(rn), "META").indexOf("≈ ฿150,000") > 0 && MN.saved().capitalThb === 2000000 && !("capital" in MN.saved()) && rn.querySelector("#sdtHoldings").draws === holdDraws && rn.querySelector("#sdtCapital") === capF, MN.saved());
+  capF.value = "abc"; capF.fire("input");
+  t("text that is not an amount: the stored capital stays, the amounts are withdrawn and the page asks for the capital in baht", MN.saved().capitalThb === 2000000 && !/฿[\d,]/.test(resultsOf(rn)) && resultsOf(rn).indexOf("กรอกเงินทุนทั้งพอร์ต (บาท) ที่ Current Holdings เพื่อดูจำนวนเงินและจำนวนหุ้น") > 0 && rowOf(resultsOf(rn), "META").indexOf("ลดจาก 15% เหลือ 7.5%") > 0, resultsOf(rn).slice(0, 200));
+  capF.value = "500000"; capF.fire("input");
+  t("…a good amount again: back at once (7.5% of 500,000 = ฿37,500)", sigOf(resultsOf(rn), "META").indexOf("≈ ฿37,500") > 0 && resultsOf(rn).indexOf("ตอนนี้แสดงเฉพาะน้ำหนัก") < 0);
+  var MZ = page({ series: scaleSeries, storedV2: { source: "manual", capital: 10000, holdings: ["META"], weights: { META: 15 } } }), rz = new Root();
+  MZ.doc.rootEl = rz;
+  await MZ.P.load(rz);
+  t("a browser that only has the old dollar capital (10000): nothing is sized from it — weights only, and the page asks for the capital in baht · the field is empty",
+    !/฿[\d,]/.test(resultsOf(rz)) && resultsOf(rz).indexOf("กรอกเงินทุนทั้งพอร์ต (บาท) ที่ Current Holdings") > 0 && rz.querySelector("#sdtCapital").value === "" && rowOf(resultsOf(rz), "META").indexOf("ลดจาก 15% เหลือ 7.5%") > 0 && resultsOf(rz).indexOf("10,000") < 0, resultsOf(rz).slice(0, 300));
+  // switching the source swaps the money's source with it
+  var SW5 = page({ series: scaleSeries, pm: PM_OK, storedV2: { source: "manual", capitalThb: 1000000, holdings: ["META"], weights: { META: 15 } } }), rs5 = new Root();
+  SW5.doc.rootEl = rs5;
+  await SW5.P.load(rs5);
+  pick(rs5, ".sdt-src", "data-src", "pm").fire("click");
+  for (var si = 0; si < 20; si++) await tick();
+  t("กรอกเอง → จาก AI Portfolio Manager: the capital field goes, PM's Portfolio Value sizes the amounts (META 11.25% ≈ ฿900,000)", rs5.querySelector("#sdtCapital") === null && holdingsOf(rs5).indexOf("฿8,000,000") > 0 && sigOf(resultsOf(rs5), "META").indexOf("ขายออก 11.25% ≈ ฿900,000") >= 0, sigOf(resultsOf(rs5), "META"));
+  pick(rs5, ".sdt-src", "data-src", "manual").fire("click");
+  t("…and back: the field returns with the typed capital (1000000) and sizes them again (7.5% ≈ ฿75,000) — the typed capital was never overwritten by PM's", rs5.querySelector("#sdtCapital").value === "1000000" && sigOf(resultsOf(rs5), "META").indexOf("ขายออก 7.5% ≈ ฿75,000") >= 0 && SW5.saved().capitalThb === 1000000, sigOf(resultsOf(rs5), "META"));
+  // the card is rebuilt while the field held text that is no amount: the new field shows the stored capital, so the amounts are back too
+  var capS = rs5.querySelector("#sdtCapital");
+  capS.value = "abc"; capS.fire("input");
+  var badGone = !/฿[\d,]/.test(resultsOf(rs5));
+  pick(rs5, ".sdt-src", "data-src", "pm").fire("click");
+  for (si = 0; si < 20; si++) await tick();
+  pick(rs5, ".sdt-src", "data-src", "manual").fire("click");
+  t("unusable text in the capital field, then the card is rebuilt (to PM and back): the field shows the stored capital again (1000000) and the amounts are sized from it — the \"enter the capital\" state went with the old field",
+    badGone && rs5.querySelector("#sdtCapital").value === "1000000" && sigOf(resultsOf(rs5), "META").indexOf("ขายออก 7.5% ≈ ฿75,000") >= 0 && resultsOf(rs5).indexOf("ตอนนี้แสดงเฉพาะน้ำหนัก") < 0, [badGone, sigOf(resultsOf(rs5), "META")]);
+  // AI Portfolio Manager is the source and answers, but has no value at all: the typed capital must NOT step in — the two are never mixed
+  var NV5 = page({ series: scaleSeries, pm: { holdings: [pmRow("META", 0), pmRow("PLTR", 0)], portfolio: { data: { currentQuarter: "2026-Q4", quarters: {} } } }, storedV2: { capitalThb: 250000, holdings: ["SHOP"], weights: { SHOP: 3 } } }), rv5 = new Root();
+  NV5.doc.rootEl = rv5;
+  await NV5.P.load(rv5);
+  t("AI Portfolio Manager holds stocks but has no value: weights only — the capital typed earlier (250,000) does not step in, and both cards say whose value is missing",
+    rv5.querySelector("#sdtHeldCount").textContent === "2" && rv5.querySelector("#sdtCapital") === null && !/฿[\dX,]/.test(resultsOf(rv5)) && resultsOf(rv5).indexOf("AI Portfolio Manager ยังไม่มีมูลค่าของหุ้นต่างประเทศ — ตอนนี้แสดงเฉพาะน้ำหนัก (%)") > 0 &&
+    holdingsOf(rv5).indexOf("ยังไม่มีมูลค่าใน AI Portfolio Manager — หน้านี้แสดงได้เฉพาะน้ำหนัก (%)") > 0 && sigOf(resultsOf(rv5), "META").indexOf("ลดให้เหลือ 7.5%") >= 0, [sigOf(resultsOf(rv5), "META"), (resultsOf(rv5).match(/฿[\dX,]+/g) || []).slice(0, 4)]);
+  // the same weight must read the same whatever else is held: PLTR worth 9.996% of the Portfolio Value (10.00% to the
+  // basis point — on the lower bound of 10–15, so inside). Beside an unrelated holding the weights are rounded together
+  // and PLTR's share of that is 9.99% — the band must not follow it into a เติมกลับ order.
+  async function edgeOf(rows) {
+    var X = page({ series: function (tk) { return tk === "PLTR" ? up(1) : DOWN(); }, pm: { holdings: rows, portfolio: pmDoc(10000000 - rows.reduce(function (s, r) { return s + r.marketValue; }, 0)) } }), r = new Root();
+    X.doc.rootEl = r;
+    await X.P.load(r);
+    return resultsOf(r);
+  }
+  var EA = await edgeOf([pmRow("PLTR", 999600)]), EB = await edgeOf([pmRow("PLTR", 999600), pmRow("QQQM", 2000700)]);
+  t("PLTR worth 9.996% of the Portfolio Value in AI Portfolio Manager (on the lower bound of its 10–15% band) is inside the band, with no signal — held alone…",
+    sigOf(EA, "PLTR") === "" && rowOf(EA, "PLTR").indexOf("อยู่ในช่วงโอเค 10–15%") > 0 && rowOf(EA, "PLTR").indexOf("เติมกลับ") < 0, [sigOf(EA, "PLTR"), rowOf(EA, "PLTR")]);
+  t("…and just the same beside a holding outside the watchlist (QQQM, 20.007%): no เติมกลับ order appears because of what else is held",
+    sigOf(EB, "PLTR") === "" && rowOf(EB, "PLTR").indexOf("อยู่ในช่วงโอเค 10–15%") > 0 && rowOf(EB, "PLTR").indexOf("เติมกลับ") < 0 && rowOf(EB, "PLTR").indexOf("ซื้อเพิ่ม") < 0 && !/data-signal="/.test(EB), [sigOf(EB, "PLTR"), rowOf(EB, "PLTR")]);
+  // PM cannot be read: the hand-typed holdings AND the hand-typed capital
+  var F5 = page({ series: demoSeries, pm: 401, storedV2: { capitalThb: 500000, holdings: ["SHOP"], weights: { SHOP: 3 } } }), rf5 = new Root();
+  F5.doc.rootEl = rf5;
+  await F5.P.load(rf5);
+  t("AI Portfolio Manager cannot be read → this round runs on what was typed by hand, the capital included: SHOP เติมกลับ 3% → 15% = ซื้อเพิ่ม 12% ≈ ฿60,000 · the field is there to edit (500000)",
+    /sdt-pm-err/.test(holdingsOf(rf5)) && rf5.querySelector("#sdtCapital").value === "500000" && sigOf(resultsOf(rf5), "SHOP").indexOf("ซื้อเพิ่ม 12% ≈ ฿60,000") >= 0 && resultsOf(rf5).indexOf("เงินทุนทั้งพอร์ตที่กรอก") > 0, sigOf(resultsOf(rf5), "SHOP"));
+  var F5L = page({ series: demoSeries, pm: 401, locked: true, storedV2: { capitalThb: 500000, holdings: ["SHOP"], weights: { SHOP: 3 } } }), rf5l = new Root();
+  F5L.doc.rootEl = rf5l;
+  await F5L.P.load(rf5l);
+  var f5lAll = configOf(rf5l) + holdingsOf(rf5l) + resultsOf(rf5l);
+  t("…the same under Privacy Lock: the fallback's capital field is empty — the stored amount (500000) is nowhere in the page — and every amount reads ฿XXX",
+    /sdt-pm-err/.test(holdingsOf(rf5l)) && rf5l.querySelector("#sdtCapital").value === "" && f5lAll.indexOf("500000") < 0 && f5lAll.indexOf("500,000") < 0 && !/฿[\d,]/.test(f5lAll) && sigOf(resultsOf(rf5l), "SHOP").indexOf("ซื้อเพิ่ม 12% ≈ ฿XXX") >= 0, [rf5l.querySelector("#sdtCapital").value, sigOf(resultsOf(rf5l), "SHOP")]);
+  // typing while locked (the field lives in the holdings card now)
+  var LK5 = page({ series: scaleSeries, locked: true, storedV2: { source: "manual", capitalThb: 1000000, holdings: ["META"], weights: { META: 15 } } }), rk5 = new Root();
+  LK5.doc.rootEl = rk5;
+  await LK5.P.load(rk5);
+  var capK = rk5.querySelector("#sdtCapital");
+  capK.value = "3"; capK.fire("input");
+  t("locked: the stored capital is hidden (empty field) and a half-typed number does not replace it", capK.value === "3" && LK5.store.sdtConfig_v2 === JSON.stringify({ source: "manual", capitalThb: 1000000, holdings: ["META"], weights: { META: 15 } }), LK5.store.sdtConfig_v2);
+  capK.value = "3000000"; capK.fire("change");
+  t("…committed (Enter / leaving the field): saved as baht, and the field is emptied again — the number does not stay on screen", LK5.saved().capitalThb === 3000000 && capK.value === "" && !/฿[\d,]/.test(resultsOf(rk5)) && resultsOf(rk5).indexOf("฿XXX") > 0, LK5.saved());
+
+  console.log("== round five: using the page — the band fields ==");
+  var BE = page({ series: scaleSeries, pm: PM_OK }), rb = new Root();
+  BE.doc.rootEl = rb;
+  await BE.P.load(rb);
+  var cfgDrawsB = rb.querySelector("#sdtConfig").draws, holdDrawsB = rb.querySelector("#sdtHoldings").draws;
+  var minA = pick(rb, ".sdt-g-min", "data-g", "0"), maxB = pick(rb, ".sdt-g-max", "data-g", "1"), capB = pick(rb, ".sdt-g-cap", "data-g", "1"), minB = pick(rb, ".sdt-g-min", "data-g", "1");
+  t("before: PLTR 11.25% is inside A's band (10–15) — a plain HOLD", text(rowOf(resultsOf(rb), "PLTR")).indexOf("อยู่ในช่วงโอเค 10–15%") > 0);
+  minA.value = "12"; minA.fire("change");
+  t("raise A's lower bound to 12: PLTR is now below its band and passes → เติมกลับจาก 11.25% เป็น 15% (ต่ำกว่าช่วงโอเค 12–15%) · saved · the signals recompute without a scan",
+    text(rowOf(resultsOf(rb), "PLTR")).indexOf("เติมกลับจาก 11.25% เป็น 15% (ต่ำกว่าช่วงโอเค 12–15%)") >= 0 && sigOf(resultsOf(rb), "PLTR").indexOf("ซื้อเพิ่ม 3.75% ≈ ฿300,000") >= 0 && BE.saved().grades[0].min === 12 && BE.calls.length === 19, rowOf(resultsOf(rb), "PLTR"));
+  t("…the cards are not rebuilt (the keyboard stays where it is) and the heading in the holdings card follows: ช่วงโอเค 12–15", rb.querySelector("#sdtConfig").draws === cfgDrawsB && rb.querySelector("#sdtHoldings").draws === holdDrawsB && pick(rb, ".sdt-gband", "data-g", "0").textContent === "12–15", pick(rb, ".sdt-gband", "data-g", "0").textContent);
+  minA.value = "20"; minA.fire("change");
+  t("a lower bound above the target (20 against 15) is refused: the field goes back to 12, a line says what is allowed, nothing is saved",
+    minA.value === "12" && rb.querySelector("#sdtEdMsg").textContent === "ค่าต่ำสุดของช่วงโอเคต้องมากกว่า 0 และไม่เกินน้ำหนักเป้า" && BE.saved().grades[0].min === 12, [minA.value, rb.querySelector("#sdtEdMsg").textContent]);
+  maxB.value = "5"; maxB.fire("change");
+  t("an upper bound below the target (5 against 8) is refused the same way", maxB.value === "10" && rb.querySelector("#sdtEdMsg").textContent === "ค่าสูงสุดของช่วงโอเคต้องไม่น้อยกว่าน้ำหนักเป้า และไม่เกิน 100" && BE.saved().grades[1].max === 10, [maxB.value, rb.querySelector("#sdtEdMsg").textContent]);
+  maxB.value = "12"; maxB.fire("change");
+  t("a good upper bound is saved and the message is cleared (B 7–12)", BE.saved().grades[1].max === 12 && rb.querySelector("#sdtEdMsg").textContent === "" && pick(rb, ".sdt-gband", "data-g", "1").textContent === "7–12");
+  capB.value = "14"; capB.fire("change");
+  t("a new target outside the band takes the band with it — and says so: B target 14 → band 7–14 · the max field and the heading show it",
+    same(BE.saved().grades[1], { name: "B", cap: 14, min: 7, max: 14 }) && maxB.value === "14" && minB.value === "7" && pick(rb, ".sdt-gband", "data-g", "1").textContent === "7–14" && pick(rb, ".sdt-gcap", "data-g", "1").textContent === "14" && rb.querySelector("#sdtEdMsg").textContent === "ช่วงโอเคของเกรดนี้ถูกขยายเป็น 7–14% ให้ครอบน้ำหนักเป้าใหม่", [BE.saved().grades[1], rb.querySelector("#sdtEdMsg").textContent]);
+  capB.value = "9"; capB.fire("change");
+  t("…a target inside the band moves nothing and says nothing (B target 9, band still 7–14)", same(BE.saved().grades[1], { name: "B", cap: 9, min: 7, max: 14 }) && rb.querySelector("#sdtEdMsg").textContent === "");
+  capB.value = "5"; capB.fire("change");
+  t("a target below the band's lower end takes that end down with it, and the min field itself shows it: B target 5 → band 5–14",
+    same(BE.saved().grades[1], { name: "B", cap: 5, min: 5, max: 14 }) && minB.value === "5" && maxB.value === "14" && pick(rb, ".sdt-gband", "data-g", "1").textContent === "5–14" && rb.querySelector("#sdtEdMsg").textContent === "ช่วงโอเคของเกรดนี้ถูกขยายเป็น 5–14% ให้ครอบน้ำหนักเป้าใหม่", [BE.saved().grades[1], minB.value, rb.querySelector("#sdtEdMsg").textContent]);
+  var resetB = rb.querySelector(".sdt-g-reset"), resetLabel = resetB.textContent;
+  resetB.fire("click");
+  var armedLabel = resetB.textContent;
+  minA.value = "11"; minA.fire("change");
+  t("an armed reset is called off by a band edit: the button reads as before, and the edit is kept (A 11–15)", /กดอีกครั้งเพื่อยืนยัน/.test(armedLabel) && armedLabel !== resetLabel && resetB.textContent === resetLabel && BE.saved().grades[0].min === 11 && BE.saved().grades[1].cap === 5, [armedLabel, resetB.textContent]);
+  t("none of this wrote anything to AI Portfolio Manager: two reads, no other request", BE.pmCalls.length === 2 && BE.pmOpts.every(function (o) { return o.method === undefined && o.body === undefined; }));
+
+  console.log("== round five: the rules card ==");
+  var rules5 = text(rb.innerHTML.slice(rb.innerHTML.indexOf('<details class="gc-card gc-neutral sdt-card sdt-rules"')));
+  t("it states the band rule in the user's numbers: A 10–15% · B 7–10% · C 3–6% — inside = HOLD, nothing to do · below = เติมกลับ to the target · above = told only, no sell",
+    /ช่วงโอเค:[^:]*Grade A 10–15% · Grade B 7–10% · Grade C 3–6%/.test(rules5) && /ถืออยู่ในช่วง = HOLD ไม่ต้องทำอะไร/.test(rules5) && /ต่ำกว่าช่วง[^·]*เติมกลับจนถึงน้ำหนักเป้า/.test(rules5) && /สูงกว่าช่วง[^·]*ไม่มีสัญญาณขาย/.test(rules5), rules5.slice(0, 900));
+  t("…the targets are still 15 / 8 / 5 and REDUCE 50% still halves the target (7.5%)", /น้ำหนักเป้า[^:]*: ค่าเริ่มต้น Grade A 15% · Grade B 8% · Grade C 5% ต่อตัว/.test(rules5) && /ลดให้เหลือครึ่งหนึ่งของน้ำหนักเป้า \(เช่นเป้า 15% เหลือ 7\.5%\)/.test(rules5), rules5.slice(0, 600));
+  t("…money is in baht, and it says where the amount and the rate come from", /จำนวนเงิน:[^:]*เป็นเงินบาท[^:]*มูลค่าพอร์ตหุ้นต่างประเทศในหน้า AI Portfolio Manager/.test(rules5) && /ราคาปิดเป็นดอลลาร์[^·]*USD\/THB ของธนาคารกลางยุโรป \(ECB\)/.test(rules5), rules5.slice(-900));
+  // what the page really does (the FXC test above): today's rate cannot be had → an earlier day's, with its date ·
+  // none at all → amounts without share counts. The card used to say "no rate, no share counts" for both.
+  t("…and what happens when today's rate cannot be had: the last rate it ever read is used, with that rate's date — only with none at all are the share counts left out",
+    /ถ้าดึงอัตราของวันนี้ไม่ได้ หน้าจะใช้อัตราล่าสุดที่เคยดึงได้และบอกวันที่ของอัตรานั้นไว้ · ถ้ายังไม่เคยดึงได้เลย จะแสดงจำนวนเงินโดยยังไม่มีจำนวนหุ้น/.test(rules5) && rules5.indexOf("ถ้าดึงอัตราไม่ได้ หน้าจะแสดงจำนวนเงิน") < 0, rules5.slice(-900));
+  // the base is "held stocks + cash waiting" only when that cash can be used; otherwise the Quarterly Editor's total or the
+  // held stocks alone (system-trading-pm.js base editor / stocks) — the card must not state the first as the only one
+  t("…the Portfolio Value is not said to be \"held stocks + cash\" in every case: the other two bases are named, and the holdings card is pointed to for the one in use",
+    rules5.indexOf("(หุ้นที่ถือ + เงินสดรอซื้อ ฐานเดียวกับน้ำหนัก)") < 0 && /ถ้าเงินสดรอซื้อในหน้านั้นยังใช้ไม่ได้ จะคิดเทียบกับมูลค่าหุ้นต่างประเทศใน Quarterly Editor หรือจากหุ้นที่ถือรวมกันแทน \(การ์ดหุ้นที่ถือบอกว่ารอบนี้ใช้ฐานไหน\)/.test(rules5) &&
+    /จำนวนเงิน = มูลค่าพอร์ตหุ้นต่างประเทศในหน้า AI Portfolio Manager \(ฐานเดียวกับที่ใช้คิดน้ำหนัก การ์ดหุ้นที่ถือแสดงยอดไว้\) × น้ำหนัก/.test(rules5), rules5.slice(-1400));
+  t("…and the word เพดาน is gone from it", rules5.indexOf("เพดาน") < 0);
+
+  console.log("== round six: alerts — a signal that asks for a trade, at the top, for its first 3 trading days ==");
+  // the user: "ให้มีการ alert เมื่อครบทุกเงื่อนไข โดยให้เน้นแสดงทันที และค้างไว้ 3 วันแรกที่สัญญาณที่ต้อง action ครบ"
+  // META held, falls through its SMA 200 on the last close (Mon 14 Dec) → SELL, day 1 · SHOP's three conditions are met
+  // for the first time on that close → BUY, day 1 · PLTR held and healthy all along → HOLD, nothing to alert
+  var CRASH = function () { return bars(chain(100, [[287, 1], [1, -250]])); };
+  var JUMP = function () { return bars(chain(300, [[287, -0.5], [1, 200]])); };
+  function alertSeries(tk) { return tk === "META" ? CRASH() : tk === "SHOP" ? JUMP() : tk === "PLTR" ? up(1) : tk === "CBRS" ? undefined : DOWN(); }
+  function alertOf(root) { return root.querySelector("#sdtAlert").innerHTML; }
+  function alItem(html, tk) { var i = html.indexOf('data-alert="' + tk + '"'); return i < 0 ? "" : html.slice(html.lastIndexOf("<a", i), html.indexOf("</a>", i)); }
+  var AL = page({ series: alertSeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META", "PLTR"] } });
+  var ral = new Root();
+  AL.doc.rootEl = ral;
+  await AL.P.load(ral);
+  var alh = alertOf(ral), alr = resultsOf(ral);
+  t("fixture: META SELL and SHOP BUY, each on the first close its condition holds (runBars 1, since 14 Dec) · PLTR a HOLD whose run is long",
+    /sdt-b-sell">SELL</.test(rowOf(alr, "META")) && /sdt-b-buy">BUY</.test(rowOf(alr, "SHOP")) && /sdt-b-hold">HOLD</.test(rowOf(alr, "PLTR")), [rowOf(alr, "META").slice(0, 160), rowOf(alr, "SHOP").slice(0, 160)]);
+  t("the banner is at the very top of the page, above the config bar: สัญญาณใหม่ที่ต้องลงมือ 2 — META SELL · SHOP BUY, in the table's order",
+    ral.boxes[0].id === "sdtAlert" && /<section class="gc-card gc-neutral sdt-card sdt-alert" aria-label="สัญญาณใหม่ที่ต้องลงมือ">/.test(alh) && /สัญญาณใหม่ที่ต้องลงมือ <b>2<\/b>/.test(alh) && count(alh, /class="sdt-alert-item /g) === 2 && alh.indexOf('data-alert="META"') < alh.indexOf('data-alert="SHOP"'), alh.slice(0, 400));
+  t("…each says what to do, its grade, which of its 3 days today is, and the close its condition first held on — and links to its tile in the signals block",
+    /sdt-badge sdt-b-sell">SELL</.test(alItem(alh, "META")) && /sdt-alert-g">Grade A</.test(alItem(alh, "META")) && /วันที่ 1 จาก 3/.test(alItem(alh, "META")) && /เงื่อนไขครบตั้งแต่ราคาปิด 14 ธ\.ค\./.test(alItem(alh, "META")) &&
+    /href="#sdtSig-META"/.test(alItem(alh, "META")) && /sdt-badge sdt-b-buy">BUY</.test(alItem(alh, "SHOP")) && /class="sdt-alert-item sdt-al-sell"/.test(alItem(alh, "META")) && /class="sdt-alert-item sdt-al-buy"/.test(alItem(alh, "SHOP")), alItem(alh, "META"));
+  t("…the tiles it links to carry that id and a chip of their own (ใหม่ · วันที่ 1/3) · PLTR, nothing new, has neither",
+    /<div class="sdt-sig sdt-sig-sell sdt-sig-isnew" id="sdtSig-META"/.test(alr) && /id="sdtSig-SHOP"/.test(alr) && /<span class="sdt-sig-new">ใหม่ · วันที่ 1\/3<\/span>/.test(sigOf(alr, "META")) && /sdt-sig-new/.test(sigOf(alr, "SHOP")) && alr.indexOf('id="sdtSig-PLTR"') < 0, sigOf(alr, "META").slice(0, 300));
+  var kept6 = JSON.parse(AL.store.sdtAlerts_v1 || "null");
+  t("…and they are kept for the menu (sdtAlerts_v1): ticker · kind · grade · since · last close · bars · when it ends (Fri 18 Dec 00:00 UTC — Thursday's close is the 4th) · nothing of the user's money",
+    !!kept6 && kept6.v === 1 && same(kept6.items.map(function (a) { return a.ticker + ":" + a.kind; }), ["META:SELL", "SHOP:BUY"]) && kept6.items[0].expiresAt === Date.parse("2026-12-18T00:00:00Z") && kept6.items[0].since === "2026-12-14" && kept6.items[0].bars === 1 &&
+    same(Object.keys(kept6.items[0]).sort(), ["bars", "expiresAt", "grade", "kind", "last", "since", "ticker", "unconfirmed"]) && AL.store.sdtAlerts_v1.indexOf("10000") < 0, kept6);
+  t("…the menu is told once (sdt-alerts-changed, count 2) — a redraw that changes nothing tells it nothing", (function () {
+    var n = AL.events.filter(function (e) { return e.type === "sdt-alerts-changed"; }).length;
+    pick(ral, ".sdt-filter", "data-filter", "BUY").fire("click"); pick(ral, ".sdt-filter", "data-filter", "ALL").fire("click");
+    return n === 1 && AL.events[AL.events.length - 1].detail.count === 2 && AL.events.filter(function (e) { return e.type === "sdt-alerts-changed"; }).length === 1;
+  })(), AL.events);
+  AL.clock.now = "2026-12-16T03:00:00.000Z"; AL.fire("portfolio-privacy-changed");
+  t("a day later (Tuesday's close is final): the same alerts, on day 2 of 3 — nothing fetched", /วันที่ 2 จาก 3/.test(alItem(alertOf(ral), "META")) && /ใหม่ · วันที่ 2\/3/.test(sigOf(resultsOf(ral), "META")) && AL.calls.length === 19, alItem(alertOf(ral), "META"));
+  AL.clock.now = "2026-12-17T23:59:00.000Z"; AL.fire("portfolio-privacy-changed");
+  t("Thursday night, Wednesday's close final: day 3 of 3 — still up", /วันที่ 3 จาก 3/.test(alItem(alertOf(ral), "META")) && count(alertOf(ral), /class="sdt-alert-item /g) === 2);
+  AL.clock.now = "2026-12-18T00:00:00.000Z"; AL.fire("portfolio-privacy-changed");
+  t("once Thursday's close is final (00:00 UTC Fri) the banner is gone, the chips too, and the menu is told (0 kept) · the signals themselves stay in the block and the table",
+    alertOf(ral) === "" && resultsOf(ral).indexOf("sdt-sig-new") < 0 && same(JSON.parse(AL.store.sdtAlerts_v1).items, []) && AL.events[AL.events.length - 1].detail.count === 0 && /sdt-b-sell">SELL</.test(rowOf(resultsOf(ral), "META")) && sigOf(resultsOf(ral), "META") !== "", alertOf(ral));
+  AL.clock.now = NOW_ISO; AL.fire("portfolio-privacy-changed");
+  pick(ral, ".sdt-tk", "data-tk", "META").fire("click");
+  t("META no longer held (tapped off): its SELL alert goes at once — only SHOP is left, on the page and in what the menu reads", count(alertOf(ral), /class="sdt-alert-item /g) === 1 && alItem(alertOf(ral), "SHOP") !== "" && same(JSON.parse(AL.store.sdtAlerts_v1).items.map(function (a) { return a.ticker; }), ["SHOP"]), alertOf(ral).slice(0, 300));
+  t("alertHtml: no alert → nothing at all · a grade is text, never markup", AL.P.alertHtml([]) === "" && AL.P.alertHtml(null) === "" &&
+    AL.P.alertHtml([{ ticker: "SHOP", kind: "TOPUP", grade: "<S>", since: "2026-12-14", last: "2026-12-14", bars: 1, day: 1, expiresAt: 1, unconfirmed: true }]).indexOf("<S>") < 0 &&
+    /sdt-b-hold sdt-b-topup">เติมกลับ</.test(AL.P.alertHtml([{ ticker: "SHOP", kind: "TOPUP", grade: "A", since: "2026-12-14", last: "2026-12-14", bars: 1, day: 1, expiresAt: 1, unconfirmed: true }])) &&
+    /sdt-sig-flag">ยังไม่ยืนยัน</.test(AL.P.alertHtml([{ ticker: "SHOP", kind: "REDUCE", grade: "A", since: "2026-12-14", last: "2026-12-14", bars: 1, day: 1, expiresAt: 1, unconfirmed: true }])));
+  // the page opened again later: the alerts kept show at once, before (and without) any scan
+  var AO = page({ series: alertSeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META", "PLTR"] } });
+  AO.store.sdtAlerts_v1 = AL.store.sdtAlerts_v1;
+  var rao = new Root();
+  AO.doc.rootEl = rao;
+  AO.fire("DOMContentLoaded");
+  t("opened again with no scan kept: the alerts kept show at once, while the page says it has no scan yet", alItem(alertOf(rao), "SHOP") !== "" && AO.calls.length === 0, alertOf(rao).slice(0, 200));
+  await AO.P.open(rao);
+  t("…and still after it settles on the empty state (nothing fetched, nothing thrown away)", /sdt-empty/.test(resultsOf(rao)) && alItem(alertOf(rao), "SHOP") !== "" && AO.calls.length === 0 && same(JSON.parse(AO.store.sdtAlerts_v1).items.map(function (a) { return a.ticker; }), ["SHOP"]));
+  // independent review, round six — two tabs. This one (ral) stays on its scan; another tab's Load Latest Data scans an
+  // hour later (SHOP fell back: no BUY), keeps that scan and writes its alerts with that scan's time.
+  var MINE = AL.kept("sdt_scan_v1"), NEWER = JSON.parse(JSON.stringify(MINE));
+  NEWER.scannedAt = MINE.scannedAt + 3600e3; NEWER.series.SHOP = NEWER.series.AMZN;
+  var shopBefore = alItem(alertOf(ral), "SHOP");
+  var OTHER = JSON.stringify({ v: 1, items: [{ ticker: "LLY", kind: "BUY", grade: "B", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: Date.parse("2026-12-18T00:00:00Z"), unconfirmed: false }], from: NEWER.scannedAt });
+  AL.store.sdtAlerts_v1 = OTHER; AL.big.sdt_scan_v1 = JSON.stringify(NEWER);
+  pick(ral, ".sdt-filter", "data-filter", "BUY").fire("click"); pick(ral, ".sdt-filter", "data-filter", "ALL").fire("click");
+  t("review: two tabs — a redraw in the tab left on the older scan does not wipe the alerts the newer scan wrote (the menu badge keeps them)", AL.store.sdtAlerts_v1 === OTHER, AL.store.sdtAlerts_v1);
+  AL.fireWin("storage", { key: "sdtAlerts_v1", newValue: OTHER });
+  await flushQ();
+  t("…and on hearing of it (storage event) this tab takes up the newer scan kept: SHOP no longer BUY here either, its alert gone, the scan's time is the newer one — nothing fetched",
+    shopBefore !== "" && !/sdt-b-buy">BUY</.test(rowOf(resultsOf(ral), "SHOP")) && alItem(alertOf(ral), "SHOP") === "" && AL.calls.length === 19 && JSON.parse(AL.store.sdtAlerts_v1).from === NEWER.scannedAt,
+    [rowOf(resultsOf(ral), "SHOP").slice(0, 200), AL.store.sdtAlerts_v1]);
+  AL.big.sdt_scan_v1 = JSON.stringify(MINE);   // an older scan kept: a stale event must not take it up
+  var evS = AL.fireWin("storage", { key: "sdtAlerts_v1", newValue: JSON.stringify({ v: 1, items: [], from: 5 }) });
+  AL.fireWin("storage", { key: "somethingElse", newValue: "x" });
+  await flushQ();
+  t("…an older scan's list, or another key, changes nothing here", evS.length === 1 && !/sdt-b-buy">BUY</.test(rowOf(resultsOf(ral), "SHOP")) && AL.calls.length === 19);
+
+  console.log("== round six: the stocks watched — add one, stop watching one ==");
+  // the user: "ให้สามารถเพิ่มหรือลดหุ้นที่จะ monitor ได้ด้วย"
+  var TW = page({ series: function (tk) { return tk === "CRWD" ? up(1) : demoSeries(tk); }, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META", "PLTR"], weights: { PLTR: 12 } } });
+  var rtw = new Root();
+  await TW.P.load(rtw);
+  function tkMsg() { var m = rtw.querySelector("#sdtTkMsg"); return m ? m.textContent : null; }
+  function addTk(text, grade, viaEnter) {
+    var f = rtw.querySelector("#sdtNewTicker"), g = rtw.querySelector("#sdtNewGrade");
+    f.value = text; if (grade != null) g.value = String(grade);
+    if (viaEnter) (f.listeners.keydown || []).forEach(function (fn) { fn({ type: "keydown", key: "Enter", preventDefault: function () {} }); });
+    else rtw.querySelector(".sdt-t-add").fire("click");
+  }
+  t("the editor lists 19 stocks, each with a × to stop watching it, and a field + grade picker + button to add one (Grade C picked by default)",
+    rtw.querySelectorAll(".sdt-t-del").length === 19 && !!rtw.querySelector("#sdtNewTicker") && /<option class="sdt-gname" data-g="2" value="2" selected>C<\/option><\/select><\/label><button type="button" class="gc-btn sdt-t-add">\+ เพิ่มหุ้น<\/button>/.test(configOf(rtw)) &&
+    /aria-label="เลิกติดตาม META"/.test(configOf(rtw)) && /หุ้นที่ติดตาม <b>19<\/b> ตัว \(สูงสุด 40\)/.test(configOf(rtw)), configOf(rtw).slice(configOf(rtw).indexOf("sdt-ed-sub"), configOf(rtw).indexOf("sdt-ed-sub") + 500));
+  addTk(" crwd ", 1);
+  t("add \" crwd \" in Grade B → saved as CRWD, last in the list, in B · the card is rebuilt and says to scan · the keyboard is back on the field",
+    TW.saved().tickers.length === 20 && TW.saved().tickers[19] === "CRWD" && TW.saved().gradeOf.CRWD === "B" && tkMsg() === "เพิ่ม CRWD แล้ว — กด Refresh / Scan Signals เพื่อดึงราคาของตัวนี้" && focused && focused.attrs.id === "sdtNewTicker" &&
+    /หุ้นที่ติดตาม <b>20<\/b> ตัว/.test(configOf(rtw)) && rtw.querySelectorAll(".sdt-t-del").length === 20, [TW.saved().tickers, tkMsg()]);
+  t("…no price was fetched for it: the table has its row (no data), and a line says which ticker has no price yet and how to get one — not counted as a failed load",
+    TW.calls.length === 19 && rowOf(resultsOf(rtw), "CRWD") !== "" && /<p class="sdt-warn sdt-unscanned">ยังไม่มีราคาของ CRWD \(เพิ่มเข้ามาหลังการสแกนครั้งล่าสุด\) — กด Refresh \/ Scan Signals เพื่อดึงราคา<\/p>/.test(resultsOf(rtw)) && /โหลดราคาไม่ได้ 1 ตัว: CBRS/.test(resultsOf(rtw)) &&
+    pick(rtw, ".sdt-tk", "data-tk", "CRWD") && pick(rtw, ".sdt-tk", "data-tk", "CRWD").getAttribute("aria-pressed") === "false", resultsOf(rtw).slice(resultsOf(rtw).indexOf("sdt-unscanned") - 40, resultsOf(rtw).indexOf("sdt-unscanned") + 260));
+  rtw.querySelector("#sdtScan").fire("click");
+  await TW.P.load(rtw);
+  t("Refresh → 20 requests this time (CRWD's included) · the line is gone and CRWD has its signal", TW.calls.length === 39 && TW.calls.indexOf("/api/ohlc?symbol=CRWD&days=420") >= 0 && resultsOf(rtw).indexOf("sdt-unscanned") < 0 && /data-action="(BUY|WAIT)"/.test(rowOf(resultsOf(rtw), "CRWD")), rowOf(resultsOf(rtw), "CRWD").slice(0, 200));
+  addTk("CRWD");
+  t("adding it again is refused — said, nothing saved twice", tkMsg() === "CRWD ติดตามอยู่แล้ว" && TW.saved().tickers.length === 20);
+  addTk("sgov", null, true);
+  t("SGOV (via Enter) is refused: it is the model's cash", tkMsg() === "SGOV นับเป็นเงินสดของระบบ (Cash / SGOV) จึงไม่ติดตามเป็นหุ้น" && TW.saved().tickers.indexOf("SGOV") < 0);
+  addTk("9X");
+  t("a ticker that is not one is refused with the rule", /^ใส่ ticker หุ้นสหรัฐ เช่น CRWD หรือ BRK-B/.test(tkMsg()) && TW.saved().tickers.length === 20);
+  pick(rtw, ".sdt-t-del", "data-tk", "META").fire("click");
+  t("× on META (held by hand) → not watched any more: gone from the list, from the holdings and its grade · its row and signal are gone · said",
+    TW.saved().tickers.indexOf("META") < 0 && TW.saved().holdings.indexOf("META") < 0 && !("META" in TW.saved().gradeOf) && rowOf(resultsOf(rtw), "META") === "" && tkMsg() === "เลิกติดตาม META แล้ว" && /หุ้นที่ติดตาม <b>19<\/b> ตัว/.test(configOf(rtw)), TW.saved());
+  pick(rtw, ".sdt-t-del", "data-tk", "PLTR").fire("click");
+  t("× on PLTR → its typed weight goes with it (it must not come back if PLTR is added again)", !("PLTR" in TW.saved().weights) && TW.saved().holdings.length === 0);
+  pick(rtw, ".sdt-t-del", "data-tk", "CBRS").fire("click");
+  t("× on CBRS (the one that failed to load) → it is no longer reported as failed", resultsOf(rtw).indexOf("โหลดราคาไม่ได้") < 0, resultsOf(rtw).indexOf("โหลดราคาไม่ได้"));
+  t("every add / remove button still has exactly one handler after the rebuilds", rtw.querySelectorAll(".sdt-t-del").every(function (b) { return (b.listeners.click || []).length === 1; }) && (rtw.querySelector(".sdt-t-add").listeners.click || []).length === 1 && (rtw.querySelector("#sdtNewTicker").listeners.keydown || []).length === 1);
+  var resetB = rtw.querySelector(".sdt-g-reset"); resetB.fire("click"); rtw.querySelector(".sdt-g-reset").fire("click");
+  t("reset (two taps) → Model 7C's 19 again (META, PLTR, CBRS back · CRWD gone) — and the list is no longer stored (the default needs no copy)",
+    same(TW.P.loadConfig().tickers, ALL) && !("tickers" in TW.saved()) && rtw.querySelectorAll(".sdt-t-del").length === 19, TW.saved());
+  var ONE = page({ series: demoSeries, storedV2: { source: "manual", tickers: ["PLTR"] } }), rone = new Root();
+  await ONE.P.load(rone);
+  t("the last stock watched cannot be removed: its × is disabled and says why", ONE.P.loadConfig().tickers.length === 1 && /sdt-t-del" data-tk="PLTR" disabled aria-label="เลิกติดตาม PLTR ไม่ได้ — ต้องเหลืออย่างน้อยหนึ่งตัว"/.test(configOf(rone)) && ONE.calls.length === 1, configOf(rone).slice(configOf(rone).indexOf("sdt-ed-stocks"), configOf(rone).indexOf("sdt-ed-stocks") + 400));
+
+  console.log("== round six: Load Latest Data, from any page ==");
+  // the user: "จะมีการดึงข้อมูลใหม่ก็ต่อเมื่อ กด 'Load Latest Data' หรือ ... กด 'Refresh / Scan Signals' เท่านั้นพอ"
+  var LD = page({ series: demoSeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META", "PLTR"] }, big: { sdt_scan_v1: KEPT_SCAN } });
+  var rld = new Root();
+  LD.doc.rootEl = rld;
+  LD.fire("DOMContentLoaded");
+  await LD.P.open(rld);
+  t("this page open, a scan kept: drawn, nothing fetched", LD.calls.length === 0 && /<table/.test(resultsOf(rld)));
+  LD.clock.now = "2026-12-16T01:00:00.000Z";
+  await LD.S.onDataLoaded();
+  t("Load Latest Data (system-trading-store.js onDataLoaded, which the menu calls) runs THIS page's scan while it is open: 19 requests, the page redrawn, the new scan kept",
+    LD.calls.length === 19 && /<table/.test(resultsOf(rld)) && LD.kept("sdt_scan_v1").scannedAt === Date.parse("2026-12-16T01:00:00.000Z") && rld.mounts === 1, [LD.calls.length, LD.kept("sdt_scan_v1").scannedAt]);
+
   console.log("== html · menu · route ==");
   var html = read("system-daily-trading.html");
-  var iT = html.indexOf("/technical-indicators.js?v="), iE = html.indexOf("/system-trading-engine.js?v="), iF = html.indexOf("/foreign-sleeve.js?v="), iM = html.indexOf("/system-trading-pm.js?v="), iP = html.indexOf("/system-daily-trading-page.js?v="), iN = html.indexOf("/app-navigation.js?v=");
-  t("system-daily-trading.html loads technical-indicators → engine → foreign-sleeve → system-trading-pm → page → shell, and has #sdtRoot", iT > 0 && iE > iT && iF > iE && iM > iF && iP > iM && iN > iP && /id="sdtRoot"/.test(html), [iT, iE, iF, iM, iP, iN]);
+  var iT = html.indexOf("/technical-indicators.js?v="), iE = html.indexOf("/system-trading-engine.js?v="), iF = html.indexOf("/foreign-sleeve.js?v="), iM = html.indexOf("/system-trading-pm.js?v="), iS = html.indexOf("/system-trading-store.js?v="), iP = html.indexOf("/system-daily-trading-page.js?v="), iN = html.indexOf("/app-navigation.js?v=");
+  var iB = html.indexOf("/big-cache.js?v=");
+  t("system-daily-trading.html loads technical-indicators → engine → foreign-sleeve → system-trading-pm → system-trading-store (round six) → page → shell, big-cache.js before them (what is kept between visits), and has #sdtRoot",
+    iB > 0 && iT > iB && iE > iT && iF > iE && iM > iF && iS > iM && iP > iS && iN > iP && /id="sdtRoot"/.test(html), [iB, iT, iE, iF, iM, iS, iP, iN]);
   t("…with glass-cards.css and its own stylesheet", /\/glass-cards\.css\?v=/.test(html) && /\/system-daily-trading\.css\?v=/.test(html) && /<title>System Daily Trading/.test(html));
   t("…api-auth.js is there (it puts the password on the two requests to AI Portfolio Manager) · foreign-sleeve.js is the very copy the PM page loads (same version tag)",
     /\/api-auth\.js\?v=/.test(html) && (function () { var a = /foreign-sleeve\.js\?v=([\w-]+)/.exec(html), b = /foreign-sleeve\.js\?v=([\w-]+)/.exec(read("portfolio-manager.html")); return !!a && !!b && a[1] === b[1]; })());
-  var tags = [/system-daily-trading\.css\?v=([\w-]+)/, /system-trading-engine\.js\?v=([\w-]+)/, /system-trading-pm\.js\?v=([\w-]+)/, /system-daily-trading-page\.js\?v=([\w-]+)/].map(function (re) { var m = re.exec(html); return m ? m[1] : null; });
-  t("…the page's four files carry one version tag, and it ends with the engine's version (" + ST.VERSION + ") — a browser never mixes old and new", tags[0] != null && tags[0] === tags[1] && tags[1] === tags[2] && tags[2] === tags[3] && tags[0].slice(-ST.VERSION.length) === ST.VERSION, tags);
+  var tags = [/system-daily-trading\.css\?v=([\w-]+)/, /system-trading-engine\.js\?v=([\w-]+)/, /system-trading-pm\.js\?v=([\w-]+)/, /system-trading-store\.js\?v=([\w-]+)/, /system-daily-trading-page\.js\?v=([\w-]+)/].map(function (re) { var m = re.exec(html); return m ? m[1] : null; });
+  t("…the page's five files carry one version tag, and it ends with the engine's version (" + ST.VERSION + ") — a browser never mixes old and new", tags[0] != null && tags.every(function (x) { return x === tags[0]; }) && tags[0].slice(-ST.VERSION.length) === ST.VERSION, tags);
+  // round six: Load Latest Data on another page loads these same files from the menu — a stale tag there = an old engine scanning
+  var navSrc = read("app-navigation.js"), sdtList = /const SDT_SCRIPTS = \[([\s\S]*?)\];/.exec(navSrc);
+  var navPairs = sdtList ? (sdtList[1].match(/\["\w+", "[^"]+"\]/g) || []).map(function (s) { return JSON.parse(s); }) : [];
+  t("the menu's lazy copy (SDT_SCRIPTS in app-navigation.js) loads the very files this page loads, same order, same version tags",
+    navPairs.length === 5 && navPairs.every(function (p) { return html.indexOf('src="' + p[1] + '"') > 0; }) &&
+      navPairs.map(function (p) { return html.indexOf('src="' + p[1] + '"'); }).every(function (v, i, a) { return i === 0 || v > a[i - 1]; }) &&
+      navPairs.map(function (p) { return p[0]; }).join("|") === "AITechnicalIndicators|SystemTrading|ForeignSleeve|SystemTradingPM|SystemTradingStore",
+    navPairs);
 
   var nav = read("app-navigation.js");
+  // the user, 2026-12-16 (round five): "ย้าย menu System Daily Trading ไปอยู่ใต้ AI Portfolio Manager"
+  var pf = nav.slice(nav.indexOf('{ label: "Portfolio"'), nav.indexOf('{ label: "Bitcoin"'));
   var sig = nav.slice(nav.indexOf('{ label: "Signals"'), nav.indexOf('{ label: "Research"'));
-  t("menu: \"System Daily Trading\" sits in the Signals group after Market Scanner", /p: "\/scanner"[^\n]*\n\s*\{ p: "\/system-daily-trading", i: "[^"]+", t: "System Daily Trading" \}/.test(sig), sig);
-  t("page title entry exists", nav.indexOf('"/system-daily-trading": {') >= 0);
+  t("menu: \"System Daily Trading\" sits in the Portfolio group, directly under AI Portfolio Manager", /\{ p: "\/portfolio-manager", i: "[^"]+", t: "AI Portfolio Manager" \},\s*\n(?:\s*\/\/[^\n]*\n)*\s*\{ p: "\/system-daily-trading", i: "[^"]+", t: "System Daily Trading" \},/.test(pf), pf);   // comment lines may sit between the two items, another item may not
+  t("…and no longer in the Signals group — it is in the menu exactly once", sig.indexOf("/system-daily-trading") < 0 && (nav.match(/\{ p: "\/system-daily-trading"/g) || []).length === 1, sig);
+  t("page title entry exists, under the Portfolio category", /"\/system-daily-trading": \{ category: "Portfolio",/.test(nav));
   var vj = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8")), rw = (vj.rewrites || []).map(function (r) { return r.source; });
   t("vercel.json: /system-daily-trading → /system-daily-trading.html, before the SPA catch-all (which stays last)",
     (vj.rewrites || []).some(function (r) { return r.source === "/system-daily-trading" && r.destination === "/system-daily-trading.html"; }) && rw.indexOf("/system-daily-trading") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-4));
   var htmls = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); });
-  var old = htmls.filter(function (f) { return read(f).indexOf("app-navigation.js?v=20261215-nav-39") >= 0; });
-  t("every page loads the new menu (no nav-39 left)", old.length === 0, old);
+  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41)"/.test(read(f)); });
+  t("every page loads the new menu (no nav-39 / nav-40 / nav-41 left)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261217-nav-42") >= 0; }), old);
   var css = read("system-daily-trading.css");
+  // is there a rule that names exactly this selector (alone or in a list) and whose declarations match?
+  function ruleWith(sheet, sel, re) {
+    return (sheet.replace(/\/\*[\s\S]*?\*\//g, "").match(/[^{}]+\{[^}]*\}/g) || []).some(function (rule) {
+      var i = rule.indexOf("{");
+      return rule.slice(0, i).split(",").map(function (s) { return s.replace(/^\s+|\s+$/g, ""); }).indexOf(sel) >= 0 && re.test(rule.slice(i));
+    });
+  }
   t("stylesheet colours the three actions and has light-theme values", /\.sdt-sell/.test(css) && /\.sdt-buy/.test(css) && /\.sdt-hold/.test(css) && /html\[data-theme="light"\]/.test(css));
   t("stylesheet: REDUCE has its own colour everywhere it shows (row · badge · tile · count · filter) — and a REDUCE with nothing left to sell, and a top-up, look different from the plain ones",
     /--sdt-reduce:/.test(css) && /\.sdt-row\.sdt-reduce > td\s*\{[^}]*background:\s*var\(--sdt-reduce-bg\)/.test(css) && /\.sdt-b-reduce\s*\{[^}]*background:\s*var\(--sdt-reduce\)/.test(css) && /\.sdt-t-reduce\s*\{[^}]*background:\s*var\(--sdt-reduce-bg\)/.test(css) &&
@@ -1186,6 +1862,25 @@ t("…a held stock with its full history has no such mark (the demo's PLTR)", ro
     /\.sdt-sig\.sdt-sig-unc\s*\{[^}]*var\(--sdt-warn\)/.test(css) && css.indexOf(".sdt-sig.sdt-sig-unc") > css.indexOf(".sdt-sig-topup {"));
   t("stylesheet: the source switch shows which one is on · a PM chip is not a button (no pointer) and a held one looks held · a row / tile that was not judged is dimmed · the outside row is set apart",
     /\.sdt-src\[aria-pressed="true"\]\s*\{/.test(css) && /\.sdt-tk-pm\s*\{[^}]*cursor:\s*default/.test(css) && /\.sdt-tk-pm\[data-held="true"\]\s*\{/.test(css) && /\.sdt-row\.sdt-hold\.sdt-unjudged > td\s*\{/.test(css) && /\.sdt-t-hold\.sdt-t-unjudged\s*\{/.test(css) && /\.sdt-row\.sdt-outside > td\s*\{/.test(css));
+  t("stylesheet (round five): a HOLD above its band is marked on its row and its tile in HOLD's own colour — told, not ordered, so never in an action's or the warning's colour · the quiet line that names it is styled with the other quiet lines",
+    /\.sdt-row\.sdt-hold\.sdt-above > td:first-child\s*\{[^}]*var\(--sdt-hold\)/.test(css) && /\.sdt-t-hold\.sdt-t-above\s*\{[^}]*var\(--sdt-hold\)/.test(css) && !/\.sdt-(?:row\.sdt-hold\.sdt-above|t-hold\.sdt-t-above)[^{]*\{[^}]*var\(--sdt-(?:sell|reduce|buy|warn|cash)\)/.test(css) &&
+    ruleWith(css, ".sdt-sig-above", /margin:\s*0/) && ruleWith(css, ".sdt-sig-above", /color:\s*var\(--gc-ink-2\)/) && ruleWith(css, ".sdt-sig-above b", /color:\s*var\(--gc-ink\)/));
+  t("stylesheet (round five): the capital field in the holdings card, PM's Portfolio Value line and the cards' amounts are styled — and the dollar-named class is gone from the stylesheet and the page",
+    /\.sdt-cap-f\s*\{/.test(css) && ruleWith(css, ".sdt-pm-val", /margin:\s*0/) && ruleWith(css, ".sdt-pm-val b", /color:\s*var\(--gc-ink\)/) && /\.sdt-sum-amt\s*\{/.test(css) && css.indexOf("sdt-sum-usd") < 0 && read("system-daily-trading-page.js").indexOf("sdt-sum-usd") < 0);
+  t("stylesheet (round five): the editor's three number fields of a grade (target · band low · band high) share one width, narrower than the name's", /\.sdt-ed-f \.sdt-g-cap, \.sdt-ed-f \.sdt-g-min, \.sdt-ed-f \.sdt-g-max\s*\{[^}]*width:\s*\d+px/.test(css));
+  // round six — the user: "ให้มีการ alert เมื่อครบทุกเงื่อนไข โดยให้เน้นแสดงทันที"
+  t("stylesheet (round six): the alert banner stands out — a ring of its own, each alert in its action's colour (SELL · REDUCE 50% · BUY · เติมกลับ), the ticker large",
+    ruleWith(css, ".sdt-alert", /outline:\s*2px solid/) && ruleWith(css, ".sdt-al-sell", /var\(--sdt-sell\)/) && ruleWith(css, ".sdt-al-reduce", /var\(--sdt-reduce\)/) &&
+    ruleWith(css, ".sdt-al-buy", /var\(--sdt-buy\)/) && ruleWith(css, ".sdt-al-topup", /var\(--sdt-buy\)/) && ruleWith(css, ".sdt-alert-tk", /font-size:\s*(?:2[2-9]|[3-9][0-9])px/) &&
+    ruleWith(css, ".sdt-alert-item", /display:\s*(?:grid|flex)/) && ruleWith(css, ".sdt-alert-item:focus-visible", /outline:/));
+  t("stylesheet (round six): the banner's dot pulses only where motion is welcome (prefers-reduced-motion: reduce stops it)",
+    ruleWith(css, ".sdt-alert-dot", /animation:/) && /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.sdt-alert-dot\s*\{[^}]*animation:\s*none/.test(css));
+  t("stylesheet (round six): a new signal's tile carries a ring and a ใหม่ chip · the cards' source line and their after-the-signals line are quiet lines",
+    ruleWith(css, ".sdt-sig.sdt-sig-isnew", /outline:\s*2px solid/) && ruleWith(css, ".sdt-sig-new", /border-radius:\s*999px/) &&
+    ruleWith(css, ".sdt-sum-src", /color:\s*var\(--gc-ink-2\)/) && ruleWith(css, ".sdt-sum-after", /color:\s*var\(--gc-ink-2\)/) && ruleWith(css, ".sdt-sum-after b", /color:\s*var\(--gc-ink\)/));
+  t("stylesheet (round six): the empty state (nothing kept yet) reads on its glass card · the add / remove stock controls are laid out (× beside its stock, the add row on one line, the ticker typed in capitals)",
+    ruleWith(css, ".sdt-empty p", /color:\s*var\(--gc-ink-2\)/) && ruleWith(css, ".sdt-ed-item", /display:\s*flex/) && ruleWith(css, ".sdt-ed-addt", /display:\s*flex/) &&
+    ruleWith(css, ".sdt-t-new", /text-transform:\s*uppercase/) && ruleWith(css, ".sdt-t-del", /min-width:\s*36px/));
 
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);

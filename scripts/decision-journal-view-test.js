@@ -646,7 +646,7 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     while ((m = re.exec(body)) !== null) out.push(m[1]);
     return out.join("|") === ["/technical-indicators.js?v=20260617-action-priority", "/decision-journal-engine.js?v=20261030-dj-5",
       "/home-action-engine.js?v=20261119-ha-2", "/decision-journal-page.js?v=20261122-dj-9", "/big-cache.js?v=20261110-bc-2",
-      "/app-navigation.js?v=20261216-nav-40"].join("|");
+      "/app-navigation.js?v=20261217-nav-42"].join("|");
   })());
   t("lang th + viewport", /<html lang="th">/.test(dj) && /name="viewport"[^>]*width=device-width/.test(dj));
 
@@ -718,7 +718,8 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     // nav-32 (2026-11-11): กลุ่ม Bitcoin ต่อท้ายกลุ่ม Portfolio ทันที
     return labels.filter(function (l) { return l === "Portfolio"; }).length === 1 && labels.indexOf("AI Portfolio Manager") < 0 &&
       labels.indexOf("Portfolio") === 1 && labels.indexOf("Bitcoin") === 2 && labels.filter(function (l) { return l === "Bitcoin"; }).length === 1 &&
-      paths.join("|") === ["/portfolio-manager", "/portfolio", "/", "/thesis", "/decision-journal"].join("|") &&
+      // nav-41 (2026-12-16): System Daily Trading ใต้ AI Portfolio Manager (ผู้ใช้สั่ง)
+      paths.join("|") === ["/portfolio-manager", "/system-daily-trading", "/portfolio", "/", "/thesis", "/decision-journal"].join("|") &&
       /\{ p: "\/decision-journal", i: "📓", t: "Decision Journal" \}/.test(blk);
   })());
   // dj-3: หน้าวาดหัวของตัวเอง — ถ้ายังมี PAGE_META เปลือกเว็บจะวาดหัวซ้ำ (ชื่อหน้า 2 ครั้ง)
@@ -789,9 +790,11 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     // nav-38 (2026-11-29): + Nasdaq Trend ในกลุ่ม Mission Control ใต้ Home · เอา Adaptive Position ออกจากเมนู
     // nav-39 (2026-12-15): btc-value.js btc-2 (Bitcoin = BTC ที่ถือ + เงินสดรอซื้อ แยกกัน · % คิดให้)
     // nav-40 (2026-12-16): + System Daily Trading ในกลุ่ม Signals
-    t("every HTML that references app-navigation.js uses 20261216-nav-40",
-      navRefs.length >= 19 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261216-nav-40"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261216-nav-40")/.test(readPub(f)); }),
-      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261216-nav-40"/.test(readPub(f)); }));
+    // nav-41 (2026-12-16): ย้าย System Daily Trading ไปกลุ่ม Portfolio ใต้ AI Portfolio Manager (ผู้ใช้สั่ง)
+    // nav-42 (2026-12-17): ป้ายนับสัญญาณใหม่ของ System Daily Trading บนเมนู + Load Latest Data สแกนสัญญาณให้ด้วย (รอบหก)
+    t("every HTML that references app-navigation.js uses 20261217-nav-42",
+      navRefs.length >= 19 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261217-nav-42"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261217-nav-42")/.test(readPub(f)); }),
+      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261217-nav-42"/.test(readPub(f)); }));
     t("every HTML that references privacy.js uses 20261025-pv-2",
       pvRefs.length >= 19 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
       pvRefs.filter(function (f) { return !/privacy\.js\?v=20261025-pv-2"/.test(readPub(f)); }));

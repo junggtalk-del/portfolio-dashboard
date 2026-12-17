@@ -428,7 +428,12 @@
         } catch (_w3Error) { /* wave3 is best-effort */ }
         emitSnapshotProgress({ step: 6, stepLabel: "Saving snapshot", completedAssets: completed, totalAssets: loadAssets.length, failedAssets: snapshot.errors.length });
         snapshot.status = snapshot.errors.length ? "partial" : "ready";
-        return write(snapshot);
+        const saved = write(snapshot);
+        // same contract as data-snapshot.js: a full load (not a retry) is announced — System Daily Trading follows it
+        if (!options.retryFailed) {
+          try { window.dispatchEvent(new CustomEvent("portfolio-data-loaded")); } catch (_loadedError) { /* the save already happened */ }
+        }
+        return saved;
       } finally {
         isLoading = false;
       }
@@ -559,6 +564,100 @@
     window.addEventListener("portfolio-data-snapshot-progress", (event) => updateProgress(event.detail));
   }
 
+  // ---------------------------------------------------------------- System Daily Trading (round six, 2026-12-17)
+  // The user: alerts "เน้นแสดงทันที และค้างไว้ 3 วันแรก" · new data only on Load Latest Data (from any page) or the
+  // page's own Refresh / Scan Signals.
+  //  · the menu item counts the alerts running now. The page keeps them in localStorage sdtAlerts_v1
+  //    (system-trading-store.js writeAlerts): tickers, kinds and dates only — nothing of the user's money.
+  //  · after a full Load Latest Data ("portfolio-data-loaded"), its scripts are fetched — in order, only then — and
+  //    SystemTradingStore.onDataLoaded() runs: the page's own scan while it is open, else a background scan kept for its
+  //    next visit, whose alerts come back here through "sdt-alerts-changed".
+  const SDT_PATH = "/system-daily-trading";
+  const SDT_ALERTS_KEY = "sdtAlerts_v1";
+  const SDT_ALERT_KINDS = ["SELL", "REDUCE", "BUY", "TOPUP"];
+  const SDT_SCRIPTS = [
+    ["AITechnicalIndicators", "/technical-indicators.js?v=20260617-action-priority"],
+    ["SystemTrading", "/system-trading-engine.js?v=20261217-sdt-7"],
+    ["ForeignSleeve", "/foreign-sleeve.js?v=20261109-fs-4"],
+    ["SystemTradingPM", "/system-trading-pm.js?v=20261217-sdt-7"],
+    ["SystemTradingStore", "/system-trading-store.js?v=20261217-sdt-7"]
+  ];
+  function sdtAlertsAt(now) {
+    let raw = null;
+    try { raw = JSON.parse(window.localStorage.getItem(SDT_ALERTS_KEY) || "null"); } catch (_e) { raw = null; }
+    const items = raw && Array.isArray(raw.items) ? raw.items : [];
+    return items.filter((a) => !!a && typeof a === "object" && SDT_ALERT_KINDS.indexOf(a.kind) >= 0 && typeof a.expiresAt === "number" && a.expiresAt > now);
+  }
+  let sdtBadgeTimer = null;
+  function renderSdtBadge() {
+    if (sdtBadgeTimer) { window.clearTimeout(sdtBadgeTimer); sdtBadgeTimer = null; }
+    const badge = document.getElementById("mcSdtBadge");
+    if (!badge) return;
+    const now = Date.now(), live = sdtAlertsAt(now), n = live.length;
+    const link = badge.parentNode;
+    badge.textContent = n ? String(n) : "";
+    badge.hidden = !n;
+    if (link && typeof link.setAttribute === "function") {
+      const label = n ? `System Daily Trading — สัญญาณใหม่ที่ต้องลงมือ ${n} รายการ` : "System Daily Trading";
+      link.setAttribute("title", label);
+      if (n) link.setAttribute("aria-label", label); else if (typeof link.removeAttribute === "function") link.removeAttribute("aria-label");
+    }
+    // a page left open across days: the count goes down by itself when the next alert ends
+    if (n) {
+      const wait = Math.min.apply(null, live.map((a) => a.expiresAt)) - now + 1000;
+      sdtBadgeTimer = window.setTimeout(renderSdtBadge, Math.min(Math.max(wait, 1000), 2147483647));
+    }
+  }
+  function ensureSdtBadgeStyle() {
+    if (document.getElementById("mcSdtBadgeStyle")) return;
+    const st = document.createElement("style");
+    st.id = "mcSdtBadgeStyle";
+    st.textContent = [
+      ".mc-nav-item { position: relative; }",
+      ".mc-nav-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: #ef4444; color: #fff;" +
+        " font-size: 11.5px; font-weight: 700; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums;" +
+        " box-shadow: 0 0 0 2px var(--mc-bg, #020617); animation: mc-sdt-pulse 1.6s ease-in-out 3; }",
+      ".mc-nav-badge[hidden] { display: none; }",
+      ".mc-app.is-rail .mc-nav-badge { position: absolute; top: 2px; right: 6px; margin: 0; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; line-height: 16px; }",
+      "@keyframes mc-sdt-pulse { 0%, 100% { box-shadow: 0 0 0 2px var(--mc-bg, #020617); } 50% { box-shadow: 0 0 0 2px var(--mc-bg, #020617), 0 0 0 6px rgba(239, 68, 68, 0.35); } }",
+      "@media (prefers-reduced-motion: reduce) { .mc-nav-badge { animation: none; } }"
+    ].join("\n");
+    document.head.appendChild(st);
+  }
+  function wireSdtBadge() {
+    ensureSdtBadgeStyle();
+    renderSdtBadge();
+    if (window.__mcSdtBadgeWired) return;
+    window.__mcSdtBadgeWired = true;
+    window.addEventListener("sdt-alerts-changed", renderSdtBadge);
+    // another tab wrote them (or cleared storage)
+    window.addEventListener("storage", (e) => { if (!e || e.key === SDT_ALERTS_KEY || e.key === null) renderSdtBadge(); });
+  }
+  function scriptOnce(name, src) {
+    return new Promise((resolve, reject) => {
+      if (window[name]) { resolve(); return; }
+      const s = document.createElement("script");
+      s.src = src;
+      s.onload = () => (window[name] ? resolve() : reject(new Error(`${name} missing after ${src}`)));
+      s.onerror = () => reject(new Error(`could not load ${src}`));
+      document.head.appendChild(s);
+    });
+  }
+  let sdtRun = null;
+  const SDT_DUE_KEY = "sdtScanDue_v1";   // = SystemTradingStore.KEYS.due
+  function sdtAfterLoad() {
+    // the scan this asks for can die with the page (the user clicks on before it finishes) — the mark, written at once,
+    // is what is left of the request: System Daily Trading scans on opening when its kept scan is older than it
+    try { window.localStorage.setItem(SDT_DUE_KEY, JSON.stringify({ at: Date.now() })); } catch (_dueError) { /* no mark: the kept scan stays */ }
+    if (sdtRun) return sdtRun;
+    sdtRun = SDT_SCRIPTS.reduce((p, pair) => p.then(() => scriptOnce(pair[0], pair[1])), Promise.resolve())
+      .then(() => window.SystemTradingStore.onDataLoaded())
+      .then(null, () => null)   // best-effort: Load Latest Data has already finished and saved
+      .then((res) => { sdtRun = null; return res; });
+    return sdtRun;
+  }
+  window.addEventListener("portfolio-data-loaded", sdtAfterLoad);
+
   // ---------------------------------------------------------------- shell
   const SIDEBAR = [
     { label: "Mission Control", items: [
@@ -569,6 +668,8 @@
     // ผู้ใช้สั่ง 2026-11-11: รวมกลุ่ม AI Portfolio Manager + Portfolio เป็นกลุ่มเดียวชื่อ "Portfolio" ตามลำดับนี้
     { label: "Portfolio", items: [
       { p: "/portfolio-manager", i: "💼", t: "AI Portfolio Manager" },
+      // ผู้ใช้สั่ง 2026-12-16: System Daily Trading อยู่ใต้ AI Portfolio Manager (อ่านหุ้นที่ถือจากหน้านั้น)
+      { p: "/system-daily-trading", i: "🚦", t: "System Daily Trading" },
       // Asset Allocation ถูกรวมเข้าไปอยู่ท้ายหน้า /portfolio แล้ว จึงไม่มีเมนูของตัวเอง
       { p: "/portfolio", i: "📊", t: "Portfolio Position" },
       { p: "/", i: "🗓️", t: "Quarterly Editor" },
@@ -590,8 +691,7 @@
     ] },
     { label: "Signals", items: [
       { p: "/action-center", i: "🎯", t: "Action Center" },
-      { p: "/scanner", i: "🔎", t: "Market Scanner" },
-      { p: "/system-daily-trading", i: "🚦", t: "System Daily Trading" }
+      { p: "/scanner", i: "🔎", t: "Market Scanner" }
     ] },
     { label: "Research", items: [
       { p: "#", i: "⚖️", t: "Compare", soon: true }
@@ -617,7 +717,7 @@
     "/backtest": { category: "Strategy Research", title: "Backtest Lab", subtitle: "ทดสอบกลยุทธ์ย้อนหลังด้วยข้อมูลราคาในอดีต" },
     "/smart-dca": { category: "Bitcoin", title: "🪙 Smart DCA", subtitle: "DCA บิทคอยน์ตามโซน MVRV — ซื้อมากตอนถูก ซื้อน้อยตอนแพง พร้อม backtest เทียบ DCA ปกติ" },
     "/nasdaq-trend": { category: "Mission Control", title: "📈 Nasdaq Trend", subtitle: "NDX กับเส้น 50 / 200 วัน และตัววัดความกลัว เป็นเส้นย้อนหลัง · กดกราฟความกลัวเพื่อเทียบกับ NDX · ข้อมูลอย่างเดียว ไม่มีคำแนะนำ" },
-    "/system-daily-trading": { category: "Signals", title: "🚦 System Daily Trading", subtitle: "Model 7C · สแกนสัญญาณรายวันจากราคาปิด (EOD) ของหุ้น 19 ตัว — EMA 12/26 · SMA 200 · ROC · Scale Out 50% · จัดน้ำหนักตามเกรด A → B → C" },
+    "/system-daily-trading": { category: "Portfolio", title: "🚦 System Daily Trading", subtitle: "Model 7C · สแกนสัญญาณรายวันจากราคาปิด (EOD) ของหุ้นที่ติดตาม — EMA 12/26 · SMA 200 · ROC · Scale Out 50% · จัดน้ำหนักตามเกรด A → B → C" },
     "/catalyst-hunter": { category: "Thai Market", title: "🇹🇭 Thai Catalyst Hunter", subtitle: "หุ้นไทยที่ราคาถูกทิ้ง แต่เรื่องราวของธุรกิจกำลังเปลี่ยน — ย่อลึก · ทำไมตก · เรื่องใหม่ · หลักฐาน · ตลาดรับรู้หรือยัง" },
     "/thai-dr-monitor": { category: "Thai Market", title: "🌏 Thai DR Monitor", subtitle: "DR ที่จดทะเบียนในไทยมีอะไรบ้าง — ยุบรวมตามสินทรัพย์อ้างอิง · แยกตลาด/ประเภท · ตัวไหนเพิ่งจดทะเบียน · ข้อมูลไหนยังต้องตรวจ" },
     "/thesis": { category: "Portfolio", title: "🧾 Investment Thesis", subtitle: "บริษัทนี้ยังเดินตาม thesis ระยะยาวอยู่ไหม — พื้นฐาน · AI execution · moat · ทำไมหุ้นตก · ควรสะสมจังหวะย่อไหม" },
@@ -632,7 +732,9 @@
         const soon = it.soon ? " is-soon" : "";
         // ชื่อเมนูต้องอยู่ใน span ของตัวเอง เพื่อซ่อนได้ตอนย่อเมนูเหลือแถบไอคอน
         // title ไว้ให้ชี้เมาส์แล้วรู้ว่าไอคอนนี้คืออะไรตอนที่ชื่อถูกซ่อน
-        return `<a class="mc-nav-item${active}${soon}" href="${escapeHtml(it.p)}" title="${escapeHtml(it.t)}"><span class="mc-ic">${it.i}</span><span class="mc-nav-label">${escapeHtml(it.t)}</span></a>`;
+        // System Daily Trading มีตัวเลขสัญญาณใหม่ที่ต้องลงมือ (รอบหก) — renderSdtBadge เติมให้
+        const badge = it.p === SDT_PATH ? `<span class="mc-nav-badge" id="mcSdtBadge" aria-hidden="true" hidden></span>` : "";
+        return `<a class="mc-nav-item${active}${soon}" href="${escapeHtml(it.p)}" title="${escapeHtml(it.t)}"><span class="mc-ic">${it.i}</span><span class="mc-nav-label">${escapeHtml(it.t)}</span>${badge}</a>`;
       }).join("");
       return `<div class="mc-nav-group-label">${escapeHtml(group.label)}</div>${items}`;
     }).join("");
@@ -814,6 +916,7 @@
       wireRailToggle(existingApp);
       wireDrawerClose();
       wireRegimeChip();
+      wireSdtBadge();
       return;
     }
 
@@ -864,6 +967,7 @@
 
     wireDataStatus();
     wireRegimeChip();
+    wireSdtBadge();
   }
 
   if (document.readyState === "loading") {

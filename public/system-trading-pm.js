@@ -2,7 +2,7 @@
   "use strict";
   // ============================================================
   // System Daily Trading ← AI Portfolio Manager: what is held and what it weighs (2026-12-16 · read only)
-  // spec: docs/superpowers/specs/2026-12-16-system-daily-trading-design.md ("Fourth round")
+  // spec: docs/superpowers/specs/2026-12-16-system-daily-trading-design.md ("Fourth round" · "Fifth round": baseValue)
   //
   // The user (2026-12-16): "ดึงน้ำหนักที่ถือจาก เมนูหน้า AI Portfolio Manager มาได้เลย".
   // This module turns the two answers that page lives on into percentages — and nothing else:
@@ -19,12 +19,17 @@
   // splitOf lays that over a watchlist: its own stocks and their weights · everything else held is "outside"
   //   (it gets no signal and is not cash) · SGOV is what the model calls cash ("Cash / SGOV"), so it is not outside.
   //
-  // Money never leaves this module: the view holds tickers, names and percentages only (the page shows percentages
-  // under the Privacy Lock, as AI Portfolio Manager does). Nothing here writes anywhere.
+  // Three money figures leave this module, the ones PM itself prints for the sleeve:
+  //   baseValue      the Portfolio Value (baht) the percentages are measured against — round five ("เปลี่ยนเป็นเงินบาท"):
+  //                  the page sizes its orders from it (baseValue × weight)
+  //   investedValue  "ลงทุน ฿…" — the held stocks together            round six ("จำนวนเงินควรเท่ากัน ทั้งส่วนของการลงทุน
+  //   cashValue      "เงินสดพร้อมวาง ฿…" — as PM works it out          และเงินสด"): the page's cards show PM's own figures
+  // The page masks all three under the Privacy Lock. No market value of a single stock ever leaves; splitOf hands on
+  // percentages only. Nothing here writes anywhere.
   // Pure: no DOM, no network, no storage. Browser: window.SystemTradingPM · Node: module.exports. ES5 only.
   // ============================================================
 
-  var VERSION = "sdtpm-1";
+  var VERSION = "sdtpm-3";
   var FOREIGN = "foreign-stock";
   var CASH_LIKE = ["SGOV"];
 
@@ -57,8 +62,10 @@
     } catch (e) { return 0; }
   }
 
-  // → { base: "pm" | "editor" | "stocks", reason, positions: [{ ticker, name, weightPct, dual? }], cashPct }
-  //   weightPct null = no value to weigh with · cashPct null = unknown (nothing held, or no total to measure against)
+  // → { base: "pm" | "editor" | "stocks", reason, positions: [{ ticker, name, weightPct, dual? }], cashPct, baseValue,
+  //     investedValue, cashValue }
+  //   weightPct null = no value to weigh with · cashPct / cashValue null = unknown (nothing held, or no total to measure against)
+  //   baseValue = what 100% is worth, in baht (null when there is no value at all)
   //   opts.now (optional) is handed to ForeignSleeve.sleeveOf — tests pin the calendar with it
   function viewOf(rows, ps, opts) {
     var FS = sleeveModule();
@@ -91,11 +98,18 @@
       if (f.dual) p.dual = true;
       return p;
     });
+    // cash as PM prints it (buildInputs): mode pm = the amount entered on that page, as entered · else what the
+    // Editor's total leaves over the stocks, never below 0 · unknown (null) when nothing is held or there is no total
+    var cashKnown = positions.length > 0 && gross > 0 && wBase > 0;
+    var cashValue = !cashKnown ? null : pmMode ? sleeve.cash : Math.max(0, wBase - flagSum);
     return {
       base: pmMode ? "pm" : gross > 0 ? "editor" : "stocks",
       reason: sleeve.reason || null,
       positions: positions,
-      cashPct: positions.length && gross > 0 && wBase > 0 ? (wBase - flagSum) / wBase * 100 : null
+      cashPct: cashKnown ? cashValue / wBase * 100 : null,
+      baseValue: wBase > 0 ? wBase : null,
+      investedValue: flagSum,
+      cashValue: cashValue
     };
   }
 

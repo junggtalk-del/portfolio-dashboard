@@ -322,6 +322,304 @@ card states the PM base's formula only (the holdings card names the base in use)
 day, a stock already cut to half its cap shows a small new REDUCE whenever its price outruns the portfolio while
 EMA 12 ≤ EMA 26 — that is the fixed-target rule doing what it says.
 
+## Fifth round — OK bands, money in baht, the menu (2026-12-16)
+
+The user answered the fourth round's three open questions and added two things (their words):
+
+1. "1 ถูก" — REDUCE 50% = down to **half the grade's target** (the fourth round's reading stands).
+2. "2. เปล่ยนเป็นเงินบาท" — the money on the page is baht.
+3. "3. ไม่ต้องมี" — no minimum size before a small REDUCE 50% is shown.
+4. "เกรด A ให้อยู่ในช่วง 10-15% ถือว่้าโอเค · เกรด B ให้อยู่ในช่วง 7-10% ถือว่้าโอเค · เกรด C ให้อยู่ในช่วง 3-6% ถือว่้าโอเค"
+5. "ย้าย menu System Daily Trading ไปอยู่ใต้ AI Portfolio Manager"
+
+and, asked what the bands change, chose (question dialog, all three the recommended option):
+
+- BUY and top-up targets **stay 15 / 8 / 5**; REDUCE 50% still leaves 7.5 / 4 / 2.5. The bands only say when nothing
+  needs doing.
+- A held stock **inside its band** that passes all three conditions = **plain HOLD, no top-up**. A top-up happens only
+  **below the band's lower bound**, and then goes **up to the target**.
+- A held stock **above its band** = **HOLD with a note that it is above the range — no sell signal**.
+
+Engine `sdt-6`, `system-trading-pm.js` `sdtpm-2`, page and stylesheet tagged `sdt-6`, menu `nav-41`.
+
+### Target and OK band
+
+Each grade now has three numbers. The code keeps the name `cap` for the **target** (what a BUY and a top-up aim at,
+what REDUCE 50% halves); `min`–`max` is the **OK band** (`ช่วงโอเค`). Defaults: A 15 · 10–15, B 8 · 7–10, C 5 · 3–6.
+The word "เพดาน" is gone from the page — a target is not a ceiling any more (B's and C's bands reach above it).
+
+- **Engine:** every held stock gets `band`: `"below"` (weight < min) · `"in"` · `"above"` (weight > max), compared in
+  basis points **on the stock's own weight** (see "After the independent review" below); exactly on a bound is inside.
+  Rows carry `min` / `max`. `roomOf`: a new entry may take its whole
+  target; a held stock the way up to the target **only when `band === "below"`**, otherwise nothing. Everything else
+  — SELL, REDUCE to `min(held, target ÷ 2)`, unjudged, the two turns (top-ups, then entries), the 0.1% cash gate,
+  "unconfirmed" — is unchanged. A stock with no weight entered is counted at its target, which is always inside the
+  band, so it is never topped up.
+- **A band always holds its target.** A watchlist entry with no band, or a bound that is not one (min above the
+  target or not above 0 · max below the target or above 100), has the target as that bound. The page's editor refuses
+  a lower bound above the target and an upper bound below it; a new target outside the band takes that end of the
+  band with it and says so (`ช่วงโอเคของเกรดนี้ถูกขยายเป็น …`).
+- **Stored configs from sdt-5** have no bands: a grade named like a Model 7C grade gets that grade's band (stretched
+  to hold the stored target), a grade of the user's own gets its target as both bounds — exactly how the page behaved
+  before.
+- **What the page says** (a known weight only — one counted at the target has nothing to compare):
+  inside → `ถืออยู่ 12% อยู่ในช่วงโอเค 10–15%` · above → `ถืออยู่ 18% เกินช่วงโอเค 10–15% — ไม่มีสัญญาณขาย`, a wider edge
+  in HOLD's own colour on the row and the tile, and a quiet line under the signals naming it · below and topped up →
+  `เติมกลับจาก 6% เป็น 15% (ต่ำกว่าช่วงโอเค 10–15%)` · below and not topped up → the missing condition (`ROC 3M ≤ 0`),
+  or "passes, cash is fully allocated". The grade headings read `Grade A · เป้า 15% ต่อตัว · ช่วงโอเค 10–15%`, and the
+  editor has three number fields per grade.
+
+### Money in baht
+
+- **From AI Portfolio Manager when it is the source:** `viewOf` now also returns `baseValue` — the value its weights
+  are measured against, in baht (held foreign stocks + the cash entered there; the Quarterly Editor's total or the
+  stocks alone under the other two bases). Amounts = that value × the weight. The holdings card shows it
+  (`มูลค่าพอร์ตที่ใช้คิดจำนวนเงิน ฿…`, `฿XXX` under the lock). This replaces the fourth round's "money never leaves the
+  module": one figure does, and it is masked like every other amount.
+- **Typed by hand (`กรอกเอง`, and the fallback when PM cannot be read):** the capital is typed **in baht**, in the
+  holdings card (`capitalThb`). The capital field left the config bar. The dollar figure sdt-5 stored as `capital` is
+  **not read** — as baht it would be thirty-odd times too small; the page asks for the capital instead.
+- **Never mixed:** PM's holdings are sized from PM's value only — if PM has no value the page shows weights and says
+  whose value is missing; the typed capital does not step in.
+- **Share counts need USD/THB** (closes are dollars): the ECB reference rate from
+  `https://api.frankfurter.dev/v1/latest?base=USD&symbols=THB` — the source `holding-revalue.js` and `btc-value.js`
+  already use — fetched by the browser with `cache: "no-store"`, nothing of the user's in the request, at most once
+  per UTC day, kept in `localStorage.sdtFx_v1` (`{ day, thb, date }`). The scan does not wait for it. Today's cannot
+  be had → an earlier day's, shown with its own date · none at all → baht amounts **without** share counts and a line
+  that says so. Never a made-up rate; a rate must be a finite number above 0. `btc-value.js` is deliberately not
+  loaded for its helper: its sync writes `/api/portfolio`.
+- **Engine:** `capital` is in the account's own currency and `fx` = that currency per unit of the price currency.
+  `fx` left out = 1 (the old behaviour) · given but not a rate = amounts without share counts.
+- A line under the signals and under the table says where the amounts come from and which rate was used
+  (`จำนวนเงิน (฿) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก · จำนวนหุ้นคิดที่ USD/THB 33.97 (ECB 15 ธ.ค.)`). The
+  wording "USD/THB 33.97" is not masked by the Privacy Lock (privacy.js masks `฿<number>`).
+
+### Menu
+
+`System Daily Trading` sits in the Portfolio group directly under `AI Portfolio Manager` (it was under Signals); its
+page-title category is Portfolio. `nav-41` on every page.
+
+### Calls I made this round
+
+1. "เปลี่ยนเป็นเงินบาท" read as: baht amounts sized from the real value in AI Portfolio Manager, not the old dollar
+   capital converted. **Reported back to the user.**
+2. A held stock that is **not judged** and has a known weight states the plain band fact only — above the band it
+   gets no "ไม่มีสัญญาณขาย" (nothing was judged, so that would read as an all-clear), no above marker, and stands in
+   the not-judged line instead of the above-the-band line.
+3. A REDUCE 50% or SELL whose weight is above the band is not marked "above the band — no sell signal": it has one.
+4. The above-band marker is HOLD's own blue, wider — told, not ordered, so never an action's or the warning's colour.
+5. Clearing the capital field while unlocked withdraws the amounts but keeps the stored capital; unusable text does
+   the same. Under the lock a blank field keeps the stored capital in use.
+6. The rate is stale-while-revalidate: an earlier day's rate is used until today's answers. When storage is blocked
+   the rate is remembered for the visit.
+7. Lowering a target inside its band (A 15 → 10, band 10–15) moves nothing; the band is not re-centred.
+
+### Verification
+
+- Engine 232 · PM 53 · page 525 checks, all passing; the whole project's 90 test files: 89 pass, the one failure
+  (`thesis-glass-test.js`) fails on `HEAD` too and is unrelated.
+- Mutation run: 735 mutants (505 kept from the earlier rounds + this round's), 716 killed at first; 17 of the 19
+  survivors were real gaps and got a test each (PM unreadable under the lock must not show the typed capital · PM
+  with no value must not fall back to the typed capital · a SELL / REDUCE above its band is not "above — no sell
+  signal" · the rate when storage is blocked, sent as text, infinite, on an HTTP error, asked twice · the min field
+  following its target · an armed reset called off by a band edit · two stylesheet rules · the rules card). The two
+  left change nothing a person could see (a stored `day` that is not a date never equals today anyway · the stored
+  rate replacing an equally old one in memory).
+- The real page, headless, against a stand-in server with **made-up** PM answers and real closes: two GETs to PM, no
+  write, no password header, the ECB rate read for real (33.97, dated 15 Dec), every amount `฿XXX` under the lock.
+  Unlocked screenshots were built from the page's own HTML builders. **Not verified: the page against the user's
+  real AI Portfolio Manager data** (that needs the password).
+
+### After the independent review (2026-12-17)
+
+A fresh reviewer read the round's diff with the three test files and ran its own scenarios. One finding was a real
+wrong order; it and two statements on the page that were not true were fixed, each test first. The rest is listed.
+
+**Fixed**
+
+1. **The band of a stock depended on what else was held** (Important). The weights are rounded together for the
+   totals (largest remainder, fourth round), and `band` was judged on that share. The odd basis point goes to
+   whichever holding was cut the most, so PLTR at 9.996% of the portfolio (10.00%: on the bound, inside) was inside
+   its band alone and **below it — with a `เติมกลับ` order of 5.01% ≈ ฿501,000 — beside an unrelated holding** of
+   20.007%; at the upper bound 15.004% became "above"; and 9.994% (below) was lifted into the band. `band` is now
+   judged on the stock's own weight to the basis point (`_own`), whatever else is held. The sums, the amounts to trade
+   and `currentWeight` still come from the joint rounding. Six engine checks and two page checks (the reviewer's PM
+   scenario); the page check was watched failing against the old line with exactly that ฿501,000 order.
+2. **A stock with no weight entered could be topped up** when a target had a fraction of a basis point (12.345%) —
+   the same cause, gone with the same change: counted at its target, its own weight is the target, inside the band.
+3. **The rules card said two things that were not so:** "if the rate cannot be read there are no share counts" (an
+   earlier day's rate is used, with its date — only with none at all are the counts left out), and that the
+   Portfolio Value is "held stocks + cash waiting" (true for base `pm` only; the other two bases are named now and
+   the holdings card is pointed to for the one in use). The comment above the PM read said no money reaches the
+   page; `baseValue` does, and the comment says so.
+4. One engine check claimed more than it ran ("a BUY, a WAIT and a WATCH alike" on a scan with no WATCH row): it now
+   runs on scans that have all three.
+
+**Left as it is — reported to the user**
+
+- **A displayed weight can read 0.01 off the holdings chip** beside other holdings (9.99% on the row, 10% on the
+  chip): the rows add up to the totals by design since the fourth round. With the band judged on the stock's own
+  weight a row can therefore read `ถืออยู่ 9.99% อยู่ในช่วงโอเค 10–15%`, or `เติมกลับจาก 10% …` for a stock at 9.994%.
+  The decision is right in both; only the hundredth differs. It needs a weight within 0.005% of a bound.
+- **While the rate request is still on its way** (and no earlier rate is stored) the line already reads "could not
+  read the rate — no share counts yet"; it corrects itself when the answer comes. Two page checks pin that wording.
+- **A rate request that never answers is never retried during the visit** (no timeout): amounts stay without share
+  counts until the page is reloaded.
+- **An earlier day's rate has no age limit and its date is printed without the year.** A rate from last December
+  reads like this December's. The date is shown, which is what the rules card now promises.
+- A target typed with three decimals is accepted as typed (the engine rounds it to the basis point).
+- Migration of renamed grades stretches the Model 7C band of the same name to hold the stored target (stored B 5 →
+  5–10): the reviewer did not judge it; it is the call listed under "Target and OK band".
+
+**After the fixes:** engine 238 · PM 53 · page 528 checks, all passing; the whole project's 90 test files: 89 pass
+(`thesis-glass-test.js` as before).
+
+## Sixth round — the same money as PM, kept results, alerts, an editable watchlist (2026-12-17)
+
+The user, with two screenshots (this page 67.29% ฿2,998,144 invested / 32.71% ฿1,457,413 cash; AI Portfolio Manager
+67.0% / 33.0%, ฿2,984,557 / ฿1,471,000):
+
+> "เหมือนจะเป็นบั๊ก: ข้อมูลการลงทุน ให้ sync จากหน้า AI Portfolio เลย จำนวนเงินควรเท่ากัน ทั้งส่วนของการลงทุน และเงินสด /
+> เมื่อกดเข้ามาที่หน้า system daily trading ไม่ต้อง load ดึงค่าทุกครั้งที่เข้ามาให้จำค่าเดิมเอาไว้ จะมีการดึงข้อมูลใหม่ก็ต่อเมื่อ
+> กด 'Load Latest Data' หรือ เมื่อเข้ามาที่เมนูนี้ แล้วกด 'Refresh / Scan Signals' เท่านั้นพอ / ให้มีการ alert เมื่อครบทุกเงื่อนไข
+> โดยให้เน้นแสดงทันที และค้างไว้ 3 วันแรกที่สัญญาณที่ต้อง action ครบ / ให้สามารถเพิ่มหรือลดหุ้นที่จะ monitor ได้ด้วย"
+
+and chose (question dialog): Load Latest Data rescans **from any page**, in the background · on entry the page shows
+what is kept and **re-reads PM quietly** (two GETs, no price) · the alert is **a banner on the page + a count badge on
+the menu item** · **3 trading days** (a Friday signal stays through Tuesday).
+
+Engine `sdt-7`, `system-trading-pm.js` `sdtpm-3`, new `system-trading-store.js` `sdts-1`; the page's five files tagged
+`20261217-sdt-7`; menu `nav-42`; `data-snapshot.js` `snapshot-17`.
+
+### The bug: the cards showed the totals after today's signals
+
+The two cards (invested · cash) printed the engine's totals — the portfolio **after** carrying out today's BUY / SELL /
+REDUCE / top-ups. AI Portfolio Manager prints what is held **now**, so the two never agreed while a signal was open.
+
+- **The big number is now NOW.** With PM as the source it is **PM's own figures**: invested = 100 − PM's cash %, its
+  amount = PM's sum of held foreign stocks (SGOV and stocks outside the watchlist included), cash = PM's cash
+  (`viewOf` returns `investedValue` and `cashValue` beside `baseValue`). Typed by hand, it is the held weights plus
+  the outside share. One decimal, as PM prints it.
+- **Under it, a quiet line:** `หลังทำตามสัญญาณวันนี้ 68.3% · ฿…` — only when today's signals change it. With PM:
+  now + Σ of each row's `deltaWeight` / `deltaAllocation` (a held stock with no known weight is skipped). Typed by
+  hand: the engine's totals, as before.
+- The table's cash row stays the model's figure (SGOV counts as cash there, fourth round); the card's cash is PM's,
+  which excludes SGOV, so the two can differ by SGOV's weight. The card names its source.
+
+### Kept between visits — no fetch on entry
+
+New `public/system-trading-store.js` (loaded by the page and, lazily, by the menu on every page):
+
+- **The last scan** (`sdt_scan_v1`: the cleaned series, failures, `scanAt`, `scannedAt`, the tickers) and **the last
+  good PM read** (`sdt_pm_v1`: the view and when it was read) are kept in IndexedDB through `big-cache.js` (the
+  series are too large for localStorage — see the snapshot-quota memory). Config, rate and alerts stay in
+  localStorage.
+- **Opening the page:** config → the kept scan and the kept PM read are drawn (`กำลังเปิดผลสแกนล่าสุดที่จำไว้…` for
+  the moment it takes) → PM is re-read in the background (two GETs) and the page redraws with it. **No price and no
+  rate are fetched.** A failed re-read keeps the last good one, with a line that says it could not be re-read.
+  Nothing kept at all → an empty card that says the page does not fetch by itself, with the scan button.
+- **`Refresh / Scan Signals`** fetches the closes, PM and the rate, draws, and keeps the new scan. A refresh where
+  every ticker fails shows the error card; the kept scan stays kept.
+- **`Load Latest Data`, on any page:** when it finishes a full load (`data-snapshot.js`, or the menu's fallback) it
+  fires `portfolio-data-loaded` (not on a retry of the failed few). The menu loads the five scripts it needs
+  (technical-indicators → engine → foreign-sleeve → PM → store, the same version tags the page loads — a test pins
+  it) and calls `onDataLoaded()`: **on this page** it runs the page's own scan (the page redraws); **on any other**
+  a background scan: closes + PM + rate → keep → scan → alerts. One background scan at a time.
+
+### Alerts — the first 3 trading days of a signal that asks for a trade
+
+- **Which rows:** SELL · REDUCE 50% still to do (not the "already at half" one) · BUY · a HOLD topped back up
+  (`เติมกลับ`). WAIT (no cash) asks for nothing today: no alert. "Above the band" is told, not ordered: no alert.
+- **Day 1 = the first close on which the condition behind the action held** (engine: `since` / `runBars` on each
+  row — the unbroken run of closes ending at the latest one: SELL `Close ≤ SMA 200` · REDUCE `EMA 12 ≤ EMA 26` above
+  SMA 200 · BUY / top-up all three entry conditions). An alert lasts while that run is 1–3 closes long and **ends
+  when the close after its third day becomes final** (00:00 UTC of the day after it — call 1). A signal that already
+  ran longer than 3 closes when first seen does not alert: it is not new. `alertDayOf` counts the day forward as
+  later closes become final, so a kept alert reads `วันที่ 2 จาก 3` the next morning without a rescan.
+- **Days are weekdays** for the clock: market holidays are not known (same as the rest of the page). A holiday inside
+  an alert's three days ends it a day early on the clock (the menu badge goes) — and the next scan, which counts real
+  closes, brings it back for its true third day (Christmas and New Year 2026 fall on Fridays). Never longer than
+  three closes.
+- **The banner** sits at the very top of the page, above the config bar: a glass card with a white ring, a pulsing
+  red dot (still under `prefers-reduced-motion`), `สัญญาณใหม่ที่ต้องลงมือ N` with N in a red pill, and one item per
+  alert in its action's colour — the badge, the ticker large, the grade, `วันที่ 1 จาก 3`, the close its condition
+  first held on, `ยังไม่ยืนยัน` when unconfirmed. Each item links to its tile in the signals block, which carries a
+  ring and a `ใหม่ · วันที่ 1/3` chip.
+- **The menu badge:** a red count on `System Daily Trading` in the sidebar (on every page), read from
+  `localStorage.sdtAlerts_v1`; it updates on `sdt-alerts-changed` (this tab) and the `storage` event (other tabs) and
+  disappears at the next expiry by itself. The link's title / aria-label says the count; no money is in it.
+- The list is **rewritten from every scan**: a stock tapped off the holdings, or a condition that broke, drops its
+  alert at once.
+
+### The watchlist can be changed
+
+In `แก้ไขเกรด`, beside each stock a `×` (the last one cannot go) and below them a row: ticker + grade + `+ เพิ่มหุ้น`.
+US tickers only (a letter first, then letters, digits or `-`, up to 10 — `BRK-B`; GOOGL is kept as GOOG, as the
+watchlist already does), at most 40, no duplicates, SGOV refused (it is cash). A new stock
+has no closes until the next `Refresh / Scan Signals` — the results say so (`ยังไม่มีราคาของ CRWD …`). The tickers are
+stored only when they differ from the 19; `รีเซ็ตทั้งหมด` brings back the 19 too.
+
+### Calls I made this round
+
+1. Weekdays stand in for trading days on the clock (a holiday ends an alert a day early until the next scan brings
+   it back — see Alerts).
+2. A new alert needs a run of 1–3 closes; a signal first seen on its 5th close (e.g. the page was not opened for a
+   week) does not alert.
+3. A failed PM re-read on entry keeps the last good PM read and says so.
+4. Opening the page fetches no rate either: the kept rate is used until the next scan.
+5. A first visit with nothing kept shows the empty card — no automatic scan.
+6. The card's cash (PM's, without SGOV) and the table's cash row (the model's, with SGOV) can differ.
+7. The banner is a glass card with a white ring (not red: it also carries BUYs); red is kept for the count, as on
+   the menu badge.
+
+### Verification
+
+Engine 264 · PM 62 · store 59 · page 571 · snapshot 56 checks, all passing. The real page in headless Chrome against
+a stand-in server with **made-up** PM answers and real closes: first visit = the empty card, no `/api/ohlc`, PM read
+twice · the scan button = 19 closes, the cards 66.3% / 33.7% = PM's own figures · reopened = the kept scan, no
+`/api/ohlc` · Load Latest Data on Decision Journal = the five scripts loaded by the menu and a background scan (19
+closes). No alert that day: every signal to act on had held for more than 3 closes (the shortest, a REDUCE, 5).
+
+### After the independent review (2026-12-17)
+
+A fresh reviewer read the round's code with the five test files and ran probes against them. Six findings were
+fixed, each with a test watched failing first; five are left and listed.
+
+**Fixed**
+
+1. **Load Latest Data, then straight on to this page, lost the scan** (Important). The background scan runs in the
+   page that heard Load Latest Data; clicking on to another page kills it, and this page then opened on the old
+   scan. The menu now writes a mark (`localStorage.sdtScanDue_v1 { at }`) the moment Load Latest Data finishes, before
+   any script loads; this page, on opening, scans when its kept scan is older than the mark (and clears it). The
+   background scan no longer waits for the USD/THB rate it never used (it still fetches and keeps it).
+2. **The "after today's signals" line could read 170% invested · −70% cash** (Important) when the buys were paid out
+   of SGOV: PM counts SGOV as invested, the model spends it as cash. Net buying now moves at most PM's cash from cash
+   to invested; the rest is SGOV → stock, invested on both sides.
+3. **After Load Latest Data the cards trailed PM by one day's price move** (Important): `holding-revalue.js` marks
+   PM's values to the new close and saves them 1.5 s after Load Latest Data — after this page (or the background scan)
+   had read PM. On `holdings-revalued` the page reads PM again (two GETs); on another page the store reads it again
+   and works the alerts out again from the kept scan. No price is fetched either way.
+4. **A tab left open wiped newer alerts** (Important): every redraw rewrote the alerts from that tab's old scan, so
+   another tab's Load Latest Data alerts vanished from the badge at the next filter tap. The alerts now carry the
+   time of the scan they came from (`from`); an older scan's list never replaces a newer one, and a tab that hears
+   (storage event) of a newer scan takes it up from what is kept.
+5. **PM unreadable on a background scan, nothing kept** → the alerts were worked out from the hand-typed holdings and
+   every SELL of a stock held in PM disappeared from the badge. Now the list kept stays as it was.
+6. **The cards said "ตรงกับหน้า AI Portfolio Manager" while showing a read that could not be renewed** → they say
+   `ตามที่อ่านจาก AI Portfolio Manager ครั้งล่าสุด (อ่านใหม่ไม่ได้)` then.
+
+**Left as it is — reported to the user**
+
+- A tap on Refresh in the split second while the kept scan is being read back can drop the kept PM read; if PM then
+  cannot be read either, the hand-typed holdings are used for that scan.
+- With **no foreign stock held** but cash entered in PM, PM prints 0.0% · 100.0% and this page "—".
+- Holidays: see Alerts (the badge goes a day early, the next scan brings it back).
+- The banner on a page left open does not move on to the next day by itself (the menu badge does); any redraw or scan
+  catches it up.
+- Typed by hand, stopping watching a held stock turns its weight into the model's cash.
+
+**After the fixes:** store 71 · page 579 · snapshot 57 checks, all passing.
+
 ## Calls I made (the spec was silent)
 
 1. **EOD only:** a daily bar counts once it is final — from **00:00 UTC of the day after its date** (07:00 Thai
@@ -346,12 +644,15 @@ EMA 12 ≤ EMA 26 — that is the fixed-target rule doing what it says.
    plus its top-up, if it gets one (third round).
 6. **Qualifies but no cash left** → its own state, WAIT (`รอเงิน`), with the note "passes, cash is fully
    allocated" (second round — it used to be WATCH).
-7. **Est. Shares** = allocation ÷ close, 2 decimals (fractional shares).
-8. **Privacy Lock:** capital, allocation $ and share counts are the user's money → masked while locked
-   (`$XXX`), and the capital field is blank with a placeholder. Prices, percentages and signals stay visible.
+7. **Est. Shares** = allocation ÷ close, 2 decimals (fractional shares) — since the fifth round the allocation is
+   baht, so it is allocation ÷ (close × USD/THB).
+8. **Privacy Lock:** capital, allocation and share counts are the user's money → masked while locked (`฿XXX` since
+   the fifth round, `$XXX` before), and the capital field is blank with a placeholder. Prices, percentages and
+   signals stay visible.
 9. **Wording:** the action words BUY / SELL / REDUCE / HOLD / WATCH appear because this page's spec asks for them. The
    site-wide "no buy/sell wording" rule still applies to every other page.
-10. **Scan on page load**, then on the button. Changing capital or holdings recomputes from the loaded data
+10. **Scan on page load**, then on the button (until the sixth round — since then the page opens on the kept scan
+    and fetches only on the button or Load Latest Data). Changing capital or holdings recomputes from the loaded data
     without refetching. One scan at a time: a second tap joins the running one.
 11. **Capital while locked:** the stored capital is hidden, so typing does not replace it keystroke by keystroke;
     the new number is saved when the field is committed (blur / Enter). An emptied field keeps the stored value.
@@ -383,29 +684,38 @@ EMA 12 ≤ EMA 26 — that is the fixed-target rule doing what it says.
   hour that never updated again would pass.
 - **Screen-reader polish not done:** the ▲ / ▼ / ลบ buttons do not name the grade they act on, a disabled ลบ
   cannot be focused to hear why, and the reset button's "tap again" text is not announced.
-- **Config lives in this browser only** — capital, grades, caps and the hand-typed holdings: another device starts
-  from the defaults. Holdings read from AI Portfolio Manager are the same on every device.
+- **Config lives in this browser only** — the typed capital, grades, targets, bands and the hand-typed holdings:
+  another device starts from the defaults. Holdings read from AI Portfolio Manager are the same on every device.
 - **After a trade the PM page must be updated** (the stock's value there, and the cash): this page only reads, so
   until then the same REDUCE 50% or top-up shows again.
-- **PM's weights move with prices** (holding-revalue marks them to the last close), so a holding bought at its cap
-  drifts a little under or over it: under → a small top-up is asked for when it passes all three conditions (the
-  user chose no minimum); over → a plain HOLD that says it is above the cap. In the same way a stock already cut to
-  half its cap shows a small REDUCE 50% again when it drifts above that half while EMA 12 ≤ EMA 26.
-- **The money is this page's own:** `≈ $` and shares come from Total Capital (USD, typed here) × the weight — not
-  from the value of the portfolio in AI Portfolio Manager. The signals block says so when PM is the source.
-- **The 19 tickers are fixed** — grades and caps are editable, the list itself is not.
+- **PM's weights move with prices** (holding-revalue marks them to the last close). Since the fifth round a holding
+  that drifts inside its OK band needs nothing; only below the band is a top-up asked for, and above it the row just
+  says so. A stock already cut to half its target still shows a small REDUCE 50% again when it drifts above that
+  half while EMA 12 ≤ EMA 26 (the user: no minimum).
+- **The money is PM's when PM is the source** (fifth round): baht, the value the weights are measured against × the
+  weight. Typed by hand, it is the capital typed in baht. Share counts use the ECB's daily USD/THB — a reference
+  rate, not the broker's; with no rate there are amounts and no share counts.
+- **The exchange rate is fetched by the browser from frankfurter.dev** — a network that blocks it gets baht amounts
+  without share counts (the rest of the page does not depend on it).
+- **The watchlist is editable since the sixth round** (19 by default, up to 40, US tickers only) — kept in this
+  browser only, like the rest of the config.
+- **Results are as fresh as the last scan** (sixth round): opening the page draws what was kept; only
+  `Refresh / Scan Signals` or `Load Latest Data` fetches new closes.
 
 ## Tests
 
 - `node scripts/system-trading-engine-test.js` — rules, each boundary on its own, Scale Out 50% (SELL / REDUCE to
   half the cap / top-ups before entries), held stocks that are not judged, holdings outside the watchlist, data
-  problems, unconfirmed BUYs and top-ups, real weights, holdings above 100%, the user's grades and their order.
+  problems, unconfirmed BUYs and top-ups, real weights, holdings above 100%, the user's grades and their order, the
+  OK bands (each bound on its own, bands that are missing or not valid), capital in another currency than the closes.
 - `node scripts/system-trading-pm-test.js` — AI Portfolio Manager's two answers → percentages: which rows count,
-  the three bases and why, GOOG + GOOGL, no value, outside / SGOV, and that no money is in the view.
+  the three bases and why, GOOG + GOOGL, no value, outside / SGOV, and the one value handed back (`baseValue`).
 - `node scripts/system-daily-trading-page-test.js` — rendering (signals block, REDUCE 50% to do / already done,
   top-ups and why one did not happen, not judged, outside row), the holdings card in every state, and the page
   driven like a browser (taps, typing, weights, grade edits with focus, lock / unlock, retry, clock moving on,
   server stamp vs. this computer's clock, the PM read: two plain GETs, slow, failing, stale, switching the source),
-  storage and its migration, menu and route. The fetch is a stub: PM's answers are made-up rows.
+  storage and its migration, menu and route; since the fifth round also the bands on every surface, baht amounts
+  from PM's value or the typed capital, and the USD/THB rate (cached, stale, missing, late, refused). The fetch is a
+  stub: PM's answers are made-up rows and the rate is a made-up number.
 - `node scripts/market-data-last-close-test.js` — the provider's fill conditions on fixtures shaped like Yahoo's
   real answer (no network).

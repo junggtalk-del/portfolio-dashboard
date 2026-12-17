@@ -122,8 +122,38 @@ console.log("== read only · percentages only ==");
 var frozenRows = JSON.stringify(ROWS), doc0 = ps(2000000), frozenDoc = JSON.stringify(doc0);
 view(ROWS, doc0); PM.splitOf(view(ROWS, doc0), WATCH);
 t("neither the holdings nor the portfolio document is changed", JSON.stringify(ROWS) === frozenRows && JSON.stringify(doc0) === frozenDoc);
-t("no money figure leaves the module: the view carries tickers, names and percentages only (no 1500000, no 8000000, no 2000000 anywhere in it)",
-  !/1500000|900000|3000000|600000|8000000|2000000|6000000/.test(JSON.stringify(V)) && !/1500000|8000000|2000000/.test(JSON.stringify(SP)), JSON.stringify(V));
+// round five (the user: "เปลี่ยนเป็นเงินบาท"): the page sizes its orders in baht from the sleeve's own Portfolio Value.
+// Round six (the user: "จำนวนเงินควรเท่ากัน ทั้งส่วนของการลงทุน และเงินสด"): the two figures PM prints beside it —
+// "ลงทุน ฿… · เงินสดพร้อมวาง ฿…" — leave too (the page masks all three under the Privacy Lock). No stock's own value does.
+t("three money figures leave the module, and only these: baseValue · investedValue · cashValue — no market value of a single stock (no 1500000, 900000, 3000000, 600000 anywhere in the view)",
+  V.baseValue === 8000000 && !/\b(1500000|900000|3000000|600000)\b/.test(JSON.stringify(V)) && Object.keys(V).sort().join(",") === "base,baseValue,cashPct,cashValue,investedValue,positions,reason" &&
+  V.positions.every(function (p) { return Object.keys(p).filter(function (k) { return k !== "dual"; }).sort().join(",") === "name,ticker,weightPct"; }), JSON.stringify(V));
+t("…and none at all leaves splitOf: tickers and percentages only", !/1500000|8000000|2000000|baseValue/.test(JSON.stringify(SP)), JSON.stringify(SP));
+
+console.log("== baseValue: what the percentages are measured against, in baht ==");
+t("mode pm: held stocks + the cash entered on the PM page (6,000,000 + 2,000,000 = 8,000,000)", V.baseValue === 8000000 && V.base === "pm");
+t("…a weight × baseValue is that stock's market value again (META 18.75% × 8,000,000 = 1,500,000)", near(pos(V, "META").weightPct / 100 * V.baseValue, 1500000));
+t("base \"editor\": the Quarterly Editor's foreign-stock total (7,500,000)", VE.baseValue === 7500000);
+t("…never less than the stocks themselves: the Editor says 4,000,000, the stocks are worth 6,000,000 → 6,000,000", VS.baseValue === 6000000);
+t("base \"stocks\" (no document): the held stocks' own total (6,000,000)", view(ROWS, null).baseValue === 6000000 && view(ROWS, null).base === "stocks");
+t("cash entered as 0: the stocks are the whole value (6,000,000)", view(ROWS, ps(0)).baseValue === 6000000);
+t("nothing held, the Editor has a total: that total is still the value there is to invest (5,000,000) — everything in cash", (function () { var v = view([], ps(2000000)); return v.positions.length === 0 && v.baseValue === 5000000; })());
+t("no value anywhere → null, never 0 (the page then shows weights only)", view([h("META", 0), h("PLTR", null)], null).baseValue === null && view([], null).baseValue === null && view(null, {}).baseValue === null);
+t("text values add up as numbers (\"1500000\" + 500000 = 2,000,000)", view([h("META", "1500000"), h("PLTR", 500000)], null).baseValue === 2000000);
+console.log("== investedValue · cashValue: the two baht figures AI Portfolio Manager prints (round six) ==");
+// portfolio-manager-page.js buildInputs: "ลงทุน " + baht(flagSum) · cash = sleeve.cash (mode pm) else max(0, gross − flagSum)
+t("mode pm: ลงทุน = the held stocks (6,000,000) · เงินสดพร้อมวาง = the cash entered on that page (2,000,000)", V.investedValue === 6000000 && V.cashValue === 2000000, V);
+t("…invested + cash = baseValue, and cashPct is cashValue ÷ baseValue (25%)", V.investedValue + V.cashValue === V.baseValue && near(V.cashValue / V.baseValue * 100, V.cashPct));
+t("mode pm, cash entered as 0 → cashValue 0 (not null) · investedValue 6,000,000", (function () { var v = view(ROWS, ps(0)); return v.cashValue === 0 && v.investedValue === 6000000; })());
+t("base \"editor\": cash = the Editor's total − the held stocks (7,500,000 − 6,000,000 = 1,500,000) — PM's \"เงินสดใน sleeve\"", VE.investedValue === 6000000 && VE.cashValue === 1500000, VE);
+t("…the Editor's total below the stocks (4,000,000 < 6,000,000) → cash 0, never negative", VS.cashValue === 0 && VS.investedValue === 6000000, VS);
+t("base \"stocks\" (no document): invested is known (6,000,000), cash is not (null — as cashPct)", (function () { var v = view(ROWS, null); return v.investedValue === 6000000 && v.cashValue === null && v.cashPct === null; })());
+t("the cash amount entered on the PM page is used as entered, not re-derived (a negative market value among the rows does not move it)", (function () {
+  var v = view([h("META", 1000000), h("PLTR", -50)], ps(400000)); return v.base === "pm" && v.cashValue === 400000 && near(v.cashPct, 400000 / 1400000 * 100);
+})(), view([h("META", 1000000), h("PLTR", -50)], ps(400000)));
+t("nothing held: no invested amount (0) and cash unknown (null), like cashPct", (function () { var v = view([], ps(2000000)); return v.investedValue === 0 && v.cashValue === null; })());
+t("text values add up as numbers for investedValue too (\"1500000\" + 500000)", view([h("META", "1500000"), h("PLTR", 500000)], null).investedValue === 2000000);
+t("the version says sdtpm-3", PM.VERSION === "sdtpm-3");
 t("the same input gives the same output", JSON.stringify(view(ROWS, ps(2000000))) === JSON.stringify(V));
 t("CASH_LIKE is SGOV only", JSON.stringify(PM.CASH_LIKE) === JSON.stringify(["SGOV"]));
 

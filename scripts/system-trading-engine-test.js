@@ -370,7 +370,7 @@ console.log("== holdings adding up to more than 100% ==");
 var O = ST.scan({ series: world(function (tk) { return up(STEP[tk]); }), holdings: ALL, capital: 10000, now: NOW });
 t("all 19 held, no weights entered → every one HOLD at its cap (4 × 15 + 9 × 8 + 6 × 5 = 162%) — nobody is silently cut to make 100",
   O.totals.counts.HOLD === 19 && O.totals.counts.SELL === 0 && O.rows.every(function (r) { return r.weight === r.cap && r.notes.indexOf("no-cash") < 0; }) && O.totals.investedPct === 162, O.totals);
-t("…the totals say so: 62% over · cash 0% (never negative) · invested $16,200 of $10,000", O.totals.overPct === 62 && O.totals.cashPct === 0 && O.totals.cashUsd === 0 && O.totals.investedUsd === 16200, O.totals);
+t("…the totals say so: 62% over · cash 0% (never negative) · invested $16,200 of $10,000", O.totals.overPct === 62 && O.totals.cashPct === 0 && O.totals.cashValue === 0 && O.totals.investedValue === 16200, O.totals);
 var O2 = ST.scan({ series: world(function (tk) { return up(STEP[tk]); }), holdings: ["PLTR", "META"], weights: { PLTR: 70, META: 50 }, capital: 10000, now: NOW });
 t("entered weights 70% + 50% → 20% over · no entry: every other stock is WAIT (passes, no cash)", O2.totals.overPct === 20 && O2.totals.investedPct === 120 && O2.totals.counts.BUY === 0 && O2.totals.counts.WAIT === 17 && row(O2, "PLTR").weight === 70, O2.totals);
 
@@ -393,9 +393,9 @@ function withOutside(o, h, w) { return ST.scan({ series: world(function (tk) { r
 var X1 = withOutside(30);
 t("outside 30% is not cash: 70% to hand out → 4 A × 15% · LLY 8% · MSFT the last 2% (partial) · invested 70% · cash 0% · totals.outsidePct 30",
   X1.totals.outsidePct === 30 && X1.totals.investedPct === 70 && X1.totals.cashPct === 0 && X1.totals.overPct === 0 && row(X1, "LLY").weight === 8 && row(X1, "MSFT").weight === 2 && has(row(X1, "MSFT"), "partial") && row(X1, "ASML").action === "WAIT" && X1.totals.counts.BUY === 6, X1.totals);
-t("…it is no stock of the model: heldPct / keptPct stay 0, the money figures are the watchlist's ($7,000 invested · $0 cash)", X1.totals.heldPct === 0 && X1.totals.keptPct === 0 && X1.totals.investedUsd === 7000 && X1.totals.cashUsd === 0, X1.totals);
+t("…it is no stock of the model: heldPct / keptPct stay 0, the money figures are the watchlist's ($7,000 invested · $0 cash)", X1.totals.heldPct === 0 && X1.totals.keptPct === 0 && X1.totals.investedValue === 7000 && X1.totals.cashValue === 0, X1.totals);
 var X2 = ST.scan({ series: world(function (tk) { return tk === "META" ? up(1) : DOWN(); }), holdings: [], capital: 10000, now: NOW, outside: 30 });
-t("with little to buy: META 15% · outside 30% · cash 55% — the three add up to 100", X2.totals.investedPct === 15 && X2.totals.outsidePct === 30 && X2.totals.cashPct === 55 && X2.totals.cashUsd === 5500, X2.totals);
+t("with little to buy: META 15% · outside 30% · cash 55% — the three add up to 100", X2.totals.investedPct === 15 && X2.totals.outsidePct === 30 && X2.totals.cashPct === 55 && X2.totals.cashValue === 5500, X2.totals);
 var X3 = withOutside(30, ["PLTR"], { PLTR: 80 });
 t("outside 30% + PLTR held at 80% = 110% → 10% over · nothing bought, nothing topped up", X3.totals.overPct === 10 && X3.totals.heldPct === 80 && X3.totals.outsidePct === 30 && X3.totals.cashPct === 0 && X3.totals.counts.BUY === 0, X3.totals);
 var X4 = withOutside(99.9), X5 = withOutside(99.8);
@@ -462,17 +462,126 @@ t("grades named \"constructor\" and \"toString\", listed interleaved: both \"con
   r.rows.forEach(function (x) { w[x.ticker] = x.weight; });
   return w.ZZZ === 40 && w.XXX === 40 && w.YYY === 20 && r.rows[0].ticker === "ZZZ";
 })());
-t("the default list is still Model 7C's: grades A, B, C with caps 15 / 8 / 5", JSON.stringify(ST.DEFAULT_GRADES) === JSON.stringify([{ name: "A", cap: 15 }, { name: "B", cap: 8 }, { name: "C", cap: 5 }]));
+t("the default list is still Model 7C's: grades A, B, C with targets 15 / 8 / 5 — each with its OK band (A 10–15 · B 7–10 · C 3–6)",
+  JSON.stringify(ST.DEFAULT_GRADES) === JSON.stringify([{ name: "A", cap: 15, min: 10, max: 15 }, { name: "B", cap: 8, min: 7, max: 10 }, { name: "C", cap: 5, min: 3, max: 6 }]), ST.DEFAULT_GRADES);
+
+console.log("== the OK band of a grade (the user, round five: A 10–15% · B 7–10% · C 3–6% \"ถือว่าโอเค\") ==");
+// The target (cap) stays 15 / 8 / 5: what a BUY and a top-up aim at, and what REDUCE 50% halves. The band only says
+// when a stock that is held needs nothing: inside it = plain HOLD · below it = topped up to the TARGET · above it = HOLD
+// with band "above" (never a sell).
+t("the default watchlist carries each grade's band", ST.WATCHLIST.every(function (w) { return w.grade === "A" ? w.min === 10 && w.max === 15 : w.grade === "B" ? w.min === 7 && w.max === 10 : w.min === 3 && w.max === 6; }), ST.WATCHLIST.slice(0, 5));
+// one held stock, healthy (all three conditions), everything else fails → plenty of cash
+function heldOne(tk, w, fn, list) { var res = ST.scan({ series: world(function (x) { return x === tk ? (fn ? fn() : up(1.3)) : DOWN(); }), holdings: [tk], weights: w === undefined ? undefined : (function () { var o = {}; o[tk] = w; return o; })(), capital: 10000, now: NOW, watchlist: list }); return res.rows.filter(function (r) { return r.ticker === tk; })[0]; }
+[["PLTR", 12], ["PLTR", 10], ["PLTR", 15], ["AMZN", 7], ["AMZN", 9], ["AMZN", 10], ["NVDA", 3], ["NVDA", 6]].forEach(function (c) {
+  var r = heldOne(c[0], c[1]);
+  t(c[0] + " (Grade " + r.grade + ", band " + r.min + "–" + r.max + "%) held at " + c[1] + "% and meeting all three conditions, with cash to spare → plain HOLD at " + c[1] + "%: no top-up, nothing to trade",
+    r.action === "HOLD" && r.qualifies === true && r.weight === c[1] && r.currentWeight === c[1] && r.deltaWeight === 0 && r.band === "in" && !has(r, "topup") && !has(r, "topup-no-cash"), [r.weight, r.band, r.notes]);
+});
+[["PLTR", 9.99, 15], ["PLTR", 7.5, 15], ["AMZN", 6.99, 8], ["AMZN", 4, 8], ["NVDA", 2.99, 5], ["NVDA", 2.5, 5]].forEach(function (c) {
+  var r = heldOne(c[0], c[1]);
+  t(c[0] + " held at " + c[1] + "% — below its band's lower bound (" + r.min + "%) — and meeting all three → topped up to the TARGET " + c[2] + "% (not to the bound, not to the top of the band)",
+    r.action === "HOLD" && r.weight === c[2] && r.cap === c[2] && has(r, "topup") && r.band === "below" && r.deltaWeight === Math.round((c[2] - c[1]) * 100) / 100, [r.weight, r.band, r.notes]);
+});
+[["PLTR", 15.01], ["PLTR", 22], ["AMZN", 10.01], ["AMZN", 11], ["NVDA", 6.01], ["NVDA", 9]].forEach(function (c) {
+  var r = heldOne(c[0], c[1]);
+  t(c[0] + " held at " + c[1] + "% — above its band's upper bound (" + r.max + "%) → HOLD keeps " + c[1] + "%, band \"above\": never a sell, never trimmed", r.action === "HOLD" && r.weight === c[1] && r.deltaWeight === 0 && r.band === "above" && !has(r, "topup"), [r.action, r.weight, r.band]);
+});
+var BN = heldOne("AMZN", 5, BULL_ROC_NEG);
+t("below the band but ROC 63 is not above 0 → HOLD stays where it is (5%), band \"below\", no top-up note of any kind", BN.action === "HOLD" && BN.roc63 < 0 && BN.weight === 5 && BN.band === "below" && !has(BN, "topup") && !has(BN, "topup-no-cash"), [BN.weight, BN.band, BN.notes]);
+t("REDUCE 50% is still half the TARGET, whatever the band: AMZN (B, target 8) held at 9% → 4% · PLTR (A) at 12% → 7.5% · NVDA (C) at 6% → 2.5%",
+  heldOne("AMZN", 9, EMA_BEAR_ABOVE).action === "REDUCE" && heldOne("AMZN", 9, EMA_BEAR_ABOVE).weight === 4 && heldOne("PLTR", 12, EMA_BEAR_ABOVE).weight === 7.5 && heldOne("NVDA", 6, EMA_BEAR_ABOVE).weight === 2.5);
+t("…and the half is below every default band, so a reduced stock that recovers is topped back up: AMZN at 4% → 8% · NVDA at 2.5% → 5%", heldOne("AMZN", 4).weight === 8 && heldOne("NVDA", 2.5).weight === 5 && heldOne("PLTR", 7.5).weight === 15);
+t("a SELL is a SELL whatever the band says (PLTR at 12%, inside its band, Close <= SMA 200 → target 0)", heldOne("PLTR", 12, DOWN).action === "SELL" && heldOne("PLTR", 12, DOWN).weight === 0);
+t("no weight known → the target is assumed (15%), which sits inside the band: HOLD, band \"in\"", heldOne("PLTR", undefined).weight === 15 && heldOne("PLTR", undefined).band === "in" && heldOne("PLTR", undefined).heldWeight === null);
+t("a held stock that is not judged (no SMA 200 yet) still says where it stands against the band — and is never topped up", heldOne("PLTR", 5, SHORT_UP).band === "below" && heldOne("PLTR", 5, SHORT_UP).weight === 5 && has(heldOne("PLTR", 5, SHORT_UP), "unjudged") && !has(heldOne("PLTR", 5, SHORT_UP), "topup"));
+// S1 = everything qualifies, nothing held: BUYs and WAITs · S3 = only META and NVDA qualify: BUYs and WATCHes
+t("a stock that is not held has no band state (null) — a BUY, a WAIT and a WATCH alike · but its row still carries the band's bounds",
+  S1.totals.counts.BUY > 0 && S1.totals.counts.WAIT > 0 && S3.totals.counts.WATCH > 0 &&
+  S1.rows.concat(S3.rows).every(function (r) { return r.band === null && typeof r.min === "number" && typeof r.max === "number"; }) && row(S1, "LLY").min === 7 && row(S1, "LLY").max === 10, [S1.totals.counts, S3.totals.counts]);
+t("a BUY is sized by the target, not by the band: LLY (B, band 7–10) enters at 8% · META (A) at 15% · NVDA (C, band 3–6) at 5%", row(S1, "LLY").weight === 8 && row(S1, "META").weight === 15 && row(S3, "NVDA").weight === 5);
+// a watchlist that gives no band: the band is the target itself — exactly what the page did before the bands existed
+var NB = [{ ticker: "PLTR", grade: "A", cap: 15 }];
+t("no band in the watchlist → the band is the target itself (min = max = cap): 12% of 15% is below → topped up · 15% in · 15.01% above",
+  heldOne("PLTR", 12, null, NB).weight === 15 && heldOne("PLTR", 12, null, NB).band === "below" && heldOne("PLTR", 12, null, NB).min === 15 && heldOne("PLTR", 12, null, NB).max === 15 && heldOne("PLTR", 15, null, NB).band === "in" && heldOne("PLTR", 15.01, null, NB).band === "above");
+function withBand(min, max) { return heldOne("PLTR", 12, null, [{ ticker: "PLTR", grade: "A", cap: 15, min: min, max: max }]); }
+t("the watchlist's own band is used: 12% in a 12–20 band → HOLD (in) · in a 12.01–20 band → topped up to 15 · held 12% against 5–11.99… the band must contain the target, so max 11.99 counts as 15",
+  withBand(12, 20).band === "in" && withBand(12, 20).weight === 12 && withBand(12.01, 20).weight === 15 && withBand(5, 11.99).band === "in" && withBand(5, 11.99).max === 15);
+[[0, 15], [-3, 15], ["abc", 15], [null, 15], [16, 15], [NaN, 15]].forEach(function (c) {
+  var r = withBand(c[0], 20);
+  t("a lower bound of " + JSON.stringify(c[0]) + " is not one (it must be above 0 and no more than the target) → the target is the bound: min " + c[1] + " · 12% is below it → topped up", r.min === c[1] && r.band === "below" && r.weight === 15, [r.min, r.band, r.weight]);
+});
+[[14, 15], [0, 15], ["x", 15], [null, 15], [101, 15], [NaN, 15]].forEach(function (c) {
+  var r = heldOne("PLTR", 18, null, [{ ticker: "PLTR", grade: "A", cap: 15, min: 10, max: c[0] }]);
+  t("an upper bound of " + JSON.stringify(c[0]) + " is not one (no less than the target, no more than 100) → the target is the bound: max " + c[1] + " · 18% is above it", r.max === c[1] && r.band === "above" && r.weight === 18, [r.max, r.band]);
+});
+t("bounds may be text (\"10\" / \"20\") and may equal the target", withBand("10", "20").min === 10 && withBand("10", "20").max === 20 && heldOne("PLTR", 15, null, [{ ticker: "PLTR", grade: "A", cap: 15, min: 15, max: 100 }]).band === "in");
+// the cash a top-up could have taken: only a stock BELOW its band has any claim — one inside the band asks for nothing
+var BAND2 = [{ ticker: "XXX", grade: "A", cap: 60, min: 40, max: 60 }, { ticker: "YYY", grade: "A", cap: 60, min: 40, max: 60 }];
+var UB1 = ST.scan({ series: { YYY: up(1) }, holdings: ["XXX"], weights: { XXX: 50 }, capital: 10000, now: NOW, watchlist: BAND2 });
+var UB2 = ST.scan({ series: { YYY: up(1) }, holdings: ["XXX"], weights: { XXX: 30 }, capital: 10000, now: NOW, watchlist: BAND2 });
+t("a held stock with no data INSIDE its band (50% of 40–60) would ask for nothing: YYY's BUY of 50% stands, not unconfirmed", tw(UB1, "YYY").action === "BUY" && tw(UB1, "YYY").weight === 50 && !has(tw(UB1, "YYY"), "unconfirmed"), UB1.rows.map(function (r) { return r.ticker + ":" + r.weight + ":" + r.notes.join("+"); }));
+t("…BELOW its band (30%) it could have asked for 30 more first: YYY's BUY of 60% (40% had XXX loaded) is unconfirmed", tw(UB2, "YYY").weight === 60 && has(tw(UB2, "YYY"), "unconfirmed"), UB2.rows.map(function (r) { return r.ticker + ":" + r.weight + ":" + r.notes.join("+"); }));
+// held and inside the band is not in the queue at all: the cash goes on to the entries
+var QB = allUp(["SPCX"], { SPCX: 12 });
+t("a held stock inside its band takes no cash: SPCX stays 12% · the 88% left goes to the entries (PLTR, SHOP, META 15% · 5 B × 8% · AVGO the last 3%)",
+  row(QB, "SPCX").weight === 12 && !has(row(QB, "SPCX"), "topup") && ["PLTR", "SHOP", "META"].every(function (tk) { return row(QB, tk).weight === 15; }) && row(QB, "AVGO").action === "BUY" && row(QB, "AVGO").weight === 3 && QB.totals.investedPct === 100, wts(QB));
+var QN = allUp(["PLTR", "SPCX"], { PLTR: 80, SPCX: 12 });
+t("…and with no cash left it carries no \"waiting for cash\" note either (it asked for none): SPCX 12% plain HOLD beside PLTR at 80% · the 8% left goes to an entry (SHOP)", row(QN, "SPCX").weight === 12 && row(QN, "SPCX").notes.length === 0 && row(QN, "SHOP").action === "BUY" && row(QN, "SHOP").weight === 8 && QN.totals.counts.WAIT === 16, [row(QN, "SPCX"), QN.totals.counts]);
+// Where a stock stands against its band is the business of its OWN weight. The weights are rounded together for the
+// totals (largest remainder), and that hands the odd basis point to whichever holding was cut the most — judged on it,
+// the same 9.996% (10.00%: on the bound, inside) was inside the band alone and below it, with a top-up order, beside
+// an unrelated holding.
+function pair(wP, wS) { return ST.scan({ series: world(function (tk) { return tk === "PLTR" || tk === "SHOP" ? up(STEP[tk]) : DOWN(); }), holdings: ["PLTR", "SHOP"], weights: { PLTR: wP, SHOP: wS }, capital: 10000, now: NOW }); }
+t("PLTR at 9.996% (10.00% to the basis point — on the lower bound, so inside 10–15) is inside the band on its own…", heldOne("PLTR", 9.996).band === "in" && !has(heldOne("PLTR", 9.996), "topup"), heldOne("PLTR", 9.996));
+t("…and just the same beside SHOP at 20.007%, whose larger cut-off takes the odd basis point: still inside, no top-up, nothing to trade",
+  row(pair(9.996, 20.007), "PLTR").band === "in" && !has(row(pair(9.996, 20.007), "PLTR"), "topup") && row(pair(9.996, 20.007), "PLTR").deltaWeight === 0 && row(pair(9.996, 20.007), "PLTR").weight === row(pair(9.996, 20.007), "PLTR").currentWeight,
+  [row(pair(9.996, 20.007), "PLTR").band, row(pair(9.996, 20.007), "PLTR").currentWeight, row(pair(9.996, 20.007), "PLTR").weight, row(pair(9.996, 20.007), "PLTR").notes]);
+t("…and beside 20.007% held OUTSIDE the watchlist: still inside, no top-up", (function () {
+  var r = row(ST.scan({ series: world(function (tk) { return tk === "PLTR" ? up(1.3) : DOWN(); }), holdings: ["PLTR"], weights: { PLTR: 9.996 }, outside: 20.007, capital: 10000, now: NOW }), "PLTR");
+  return r.band === "in" && !has(r, "topup") && r.deltaWeight === 0;
+})());
+t("the upper bound the same way: PLTR at 15.004% (15.00%) beside SHOP at 20.003% — the odd basis point lands on PLTR, and it is still inside its band (not \"above\")",
+  row(pair(15.004, 20.003), "PLTR").band === "in" && heldOne("PLTR", 15.004).band === "in", [row(pair(15.004, 20.003), "PLTR").band, row(pair(15.004, 20.003), "PLTR").currentWeight]);
+t("and the other way round: 9.994% (9.99%) is BELOW the band alone and beside SHOP at 20.003% alike — the odd basis point does not lift it into the band: topped up to 15%",
+  heldOne("PLTR", 9.994).band === "below" && row(pair(9.994, 20.003), "PLTR").band === "below" && has(row(pair(9.994, 20.003), "PLTR"), "topup") && row(pair(9.994, 20.003), "PLTR").weight === 15,
+  [row(pair(9.994, 20.003), "PLTR").band, row(pair(9.994, 20.003), "PLTR").currentWeight, row(pair(9.994, 20.003), "PLTR").weight]);
+// no weight handed in = counted at the target, which is inside the band by definition — also when the target has a
+// fraction of a basis point (12.345) and the rounding beside another holding cuts it down to 12.34
+t("a held stock with no weight entered is never topped up, even at a target of 12.345% beside a holding of 20.006%: inside its band, nothing to trade", (function () {
+  var r = ST.scan({ series: { XXX: up(1), YYY: up(2) }, holdings: ["XXX", "YYY"], weights: { YYY: 20.006 }, capital: 10000, now: NOW,
+    watchlist: [{ ticker: "XXX", grade: "A", cap: 12.345 }, { ticker: "YYY", grade: "B", cap: 60, min: 10, max: 60 }] });
+  var x = tw(r, "XXX");
+  return x.heldWeight === null && x.band === "in" && !has(x, "topup") && x.deltaWeight === 0;
+})());
 
 console.log("== money: allocation and estimated shares ==");
-t("capital $10,000: META 15% = $1,500 · shares = 1,500 ÷ close, 2 decimals", row(S3, "META").allocation === 1500 && row(S3, "META").shares === Math.round(1500 / 388 * 100) / 100, row(S3, "META"));
-t("totals in USD: invested $2,000 + cash $8,000 = capital", S3.totals.investedUsd === 2000 && S3.totals.cashUsd === 8000 && S3.totals.capital === 10000);
+t("capital 10,000: META 15% = 1,500 · shares = 1,500 ÷ close, 2 decimals (no rate given = capital and prices in the same currency)", row(S3, "META").allocation === 1500 && row(S3, "META").shares === Math.round(1500 / 388 * 100) / 100, row(S3, "META"));
+t("totals: invested 2,000 + cash 8,000 = capital", S3.totals.investedValue === 2000 && S3.totals.cashValue === 8000 && S3.totals.capital === 10000);
+// the user, round five: "เปลี่ยนเป็นเงินบาท" — the capital is baht, the closes are dollars: fx = baht per dollar
+function thb(fx, cap) { return ST.scan({ series: world(function (tk) { return tk === "META" ? up(1) : DOWN(); }), holdings: [], capital: cap == null ? 1000000 : cap, fx: fx, now: NOW }); }
+t("capital ฿1,000,000 at 34 baht per dollar: META 15% = ฿150,000 (the money is in the capital's currency) · shares = 150,000 ÷ (388 × 34) = 11.37",
+  row(thb(34), "META").allocation === 150000 && row(thb(34), "META").shares === Math.round(150000 / (388 * 34) * 100) / 100 && row(thb(34), "META").shares === 11.37 && thb(34).totals.investedValue === 150000 && thb(34).totals.cashValue === 850000, row(thb(34), "META"));
+t("…the amount to trade follows the same rate: a BUY's deltaShares = its shares · deltaAllocation = its allocation", row(thb(34), "META").deltaShares === 11.37 && row(thb(34), "META").deltaAllocation === 150000);
+t("the rate may be text (\"34.5\")", row(thb("34.5"), "META").shares === Math.round(150000 / (388 * 34.5) * 100) / 100);
+[null, 0, -34, "abc", NaN, ""].forEach(function (bad) {
+  var r = row(thb(bad), "META");
+  t("a rate of " + JSON.stringify(bad) + " is not a rate → the money is still there (฿150,000), the share counts are not (null) — never a count at a made-up rate", r.allocation === 150000 && r.shares === null && r.deltaAllocation === 150000 && r.deltaShares === null, [r.allocation, r.shares, r.deltaShares]);
+});
+t("a REDUCE at a rate: META 15% → 7.5% of ฿1,000,000 at 34 → −฿75,000 · −(75,000 ÷ (298 × 34)) shares", (function () {
+  var r = row(ST.scan({ series: world(function (tk) { return tk === "META" ? EMA_BEAR_ABOVE() : DOWN(); }), holdings: ["META"], weights: { META: 15 }, capital: 1000000, fx: 34, now: NOW }), "META");
+  return r.deltaAllocation === -75000 && r.deltaShares === -(Math.round(75000 / (298 * 34) * 100) / 100) && r.shares === Math.round(75000 / (298 * 34) * 100) / 100;
+})());
+// a held stock whose price could not be loaded keeps its weight, so it has an amount — but no close to turn it into shares
+t("a held stock with no price, at a rate: its weight still has an amount (10% of ฿1,000,000 = ฿100,000) but no share count — never a division by a missing close", (function () {
+  var r = row(ST.scan({ series: world(function (tk) { return tk === "META" ? undefined : DOWN(); }), holdings: ["META"], weights: { META: 10 }, capital: 1000000, fx: 34, now: NOW }), "META");
+  return r.close === null && r.weight === 10 && r.allocation === 100000 && r.shares === null && r.deltaShares === null;
+})());
 t("VRT's partial 3% = $300", row(S2, "VRT").allocation === 300);
 ["abc", 0, -5, null, NaN].forEach(function (c) {
   var r = ST.scan({ series: world(function (tk) { return tk === "META" ? up(1) : DOWN(); }), holdings: [], capital: c, now: NOW });
-  t("capital " + JSON.stringify(c) + " → weights still computed · no dollar figures (null), never NaN", row(r, "META").weight === 15 && row(r, "META").allocation === null && row(r, "META").shares === null && r.totals.investedUsd === null && r.totals.cashUsd === null && r.totals.capital === null);
+  t("capital " + JSON.stringify(c) + " → weights still computed · no dollar figures (null), never NaN", row(r, "META").weight === 15 && row(r, "META").allocation === null && row(r, "META").shares === null && r.totals.investedValue === null && r.totals.cashValue === null && r.totals.capital === null);
 });
-t("capital given as text \"25000\" works", ST.scan({ series: world(function (tk) { return tk === "META" ? up(1) : DOWN(); }), holdings: [], capital: "25000", now: NOW }).totals.investedUsd === 3750);
+t("capital given as text \"25000\" works", ST.scan({ series: world(function (tk) { return tk === "META" ? up(1) : DOWN(); }), holdings: [], capital: "25000", now: NOW }).totals.investedValue === 3750);
 
 console.log("== input hygiene ==");
 var HY = ST.scan({ series: HS, holdings: [" meta ", "META", "ZZZZ", null, "shop"], capital: 10000, now: NOW });
@@ -498,6 +607,90 @@ t("no capital entered: the weight is still there, the money and the shares are n
 t("currentWeight = what the stock is counted as weighing before this scan's signal: 0 for a stock that is not held (a BUY, a WAIT, a WATCH alike)", S1.rows.every(function (r) { return r.currentWeight === 0; }) && row(E, "PLTR").currentWeight === 0);
 t("no working field leaks into a row (nothing starting with an underscore)", [S1, H, Q1, UT1].every(function (res) { return res.rows.every(function (r) { return Object.keys(r).every(function (k) { return k.charAt(0) !== "_"; }); }); }));
 t("vs SMA 200 % = (close ÷ SMA 200 − 1) × 100", Math.abs(row(S3, "META").vsSma200Pct - (388 / 288.5 - 1) * 100) < 1e-9);
+
+// ---------------------------------------------------------------- round six: when did today's signal begin?
+// The user (2026-12-17): "ให้มีการ alert เมื่อครบทุกเงื่อนไข โดยให้เน้นแสดงทันที และค้างไว้ 3 วันแรกที่สัญญาณที่ต้อง action ครบ"
+// + answer "3 trading days": the signal day and the next 2 market days (a Friday signal stays through Tuesday's close).
+// A row carries the unbroken run of bars, ending at its latest close, on which the condition behind its action held:
+//   SELL → Close <= SMA 200 · REDUCE → EMA 12 <= EMA 26 with Close > SMA 200 · meets all three (BUY / WAIT / a qualifying
+//   HOLD) → EMA 12 > EMA 26, Close > SMA 200, ROC 63 > 0 · anything else → none (since / runBars null)
+console.log("== the run behind each action (round six) ==");
+// an independent count, bar by bar, straight from technical-indicators.js
+function runRef(series, kind) {
+  var cl = ST.cleanSeries(series, NOW), closes = cl.map(function (p) { return p[1]; }), n = closes.length;
+  var e12 = TI.calculateEMA(closes, 12), e26 = TI.calculateEMA(closes, 26), s = TI.calculateSMA(closes, 200);
+  function ok(i) {
+    if (s[i] == null) return false;
+    if (kind === "sell") return closes[i] <= s[i];
+    if (e12[i] == null || e26[i] == null) return false;
+    if (kind === "reduce") return e12[i] <= e26[i] && closes[i] > s[i];
+    return i >= 63 && e12[i] > e26[i] && closes[i] > s[i] && closes[i] / closes[i - 63] > 1;
+  }
+  var k = 0;
+  for (var i = n - 1; i >= 0 && ok(i); i--) k++;
+  return { bars: k, since: k ? cl[n - k][0] : null };
+}
+var DROP2 = function () { return bars(chain(100, [[286, 1], [2, -110]])); };     // two closes under SMA 200 at the end → SELL, 2 bars
+var JUMP1 = function () { return bars(chain(500, [[286, -1], [1, 150]])); };     // the last close is the first to meet all three → BUY, 1 bar
+var JUMP2 = function () { return bars(chain(500, [[285, -1], [1, 150], [1, 1]])); };
+var RN = ST.scan({ series: world(function (tk) { return tk === "META" ? DROP2() : tk === "PLTR" ? EMA_BEAR_ABOVE() : tk === "SHOP" ? JUMP1() : tk === "AMZN" ? JUMP2() : tk === "LLY" ? up(1) : tk === "DDOG" ? BULL_ROC_NEG() : DOWN(); }),
+  holdings: ["META", "PLTR", "DDOG"], weights: { META: 10, PLTR: 15, DDOG: 8 }, capital: 10000, now: NOW });
+t("SELL: the run of closes at or under SMA 200 — 2 bars, since the first of them (the independent count agrees)",
+  row(RN, "META").action === "SELL" && row(RN, "META").runBars === 2 && row(RN, "META").since === DROP2()[286].date && JSON.stringify(runRef(DROP2(), "sell")) === JSON.stringify({ bars: 2, since: row(RN, "META").since }), row(RN, "META"));
+t("REDUCE: the run of EMA 12 <= EMA 26 above SMA 200 — as the independent count says", row(RN, "PLTR").action === "REDUCE" && row(RN, "PLTR").runBars === runRef(EMA_BEAR_ABOVE(), "reduce").bars && row(RN, "PLTR").since === runRef(EMA_BEAR_ABOVE(), "reduce").since && row(RN, "PLTR").runBars > 3, row(RN, "PLTR"));
+t("BUY: the run of bars meeting all three conditions — 1 bar (the last close is the first), since that close", row(RN, "SHOP").action === "BUY" && row(RN, "SHOP").runBars === 1 && row(RN, "SHOP").since === LAST && runRef(JUMP1(), "entry").bars === 1, row(RN, "SHOP"));
+t("…2 bars when the bar before met them too", row(RN, "AMZN").action === "BUY" && row(RN, "AMZN").runBars === 2 && row(RN, "AMZN").since === JUMP2()[JUMP2().length - 2].date && runRef(JUMP2(), "entry").bars === 2, row(RN, "AMZN"));
+t("…a long run counts every bar (up 288 days: from the first bar where ROC 63 and SMA 200 exist)", row(RN, "LLY").runBars === runRef(up(1), "entry").bars && row(RN, "LLY").runBars > 3, row(RN, "LLY"));
+t("a HOLD that does not meet all three (ROC 3M < 0) has no run · a stock failing a condition (WATCH) has none", row(RN, "DDOG").action === "HOLD" && row(RN, "DDOG").runBars === null && row(RN, "DDOG").since === null && row(RN, "HOOD").action === "WATCH" && row(RN, "HOOD").runBars === null, [row(RN, "DDOG"), row(RN, "HOOD")]);
+var RNX = ST.scan({ series: world(function (tk) { return tk === "META" ? SHORT_DOWN() : tk === "PLTR" ? undefined : DOWN(); }), holdings: ["META", "PLTR"], capital: 10000, now: NOW });
+t("a held stock that is not judged (no SMA 200 · no data) has no run", row(RNX, "META").runBars === null && row(RNX, "PLTR").runBars === null && row(RNX, "PLTR").since === null);
+var RNW = ST.scan({ series: world(function (tk) { return tk === "SHOP" ? JUMP1() : up(1); }), holdings: ["LLY"], weights: { LLY: 100 }, capital: 10000, now: NOW });
+t("WAIT (meets all three, no cash left) carries its run too — the page decides what to alert", row(RNW, "SHOP").action === "WAIT" && row(RNW, "SHOP").runBars === 1, row(RNW, "SHOP"));
+
+console.log("== alertsOf: what needs acting on, for the first 3 trading days of its signal ==");
+// bars on weekdays only, the last one on `last`
+function wbars(closes, last) {
+  var out = [], d = Date.parse(last + "T00:00:00Z");
+  for (var i = closes.length - 1; i >= 0; i--) {
+    while (new Date(d).getUTCDay() === 0 || new Date(d).getUTCDay() === 6) d -= 864e5;
+    out.unshift({ date: new Date(d).toISOString().slice(0, 10), close: closes[i] });
+    d -= 864e5;
+  }
+  return out;
+}
+var FRI = "2026-12-11";   // a Friday
+function z(iso) { return Date.parse(iso + "T00:00:00Z"); }
+var RA = ST.scan({ series: world(function (tk) {
+  return tk === "META" ? wbars(chain(100, [[286, 1], [2, -110]]), FRI) : tk === "SHOP" ? wbars(chain(500, [[286, -1], [1, 150]]), FRI) : tk === "LLY" ? wbars(chain(100, [[288, 1]]), FRI) : wbars(chain(500, [[288, -1]]), FRI);
+}), holdings: ["META", "LLY"], weights: { META: 10, LLY: 8 }, capital: 10000, now: NOW });
+var AL = ST.alertsOf(RA);
+function al(list, tk) { return list.filter(function (a) { return a.ticker === tk; })[0]; }
+t("ALERT_DAYS is 3 · the version says sdt-7", ST.ALERT_DAYS === 3 && ST.VERSION === "sdt-7");
+t("a SELL whose run is 2 bars (Thu + Fri) is an alert: kind SELL · since Thu 10 Dec · last Fri 11 Dec · day 2 of 3",
+  !!al(AL, "META") && al(AL, "META").kind === "SELL" && al(AL, "META").since === "2026-12-10" && al(AL, "META").last === FRI && al(AL, "META").bars === 2 && al(AL, "META").grade === "A", AL);
+t("…its third trading day is Monday 14 Dec → it lasts until Tuesday's close is final (Wed 16 Dec 00:00 UTC)", al(AL, "META").expiresAt === z("2026-12-16"), al(AL, "META") && new Date(al(AL, "META").expiresAt).toISOString());
+t("a BUY on Friday's close (1 bar) lasts through Monday and Tuesday — until Wednesday's close is final (Thu 17 Dec 00:00 UTC)", !!al(AL, "SHOP") && al(AL, "SHOP").kind === "BUY" && al(AL, "SHOP").bars === 1 && al(AL, "SHOP").expiresAt === z("2026-12-17"), al(AL, "SHOP"));
+t("a HOLD inside its band (nothing to do) is no alert · a long-running BUY condition that is a HOLD is none either", !al(AL, "LLY") && AL.every(function (a) { return a.ticker !== "HOOD"; }), AL);
+t("only the four kinds that ask for a trade: SELL · REDUCE · BUY · TOPUP", AL.every(function (a) { return ["SELL", "REDUCE", "BUY", "TOPUP"].indexOf(a.kind) >= 0; }) && AL.length === 2, AL);
+// hand-made rows: alertsOf reads only action · notes · date · runBars · since · ticker · grade
+function rw(o) { var r = { ticker: "X", grade: "B", action: "HOLD", notes: [], date: FRI, runBars: 1, since: FRI }; Object.keys(o).forEach(function (k) { r[k] = o[k]; }); return r; }
+function alertsFor(rows) { return ST.alertsOf({ rows: rows }); }
+t("a run longer than 3 bars is past its 3 days: no alert (SELL with runBars 4)", alertsFor([rw({ action: "SELL", runBars: 4 })]).length === 0);
+t("…exactly 3 bars: still its third day — lasts until the next weekday's close is final", (function () { var a = alertsFor([rw({ action: "SELL", runBars: 3 })])[0]; return a && a.expiresAt === z("2026-12-15"); })());
+t("a REDUCE already done (note reduced: nothing more to sell) is no alert · one still to do is", alertsFor([rw({ action: "REDUCE", notes: ["reduced"] })]).length === 0 && alertsFor([rw({ action: "REDUCE" })])[0].kind === "REDUCE");
+t("a HOLD topped back up (note topup) is a TOPUP alert · a HOLD waiting for cash (topup-no-cash) is none · WAIT is none · WATCH is none",
+  alertsFor([rw({ notes: ["topup"] })])[0].kind === "TOPUP" && alertsFor([rw({ notes: ["topup-no-cash"] })]).length === 0 && alertsFor([rw({ action: "WAIT" })]).length === 0 && alertsFor([rw({ action: "WATCH" })]).length === 0);
+t("an unconfirmed BUY is still an alert, flagged unconfirmed · others are not flagged", alertsFor([rw({ action: "BUY", notes: ["unconfirmed"] })])[0].unconfirmed === true && alertsFor([rw({ action: "BUY" })])[0].unconfirmed === false);
+t("no run (null) / no date / nothing at all → no alert, never a throw", alertsFor([rw({ action: "SELL", runBars: null }), rw({ action: "SELL", date: null })]).length === 0 && ST.alertsOf(null).length === 0 && ST.alertsOf({}).length === 0);
+t("a Wednesday signal (1 bar) → its third day is Friday → lasts until Monday's close is final (Tue 00:00 UTC)", alertsFor([rw({ action: "BUY", date: "2026-12-09" })])[0].expiresAt === z("2026-12-15"));
+
+console.log("== alertDayOf: which of its 3 days an alert is on, as the clock moves ==");
+var FA = alertsFor([rw({ action: "BUY", date: FRI, runBars: 1 })])[0];
+t("Friday's BUY read on Saturday, or on Monday before Monday's close is final → day 1", ST.alertDayOf(FA, Date.parse("2026-12-12T05:00:00Z")) === 1 && ST.alertDayOf(FA, Date.parse("2026-12-14T23:59:00Z")) === 1);
+t("…once Monday's close is final (Tue 00:00 UTC) → day 2 · once Tuesday's is → day 3", ST.alertDayOf(FA, z("2026-12-15")) === 2 && ST.alertDayOf(FA, z("2026-12-16") + 1) === 3);
+t("…when Wednesday's close is final it is over → null", ST.alertDayOf(FA, z("2026-12-17")) === null && ST.alertDayOf(FA, z("2026-12-17") - 1) === 3);
+t("an alert that started on its second bar is day 2 at once", ST.alertDayOf(alertsFor([rw({ action: "SELL", runBars: 2 })])[0], Date.parse("2026-12-12T05:00:00Z")) === 2);
+t("not an alert → null, never a throw", ST.alertDayOf(null, Date.now()) === null && ST.alertDayOf({}, Date.now()) === null);
 
 console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);

@@ -1,0 +1,507 @@
+(function (root) {
+  "use strict";
+  // ============================================================
+  // System Daily Trading — what is kept between visits, and the scan Load Latest Data runs (2026-12-17 · round six)
+  // spec: docs/superpowers/specs/2026-12-16-system-daily-trading-design.md ("Sixth round")
+  //
+  // The user, round six:
+  //   "ไม่ต้อง load ดึงค่าทุกครั้งที่เข้ามาให้จำค่าเดิมเอาไว้ จะมีการดึงข้อมูลใหม่ก็ต่อเมื่อ กด 'Load Latest Data' หรือ … กด
+  //    'Refresh / Scan Signals' เท่านั้นพอ" — and Load Latest Data from ANY page rescans in the background
+  //   "ให้มีการ alert เมื่อครบทุกเงื่อนไข … ค้างไว้ 3 วันแรก" — a banner on the page and a count on its menu item
+  //   "ให้สามารถเพิ่มหรือลดหุ้นที่จะ monitor ได้ด้วย"
+  //
+  // Kept in this browser:
+  //   localStorage sdtConfig_v2  the config: grades, each stock's grade, the tickers watched (only when they are not the
+  //                              19 of Model 7C), holdings / weights / capital typed by hand, where the holdings come from
+  //   localStorage sdtFx_v1      the USD/THB rate (frankfurter.dev · ECB · fetched at most once a UTC day)
+  //   localStorage sdtAlerts_v1  { v, items: [alert], from } — small, no money in it: the menu reads it on every page ·
+  //                              from = scannedAt of the scan they were worked out from (an older scan never replaces them)
+  //   localStorage sdtScanDue_v1 { at } — Load Latest Data was pressed (app-navigation.js writes it at once): a scan kept
+  //                              from before `at` is out of date, and the page scans when it opens (the background scan
+  //                              dies with its page if the user moves on before it finishes)
+  //   BigCache sdt_scan_v1       the last scan whole: { v, series, failed, cached, scanAt, scannedAt, tickers, ok }
+  //   BigCache sdt_pm_v1         AI Portfolio Manager's last good read: { view, at } (view = system-trading-pm.js's)
+  // Fetching happens only when asked: the page's Refresh / Scan Signals, or Load Latest Data (onDataLoaded — the page's
+  // own scan when System Daily Trading is open, else backgroundScan). AI Portfolio Manager is only READ (two GETs).
+  // Needs: system-trading-engine.js (SystemTrading) · foreign-sleeve.js · system-trading-pm.js (SystemTradingPM).
+  // window.SystemTradingStore. ES5.
+  // ============================================================
+
+  var VERSION = "sdts-1";
+  var KEYS = { config: "sdtConfig_v2", configV1: "sdtConfig_v1", fx: "sdtFx_v1", alerts: "sdtAlerts_v1", scan: "sdt_scan_v1", pm: "sdt_pm_v1", due: "sdtScanDue_v1" };
+  var ALERTS_EVENT = "sdt-alerts-changed";
+  var MAX_TICKERS = 40;
+  var NAME_MAX = 6;        // characters in a grade's name
+  var LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  var DAYS = 420;          // calendar days → ~288 trading days (the rules need ≥ 250)
+  var PARALLEL = 5;        // price requests in flight
+  var FX_URL = "https://api.frankfurter.dev/v1/latest?base=USD&symbols=THB";   // ECB · free · no key · nothing of the user's goes with it
+  var PM_HOLDINGS_URL = "/api/portfolio-holdings", PM_PORTFOLIO_URL = "/api/portfolio";
+  var BAD_ANSWER = "รูปแบบคำตอบไม่ถูกต้อง";
+
+  function engine() { var e = root && root.SystemTrading; if (!e) throw new Error("SystemTrading missing — load system-trading-engine.js first"); return e; }
+  function pmModule() { var p = root && root.SystemTradingPM; if (!p) throw new Error("SystemTradingPM missing — load system-trading-pm.js first"); return p; }
+  function big() { return root && root.BigCache && typeof root.BigCache.get === "function" ? root.BigCache : null; }
+  function isObj(v) { return !!v && typeof v === "object"; }
+  function trim(s) { return String(s == null ? "" : s).replace(/^\s+|\s+$/g, ""); }
+  function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  function local() { try { return root.localStorage || null; } catch (e) { return null; } }
+  function readStore(k) { try { return JSON.parse(root.localStorage.getItem(k) || "null"); } catch (e) { return null; } }
+  function defaultTickers() { return engine().WATCHLIST.map(function (w) { return w.ticker; }); }
+  function cashLike() { var p = root && root.SystemTradingPM; return p && Array.isArray(p.CASH_LIKE) ? p.CASH_LIKE : ["SGOV"]; }
+
+  // ---------------------------------------------------------------- config (moved from the page in round six)
+  function parseCapital(text) {
+    var s = trim(text);
+    if (s === "" || !isFinite(Number(s))) return null;
+    var v = Number(s);
+    return v > 0 ? v : null;
+  }
+  // the weight really held: "" = not entered (null) · a number above 0 up to 100 · anything else is refused (undefined)
+  function parseWeight(text) {
+    var s = trim(text);
+    if (s === "") return null;
+    var v = Number(s);
+    return isFinite(v) && v > 0 && v <= 100 ? v : undefined;
+  }
+  // a grade's cap (its target weight) must be a number: above 0, up to 100
+  function parseCap(text) { var v = parseWeight(text); return v == null ? undefined : v; }
+  // a ticker as typed → a US symbol the way Yahoo writes it ("brk-b " → "BRK-B") · GOOGL is GOOG (AI Portfolio Manager
+  // merges the two share classes) · anything else (a dot: a foreign listing priced in another currency; too long;
+  // not starting with a letter) → null
+  function parseTicker(v) {
+    if (typeof v !== "string") return null;
+    var s = trim(v).toUpperCase();
+    if (!/^[A-Z][A-Z0-9-]{0,9}$/.test(s)) return null;
+    return s === "GOOGL" ? "GOOG" : s;
+  }
+  // a stored bound of a band: a number or text that is one · anything else = none
+  function boundOf(v) { var n = typeof v === "number" || typeof v === "string" ? parseCap(v) : undefined; return n === undefined ? null : n; }
+  function defaultGradeNamed(name) {
+    var want = String(name).toUpperCase(), found = null;
+    engine().DEFAULT_GRADES.forEach(function (g) { if (g.name.toUpperCase() === want) found = g; });
+    return found;
+  }
+  // the OK band of a grade read from the store: each stored bound is kept when it is one (min: above 0, no more than
+  // the target · max: no less than the target, up to 100). A bound that is missing (everything sdt-5 stored) or not one
+  // is Model 7C's for the grade of that name, stretched to hold the target — or the target itself for a grade of the
+  // user's own (exactly how the page behaved before the bands existed)
+  function bandOf(name, cap, rawMin, rawMax) {
+    var d = defaultGradeNamed(name), min = boundOf(rawMin), max = boundOf(rawMax);
+    if (min == null || min > cap) min = d ? Math.min(d.min, cap) : cap;
+    if (max == null || max < cap) max = d ? Math.max(d.max, cap) : cap;
+    return { min: min, max: max };
+  }
+  function cleanName(text) { var s = trim(text); return s !== "" && s.length <= NAME_MAX ? s : null; }
+  function gradeIndex(cfg, name) {
+    var want = String(name).toUpperCase();
+    for (var i = 0; i < cfg.grades.length; i++) if (cfg.grades[i].name.toUpperCase() === want) return i;
+    return -1;
+  }
+  function defaultGrades() { return engine().DEFAULT_GRADES.map(function (g) { return { name: g.name, cap: g.cap, min: g.min, max: g.max }; }); }
+  function defaultGradeOf() { var m = {}; engine().WATCHLIST.forEach(function (w) { m[w.ticker] = w.grade; }); return m; }
+  // the tickers watched as stored → valid symbols, once each, at most MAX_TICKERS, never SGOV (cash) · none → the 19
+  function cleanTickers(list) {
+    var out = [];
+    (Array.isArray(list) ? list : []).forEach(function (x) {
+      var tk = parseTicker(x);
+      if (tk && out.indexOf(tk) < 0 && cashLike().indexOf(tk) < 0 && out.length < MAX_TICKERS) out.push(tk);
+    });
+    return out.length ? out : defaultTickers();
+  }
+  function sameList(a, b) { return a.length === b.length && a.every(function (x, i) { return x === b[i]; }); }
+  // known tickers only, upper-cased, once each, in the order of `all` (the tickers watched)
+  function cleanHoldings(list, all) {
+    var want = {};
+    (Array.isArray(list) ? list : []).forEach(function (h) { if (typeof h === "string") want[trim(h).toUpperCase()] = true; });
+    return (all || defaultTickers()).filter(function (tk) { return want[tk] === true; });
+  }
+  // anything stored (or nothing) → a complete config: every stock watched sits in a grade that exists
+  function cleanConfig(raw) {
+    raw = isObj(raw) ? raw : {};
+    // capitalThb = the capital typed by hand, in baht · null = not typed yet. sdt-5 kept a dollar figure as `capital`:
+    // read as baht it would be 30-odd times too small, so it is not read at all
+    var capitalThb = typeof raw.capitalThb === "number" || typeof raw.capitalThb === "string" ? parseCapital(raw.capitalThb) : null, grades = [];
+    (Array.isArray(raw.grades) ? raw.grades : []).forEach(function (g) {
+      if (!isObj(g) || typeof g.name !== "string") return;
+      var name = cleanName(g.name), cap = typeof g.cap === "number" || typeof g.cap === "string" ? parseCap(g.cap) : undefined;
+      if (name == null || cap === undefined || grades.some(function (x) { return x.name.toUpperCase() === name.toUpperCase(); })) return;
+      var band = bandOf(name, cap, g.min, g.max);
+      grades.push({ name: name, cap: cap, min: band.min, max: band.max });
+    });
+    if (!grades.length) grades = defaultGrades();
+    var tickers = cleanTickers(raw.tickers);
+    // source: where the holdings come from — AI Portfolio Manager unless "typed by hand" was chosen
+    var cfg = { capitalThb: capitalThb, grades: grades, gradeOf: {}, holdings: cleanHoldings(raw.holdings, tickers), weights: {}, source: raw.source === "manual" ? "manual" : "pm", tickers: tickers };
+    var stored = isObj(raw.gradeOf) ? raw.gradeOf : {}, dflt = defaultGradeOf();
+    tickers.forEach(function (tk) {
+      var i = own(stored, tk) && typeof stored[tk] === "string" ? gradeIndex(cfg, stored[tk]) : -1;
+      if (i < 0 && own(dflt, tk)) i = gradeIndex(cfg, dflt[tk]);
+      cfg.gradeOf[tk] = cfg.grades[i < 0 ? cfg.grades.length - 1 : i].name;   // a ticker of the user's own: the last grade
+    });
+    var w = isObj(raw.weights) ? raw.weights : {};
+    cfg.holdings.forEach(function (tk) {
+      var v = own(w, tk) && (typeof w[tk] === "number" || typeof w[tk] === "string") ? parseWeight(w[tk]) : null;
+      if (v != null) cfg.weights[tk] = v;
+    });
+    return cfg;
+  }
+  function loadConfig() {
+    var raw = readStore(KEYS.config);
+    if (!isObj(raw)) raw = readStore(KEYS.configV1);   // sdt-2 kept { capital, holdings } only
+    return cleanConfig(raw);
+  }
+  // the tickers are written only when they are not Model 7C's 19 — a config that never changed them follows the model
+  function saveConfig(cfg) {
+    var out = { capitalThb: cfg.capitalThb, grades: cfg.grades, gradeOf: cfg.gradeOf, holdings: cfg.holdings, weights: cfg.weights, source: cfg.source };
+    if (Array.isArray(cfg.tickers) && !sameList(cfg.tickers, defaultTickers())) out.tickers = cfg.tickers;
+    try { root.localStorage.setItem(KEYS.config, JSON.stringify(out)); }
+    catch (e) { /* private window: the choice lasts for this visit only */ }
+  }
+  function toggleHolding(holdings, tk, all) {
+    var has = holdings.indexOf(tk) >= 0;
+    return cleanHoldings(has ? holdings.filter(function (h) { return h !== tk; }) : holdings.concat([tk]), all);
+  }
+  function tickersIn(cfg, name) { return cfg.tickers.filter(function (tk) { return cfg.gradeOf[tk] === name; }); }
+  // the engine's priority list: grade by grade in the user's order, each stock with its grade's target and OK band
+  function watchlistOf(cfg) {
+    var out = [];
+    cfg.grades.forEach(function (g) { tickersIn(cfg, g.name).forEach(function (tk) { out.push({ ticker: tk, grade: g.name, cap: g.cap, min: g.min, max: g.max }); }); });
+    return out;
+  }
+  // grade edits — each changes cfg in place and says whether it did (false = refused, nothing changed)
+  var GradeOps = {
+    // the target · its band always holds it: a target set outside the band takes that end of the band with it
+    setCap: function (cfg, i, text) {
+      var v = parseCap(text), g = cfg.grades[i];
+      if (v === undefined || !g) return false;
+      g.cap = v;
+      if (g.min > v) g.min = v;
+      if (g.max < v) g.max = v;
+      return true;
+    },
+    // the lower end of the OK band: above 0, no more than the target
+    setMin: function (cfg, i, text) { var v = parseCap(text), g = cfg.grades[i]; if (v === undefined || !g || v > g.cap) return false; g.min = v; return true; },
+    // the upper end: no less than the target, up to 100
+    setMax: function (cfg, i, text) { var v = parseCap(text), g = cfg.grades[i]; if (v === undefined || !g || v < g.cap) return false; g.max = v; return true; },
+    rename: function (cfg, i, text) {
+      var name = cleanName(text), g = cfg.grades[i];
+      if (!g || name == null) return false;
+      var j = gradeIndex(cfg, name);
+      if (j >= 0 && j !== i) return false;
+      var old = g.name;
+      g.name = name;
+      cfg.tickers.forEach(function (tk) { if (cfg.gradeOf[tk] === old) cfg.gradeOf[tk] = name; });
+      return true;
+    },
+    // a new grade goes last (lowest priority), named with the first free letter, with the target and band of the one above it
+    add: function (cfg) {
+      var name = null;
+      for (var i = 0; i < LETTERS.length && name == null; i++) if (gradeIndex(cfg, LETTERS.charAt(i)) < 0) name = LETTERS.charAt(i);
+      if (name == null) return false;
+      var above = cfg.grades[cfg.grades.length - 1];
+      cfg.grades.push({ name: name, cap: above.cap, min: above.min, max: above.max });
+      return true;
+    },
+    // only an empty grade can go, and one grade always stays
+    remove: function (cfg, i) {
+      if (!cfg.grades[i] || cfg.grades.length < 2 || tickersIn(cfg, cfg.grades[i].name).length) return false;
+      cfg.grades.splice(i, 1);
+      return true;
+    },
+    move: function (cfg, i, dir) {
+      var j = i + dir, g = cfg.grades[i];
+      if (!g || !cfg.grades[j]) return false;
+      cfg.grades[i] = cfg.grades[j];
+      cfg.grades[j] = g;
+      return true;
+    },
+    assign: function (cfg, tk, i) { if (!cfg.grades[i] || !own(cfg.gradeOf, tk)) return false; cfg.gradeOf[tk] = cfg.grades[i].name; return true; },
+    // back to Model 7C: its grades, targets, bands and its 19 tickers — holdings typed by hand stay for the tickers that
+    // are still watched, capital stays
+    reset: function (cfg) {
+      cfg.grades = defaultGrades();
+      cfg.tickers = defaultTickers();
+      cfg.gradeOf = defaultGradeOf();
+      cfg.holdings = cleanHoldings(cfg.holdings, cfg.tickers);
+      Object.keys(cfg.weights).forEach(function (tk) { if (cfg.holdings.indexOf(tk) < 0) delete cfg.weights[tk]; });
+      return true;
+    }
+  };
+  // the tickers watched (round six). Each says whether it did: add → { ok, ticker } | { ok: false, why } with why =
+  // "format" (not a US ticker) · "cash" (SGOV is the system's cash) · "already" (watched — GOOGL is GOOG) · "full" (40)
+  var TickerOps = {
+    // a new ticker goes last in the list, in grade gi (the last grade when gi is not one)
+    add: function (cfg, text, gi) {
+      var tk = parseTicker(text);
+      if (tk == null) return { ok: false, why: "format" };
+      if (cashLike().indexOf(tk) >= 0) return { ok: false, why: "cash", ticker: tk };
+      if (cfg.tickers.indexOf(tk) >= 0) return { ok: false, why: "already", ticker: tk };
+      if (cfg.tickers.length >= MAX_TICKERS) return { ok: false, why: "full", ticker: tk };
+      var g = cfg.grades[typeof gi === "number" && cfg.grades[gi] ? gi : cfg.grades.length - 1];
+      cfg.tickers.push(tk);
+      cfg.gradeOf[tk] = g.name;
+      return { ok: true, ticker: tk };
+    },
+    // gone from the list, its grade, the holdings typed by hand and its weight · the last one stays
+    remove: function (cfg, tk) {
+      var i = cfg.tickers.indexOf(tk);
+      if (i < 0 || cfg.tickers.length < 2) return false;
+      cfg.tickers.splice(i, 1);
+      delete cfg.gradeOf[tk];
+      cfg.holdings = cfg.holdings.filter(function (h) { return h !== tk; });
+      delete cfg.weights[tk];
+      return true;
+    }
+  };
+
+  // ---------------------------------------------------------------- prices
+  function getJson(url) { return fetch(url).then(function (r) { return r && r.ok ? r.json() : null; }).catch(function () { return null; }); }
+  // Which bars are closes is decided HERE, once, as each answer arrives — against the time the SERVER fetched the bars
+  // (fetchedAt: a CDN copy or the server's backup is older than its arrival · this computer's clock can be wrong either
+  // way, so it is only the fallback when the stamp is missing). Deciding at draw time would let a bar fetched mid-session
+  // pass for that day's close once the clock moves on.
+  // → { v: 1, series: { TICKER: [[date, close]] }, failed, cached, scanAt (ms: the latest moment a series was judged at),
+  //     scannedAt (ms, this computer's clock), tickers, ok (at least one ticker got prices) }
+  function fetchSeries(list) {
+    list = (Array.isArray(list) ? list : []).slice();
+    var ST = engine(), out = {}, k = 0;
+    function next() {
+      if (k >= list.length) return Promise.resolve();
+      var tk = list[k++];
+      return getJson("/api/ohlc?symbol=" + encodeURIComponent(tk) + "&days=" + DAYS).then(function (j) {
+        var arrived = Date.now(), fetched = j && typeof j.fetchedAt === "string" ? Date.parse(j.fetchedAt) : NaN;
+        var at = isFinite(fetched) ? fetched : arrived;
+        var bars = j && Array.isArray(j.bars) ? j.bars : [];
+        out[tk] = { series: ST.cleanSeries(bars, at), at: at, cached: !!j && j.sourceType === "SERVER_CACHED_DATA" };
+      }).then(next);
+    }
+    var workers = [];
+    for (var i = 0; i < PARALLEL; i++) workers.push(next());
+    return Promise.all(workers).then(function () {
+      var series = {}, failed = [], cached = false, at = 0;
+      list.forEach(function (tk) {
+        var g = out[tk];
+        if (g && g.series.length) { series[tk] = g.series; if (g.cached) cached = true; if (g.at > at) at = g.at; } else failed.push(tk);
+      });
+      return { v: 1, series: series, failed: failed, cached: cached, scanAt: at || null, scannedAt: Date.now(), tickers: list, ok: failed.length < list.length };
+    });
+  }
+  function saveScan(rec) {
+    var b = big();
+    if (!b || !isObj(rec)) return Promise.resolve(false);
+    try { return Promise.resolve(b.set(KEYS.scan, rec)).then(function (ok) { return ok !== false; }, function () { return false; }); } catch (e) { return Promise.resolve(false); }
+  }
+  function loadScan() {
+    var b = big();
+    if (!b) return Promise.resolve(null);
+    try {
+      return Promise.resolve(b.get(KEYS.scan)).then(function (r) {
+        if (!isObj(r) || r.v !== 1 || !isObj(r.series) || Array.isArray(r.series) || typeof r.scanAt !== "number" || !isFinite(r.scanAt)) return null;
+        return { v: 1, series: r.series, failed: Array.isArray(r.failed) ? r.failed : [], cached: !!r.cached, scanAt: r.scanAt,
+          scannedAt: typeof r.scannedAt === "number" && isFinite(r.scannedAt) ? r.scannedAt : null, tickers: Array.isArray(r.tickers) ? r.tickers : Object.keys(r.series), ok: true };
+      }, function () { return null; });
+    } catch (e) { return Promise.resolve(null); }
+  }
+
+  // ---------------------------------------------------------------- AI Portfolio Manager (READ ONLY — two GETs)
+  // api-auth.js adds the password header to same-origin /api/ calls; nothing is ever sent.
+  function failText(res, err) {
+    if (err) return /Failed to fetch|NetworkError|network/i.test(String((err && err.message) || err)) ? "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้" : String((err && err.message) || err || "ไม่ทราบสาเหตุ");
+    if (res && res.status === 401) return "ต้องใส่รหัสผ่านก่อน (HTTP 401)";
+    return "HTTP " + (res ? res.status : "?");
+  }
+  function pmGet(url) {
+    var p;
+    try { p = fetch(url, { cache: "no-store" }); } catch (e) { p = Promise.reject(e); }
+    return Promise.resolve(p).then(function (r) {
+      if (!r || !r.ok) throw { res: r || null };
+      return Promise.resolve(r.json()).then(null, function () { throw new Error(BAD_ANSWER); });
+    });
+  }
+  // Both answers or nothing: one of them alone would give weights against the wrong total.
+  // → { state: "ok", view, at (ms), error: null } | { state: "error", view: null, at: null, error: Thai text }
+  function readPm() {
+    return Promise.all([pmGet(PM_HOLDINGS_URL), pmGet(PM_PORTFOLIO_URL)]).then(function (got) {
+      var rows = got[0] && got[0].data;
+      if (!Array.isArray(rows) || !got[1] || typeof got[1] !== "object") throw new Error(BAD_ANSWER);
+      return { state: "ok", view: pmModule().viewOf(rows, got[1]), at: Date.now(), error: null };
+    }).then(null, function (err) {
+      var hasRes = !!err && Object.prototype.hasOwnProperty.call(err, "res");
+      return { state: "error", view: null, at: null, error: hasRes ? failText(err.res, null) : failText(null, err) };
+    });
+  }
+  function savePm(st) {
+    var b = big();
+    if (!b || !isObj(st) || !isObj(st.view)) return Promise.resolve(false);
+    try { return Promise.resolve(b.set(KEYS.pm, { view: st.view, at: typeof st.at === "number" ? st.at : null })).then(function (ok) { return ok !== false; }, function () { return false; }); } catch (e) { return Promise.resolve(false); }
+  }
+  function loadPm() {
+    var b = big();
+    if (!b) return Promise.resolve(null);
+    try {
+      return Promise.resolve(b.get(KEYS.pm)).then(function (r) {
+        if (!isObj(r) || !isObj(r.view) || !Array.isArray(r.view.positions)) return null;
+        return { view: r.view, at: typeof r.at === "number" && isFinite(r.at) ? r.at : null };
+      }, function () { return null; });
+    } catch (e) { return Promise.resolve(null); }
+  }
+  // what the scan is told is held: AI Portfolio Manager's view when that is the source and there is one; otherwise what
+  // was typed by hand — never a mix of the two
+  function heldOf(cfg, pm) {
+    if (cfg && cfg.source === "pm" && isObj(pm) && pm.state === "ok" && isObj(pm.view)) {
+      var sp = pmModule().splitOf(pm.view, cfg.tickers);
+      return { pm: true, holdings: sp.holdings, weights: sp.weights, outsidePct: sp.outsidePct, outside: sp.outside };
+    }
+    return { pm: false, holdings: cfg ? cfg.holdings : [], weights: cfg ? cfg.weights : {}, outsidePct: 0, outside: [] };
+  }
+
+  // ---------------------------------------------------------------- USD/THB
+  // A plain GET with nothing of the user's in it, at most once a day (UTC). → today's rate (kept, or fetched and kept) ·
+  // null when it cannot be had (an earlier day's stays kept — storedFx gives it).
+  function isDay(s) { return typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s); }
+  function rateOf(v) { return typeof v === "number" && isFinite(v) && v > 0 ? v : null; }
+  function storedFx() {
+    var raw = readStore(KEYS.fx), thb = isObj(raw) ? rateOf(raw.thb) : null;
+    return thb == null ? null : { day: isDay(raw.day) ? raw.day : null, thb: thb, date: isDay(raw.date) ? raw.date : null };
+  }
+  var fxBusy = null;
+  function loadFx() {
+    var day = new Date().toISOString().slice(0, 10), kept = storedFx();
+    if (kept && kept.day === day) return Promise.resolve(kept);
+    if (fxBusy) return fxBusy;   // one request at a time: a second caller joins the one on its way
+    var p;
+    try { p = fetch(FX_URL, { cache: "no-store" }); } catch (e) { p = Promise.reject(e); }
+    fxBusy = Promise.resolve(p).then(function (r) {
+      return r && r.ok ? r.json() : null;
+    }).then(function (j) {
+      var thb = isObj(j) && isObj(j.rates) ? rateOf(j.rates.THB) : null;
+      return thb == null ? null : { day: day, thb: thb, date: isDay(j.date) ? j.date : null };
+    }).then(null, function () { return null; }).then(function (got) {
+      fxBusy = null;
+      if (got) { try { root.localStorage.setItem(KEYS.fx, JSON.stringify(got)); } catch (e) { /* private window: this visit only */ } }
+      return got;
+    });
+    return fxBusy;
+  }
+
+  // ---------------------------------------------------------------- alerts (the menu's count + the page's banner)
+  var KINDS = ["SELL", "REDUCE", "BUY", "TOPUP"];
+  function isAlert(a) {
+    return isObj(a) && typeof a.ticker === "string" && KINDS.indexOf(a.kind) >= 0 && typeof a.expiresAt === "number" && isFinite(a.expiresAt) &&
+      typeof a.last === "string" && typeof a.bars === "number";
+  }
+  function slim(a) { return { ticker: a.ticker, kind: a.kind, grade: a.grade, since: a.since, last: a.last, bars: a.bars, expiresAt: a.expiresAt, unconfirmed: !!a.unconfirmed }; }
+  function storedAlerts() {
+    var raw = readStore(KEYS.alerts);
+    return isObj(raw) && Array.isArray(raw.items) ? raw.items.filter(isAlert) : [];
+  }
+  // the alerts still running at `now` (ms · default: this computer's clock)
+  function readAlerts(now) {
+    var t = typeof now === "number" && isFinite(now) ? now : Date.now();
+    return storedAlerts().filter(function (a) { return a.expiresAt > t; });
+  }
+  function msOf(v) { return typeof v === "number" && isFinite(v) ? v : 0; }
+  // the list replaces what was kept — unless that came from a NEWER scan (from = the scannedAt of the scan these were
+  // worked out from · none = the oldest): a tab left open on yesterday's scan must not wipe what another tab's Load
+  // Latest Data found (independent review, round six) · true = it changed, and "sdt-alerts-changed" was fired once
+  function writeAlerts(items, from) {
+    var list = (Array.isArray(items) ? items : []).filter(isAlert).map(slim), at = msOf(from);
+    var kept = readStore(KEYS.alerts);
+    if (isObj(kept) && msOf(kept.from) > at) return false;
+    var text = JSON.stringify({ v: 1, items: list, from: at });
+    var ls = local();
+    if (!ls) return false;
+    try {
+      if (ls.getItem(KEYS.alerts) === text) return false;
+      ls.setItem(KEYS.alerts, text);
+    } catch (e) { return false; }
+    try { if (typeof root.dispatchEvent === "function" && typeof root.CustomEvent === "function") root.dispatchEvent(new root.CustomEvent(ALERTS_EVENT, { detail: { count: list.length } })); }
+    catch (e) { /* no event: the menu catches up on its next draw */ }
+    return true;
+  }
+
+  // ---------------------------------------------------------------- Load Latest Data
+  // Load Latest Data was pressed at `at` (app-navigation.js keeps the mark) → a scan kept from before it (or none) is out
+  // of date: the page scans when it opens. The background scan can die with its page (the user clicks on to another
+  // page while it runs) — the mark is what is left of the request.
+  function scanDue(scannedAt) {
+    var raw = readStore(KEYS.due), at = isObj(raw) ? msOf(raw.at) : 0;
+    return at > 0 && at > msOf(scannedAt);
+  }
+  function clearDue() { var ls = local(); try { if (ls) ls.removeItem(KEYS.due); } catch (e) { /* stays: one more scan */ } }
+  // the alerts from a scan and what is held (no money: the background has no capital to size with) — written only when
+  // the holdings are the right ones: AI Portfolio Manager's (this read or the last good one) when it is the source. With
+  // neither, the hand-typed holdings would drop every SELL of a stock held in PM — the list kept stays (independent
+  // review, round six).
+  function alertsFrom(cfg, rec, pm) {
+    if (!rec) return null;
+    if (cfg.source === "pm" && !(isObj(pm) && pm.state === "ok")) return null;
+    var ST = engine(), held = heldOf(cfg, pm);
+    var res = ST.scan({ series: rec.series, holdings: held.holdings, weights: held.weights, outside: held.outsidePct, capital: null, now: rec.scanAt, watchlist: watchlistOf(cfg) });
+    writeAlerts(ST.alertsOf(res), rec.scannedAt);
+    return res;
+  }
+  // The scan the page would run, with nothing drawn: prices and AI Portfolio Manager (when it is the source); the scan
+  // and the read are kept for the next visit, the alerts are written. A scan that got no price at all keeps the previous
+  // one (its alerts are worked out again with today's holdings) · a read that fails uses the last good one. The rate is
+  // fetched for the page (kept) but not waited for: nothing here uses it.
+  var bgBusy = null;
+  function backgroundScan() {
+    if (bgBusy) return bgBusy;
+    var cfg = loadConfig(), usePm = cfg.source === "pm";
+    loadFx();
+    bgBusy = Promise.all([fetchSeries(cfg.tickers), usePm ? readPm() : null]).then(function (got) {
+      var rec = got[0], read = got[1];
+      var keep = rec.ok ? saveScan(rec).then(function () { return rec; }) : loadScan();
+      var pm = !usePm ? null
+        : read && read.state === "ok" ? savePm(read).then(function () { return read; })
+          : loadPm().then(function (saved) { return saved ? { state: "ok", view: saved.view, at: saved.at, error: read ? read.error : null } : read; });
+      return Promise.all([keep, pm]);
+    }).then(function (got) {
+      return alertsFrom(cfg, got[0], got[1]);
+    }).then(function (res) { bgBusy = null; return res; }, function () { bgBusy = null; return null; });
+    return bgBusy;
+  }
+  // AI Portfolio Manager's values moved (holding-revalue.js marked them to the newest close and saved them — it runs
+  // 1.5 s after Load Latest Data, so a read made with the scan can be a day behind): read it again and work the alerts
+  // out again from the scan kept. No price is fetched. With System Daily Trading open the page does this itself.
+  function onRevalued() {
+    if (pageScan) return Promise.resolve(null);
+    var cfg = loadConfig();
+    if (cfg.source !== "pm") return Promise.resolve(null);
+    return Promise.resolve(bgBusy).then(null, function () { return null; }).then(function () {
+      return loadScan();
+    }).then(function (rec) {
+      if (!rec) return null;   // nothing scanned yet: nothing to work out
+      return readPm().then(function (read) {
+        if (!read || read.state !== "ok") return null;   // the alerts kept stay as they were
+        return savePm(read).then(function () { return alertsFrom(cfg, rec, read); });
+      });
+    }).then(null, function () { return null; });
+  }
+  if (root && typeof root.addEventListener === "function") root.addEventListener("holdings-revalued", function () { return onRevalued(); });
+  // System Daily Trading registers its own scan while it is open (it draws what it fetches)
+  var pageScan = null;
+  function setPageScan(fn) { pageScan = typeof fn === "function" ? fn : null; }
+  // app-navigation.js calls this after a full Load Latest Data ("portfolio-data-loaded"), on any page
+  function onDataLoaded() {
+    if (pageScan) { try { return Promise.resolve(pageScan()); } catch (e) { return Promise.resolve(null); } }
+    return backgroundScan();
+  }
+
+  var SystemTradingStore = {
+    VERSION: VERSION, KEYS: KEYS, ALERTS_EVENT: ALERTS_EVENT, MAX_TICKERS: MAX_TICKERS, NAME_MAX: NAME_MAX,
+    get DEFAULT_TICKERS() { return defaultTickers(); },
+    parseCapital: parseCapital, parseWeight: parseWeight, parseCap: parseCap, parseTicker: parseTicker,
+    cleanConfig: cleanConfig, loadConfig: loadConfig, saveConfig: saveConfig, cleanHoldings: cleanHoldings, toggleHolding: toggleHolding,
+    tickersIn: tickersIn, watchlistOf: watchlistOf, GradeOps: GradeOps, TickerOps: TickerOps,
+    fetchSeries: fetchSeries, saveScan: saveScan, loadScan: loadScan,
+    readPm: readPm, savePm: savePm, loadPm: loadPm, heldOf: heldOf,
+    storedFx: storedFx, loadFx: loadFx, scanDue: scanDue, clearDue: clearDue, onRevalued: onRevalued,
+    readAlerts: readAlerts, writeAlerts: writeAlerts,
+    backgroundScan: backgroundScan, setPageScan: setPageScan, onDataLoaded: onDataLoaded
+  };
+  if (typeof window !== "undefined") window.SystemTradingStore = SystemTradingStore;
+  if (typeof module !== "undefined" && module.exports) module.exports = SystemTradingStore;
+})(typeof window !== "undefined" ? window : this);

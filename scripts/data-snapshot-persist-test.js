@@ -298,6 +298,67 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   t("mission-control-page.js listens for portfolio-data-snapshot-persist-failed", /portfolio-data-snapshot-persist-failed/.test(MC));
   t("no advisory wording added in the warning", !/ควรซื้อ|ควรขาย|น่าซื้อ|น่าขาย|น่าเข้า|แนะนำซื้อ|จุดเข้า|ตัดขาดทุน/.test(WARN));
 
+  // ============================================================ 9 · รอบหก: Load Latest Data บอกต่อ (System Daily Trading สแกนตาม)
+  // ผู้ใช้ 2026-12-17: "จะมีการดึงข้อมูลใหม่ก็ต่อเมื่อ กด 'Load Latest Data' หรือ … กด 'Refresh / Scan Signals' เท่านั้นพอ"
+  console.log("== 9 · Load Latest Data → portfolio-data-loaded (System Daily Trading follows it) ==");
+  function loadedCount(ev) { return ev.list.filter(function (e) { return e.type === "portfolio-data-loaded"; }).length; }
+  var b9 = bootSnapshot(mkStorage(3000000, Object.assign({}, USER)));
+  await b9.api.loadLatestData();
+  var types9 = evTypes(b9.ev);
+  t("data-snapshot.js: a full load announces itself once — after the snapshot is written (portfolio-data-snapshot first)", loadedCount(b9.ev) === 1 && types9.indexOf("portfolio-data-loaded") > types9.lastIndexOf("portfolio-data-snapshot"), types9);
+  await b9.api.retryFailed();
+  t("…a retry of the failed ones does not (nothing new to scan for)", loadedCount(b9.ev) === 1, evTypes(b9.ev));
+  var n9 = bootNav();
+  await n9.win.PortfolioDataSnapshot.loadLatestData();
+  t("app-navigation.js fallback loader: the same — once after a full load", loadedCount(n9.ev) === 1, evTypes(n9.ev));
+  await n9.win.PortfolioDataSnapshot.retryFailed();
+  t("…and not after a retry", loadedCount(n9.ev) === 1);
+  // the menu runs System Daily Trading's scan after it: its scripts in order, then SystemTradingStore.onDataLoaded()
+  var NAVSRC = read("app-navigation.js");
+  function sdtScripts(win) { return win.document.head.children.filter(function (c) { return c.tagName === "SCRIPT" && /\/(technical-indicators|system-trading-[a-z]+|foreign-sleeve)\.js\?/.test(c.src || ""); }).map(function (c) { return c.src; }); }
+  var heads = sdtScripts(n9.win);
+  t("…and on that event the menu starts fetching System Daily Trading's scripts — the first of five, in order (each waits for the one before)",
+    heads.length === 1 && /^\/technical-indicators\.js\?v=/.test(heads[0]) && /\["SystemTradingStore", "\/system-trading-store\.js\?v=[\w-]+"\]/.test(NAVSRC), heads);
+  // independent review, round six: the background scan dies with its page when the user clicks on before it finishes —
+  // the mark is what is left of the request (System Daily Trading scans on opening when its kept scan is older)
+  var due9 = (function () { try { return JSON.parse(n9.ls.getItem("sdtScanDue_v1") || "null"); } catch (e) { return null; } })();
+  t("…and at once, before any of those scripts has loaded, it marks the scan as asked for (sdtScanDue_v1 { at: now })",
+    !!due9 && typeof due9.at === "number" && Math.abs(due9.at - Date.now()) < 60000, due9);
+  var n9b = bootNav(), ran = 0;
+  ["AITechnicalIndicators", "SystemTrading", "ForeignSleeve", "SystemTradingPM"].forEach(function (g) { n9b.win[g] = {}; });
+  n9b.win.SystemTradingStore = { onDataLoaded: function () { ran++; return Promise.resolve("scanned"); } };
+  n9b.win.dispatchEvent(new CustomEventShim("portfolio-data-loaded"));
+  n9b.win.dispatchEvent(new CustomEventShim("portfolio-data-loaded"));   // a second one while the first runs: joined
+  await new Promise(function (r) { setTimeout(r, 0); });
+  t("scripts already there (System Daily Trading's own page) → nothing fetched again, onDataLoaded runs once", ran === 1 && sdtScripts(n9b.win).length === 0, [ran, sdtScripts(n9b.win)]);
+  n9b.win.dispatchEvent(new CustomEventShim("portfolio-data-loaded"));
+  await new Promise(function (r) { setTimeout(r, 0); });
+  t("…the next Load Latest Data runs it again", ran === 2, ran);
+
+  console.log("== 10 · the menu counts System Daily Trading's alerts (round six) ==");
+  var NOWMS = Date.now();
+  function alertsJson(list) { return JSON.stringify({ v: 1, items: list }); }
+  var A1 = { ticker: "META", kind: "SELL", grade: "A", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 864e5, unconfirmed: false };
+  var A2 = { ticker: "SHOP", kind: "BUY", grade: "A", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 2 * 864e5, unconfirmed: false };
+  var GONE = { ticker: "NVDA", kind: "BUY", grade: "C", since: "2026-12-08", last: "2026-12-10", bars: 3, expiresAt: NOWMS - 1000, unconfirmed: false };
+  var link = mkFakeEl("a"), badge = mkFakeEl("span");
+  badge.parentNode = link; link.setAttribute("title", "System Daily Trading");
+  var n10 = bootNav({ mcSdtBadge: badge }, function (ls) { ls.setItem("sdtAlerts_v1", alertsJson([A1, A2, GONE])); });
+  t("on load: the alerts still running are counted (2 — the one that ended is not) · the item's title and aria-label say what the number is · no ฿ in either",
+    badge.textContent === "2" && badge.hidden === false && link.getAttribute("title") === "System Daily Trading — สัญญาณใหม่ที่ต้องลงมือ 2 รายการ" && link.getAttribute("aria-label") === link.getAttribute("title") && link.getAttribute("title").indexOf("฿") < 0,
+    [badge.textContent, badge.hidden, link.attributes]);
+  n10.ls.setItem("sdtAlerts_v1", alertsJson([A2]));
+  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed", { detail: { count: 1 } }));
+  t("sdt-alerts-changed → redrawn: 1", badge.textContent === "1" && badge.hidden === false);
+  n10.ls.setItem("sdtAlerts_v1", alertsJson([]));
+  n10.win.dispatchEvent({ type: "storage", key: "sdtAlerts_v1" });
+  t("another tab cleared them (storage event) → hidden, no number, back to the plain title, no aria-label", badge.textContent === "" && badge.hidden === true && link.getAttribute("title") === "System Daily Trading" && link.getAttribute("aria-label") === null);
+  n10.ls.setItem("sdtAlerts_v1", "{oops");
+  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
+  t("broken storage text → no number, no throw", badge.hidden === true);
+  t("the menu item carries the badge element (and only that item)", /const badge = it\.p === SDT_PATH \? `<span class="mc-nav-badge" id="mcSdtBadge" aria-hidden="true" hidden><\/span>`/.test(NAVSRC) && (NAVSRC.match(/id="mcSdtBadge"/g) || []).length === 1);
+  t("the badge is wired on both shells (built here · Home's hardcoded one)", (NAVSRC.match(/wireSdtBadge\(\);/g) || []).length === 2);
+
   finish();
 })().catch(function (e) { fail++; console.error("  ✗ crashed: " + (e && e.stack || e)); finish(); });
 
@@ -316,11 +377,14 @@ function mkFakeEl(tag) {
   Object.defineProperty(el, "firstElementChild", { get: function () { return this.children[0] || null; } });
   return el;
 }
-function bootNav() {
+// extra = more elements by id (round six: the menu's #mcSdtBadge) · pre(ls) = what is in storage before the shell runs
+function bootNav(extra, pre) {
   var ls = mkStorage(200000, Object.assign({}, USER));
   ls.setItem(STORAGE_KEY, JSON.stringify(snap("snapshot-OLD-0311", 30000)));
+  if (pre) pre(ls);
   var byId = {};
   ["appDataLoadedAt", "appDataFreshness", "appDataCounts", "appRetryFailedButton", "appLoadDataButton"].forEach(function (id) { byId[id] = mkFakeEl(); byId[id].id = id; });
+  Object.keys(extra || {}).forEach(function (id) { byId[id] = extra[id]; byId[id].id = id; });
   var ev = mkEvents();
   var doc = {
     readyState: "complete",

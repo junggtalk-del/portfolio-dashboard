@@ -8,7 +8,12 @@
    the note say it in words, a condition shows ✓ ✗ — .
    sdt-5: the signals block leads the results (one large item per stock to trade) · the holdings sit in their own card,
    read from AI Portfolio Manager (chips that are text) or typed by hand (toggles) · a held stock that was not judged
-   and the holdings outside the watchlist are dimmed. */
+   and the holdings outside the watchlist are dimmed.
+   sdt-6: money is baht · each grade has a target weight and an OK band — a HOLD above its band is marked with a wider
+   edge in HOLD's own blue (it is told, never ordered: no action colour) · the capital field sits in the holdings card.
+   sdt-7 (round six): an alert banner at the very top for the signals in their first 3 trading days (a white ring, the
+   count in the menu badge's red, each alert in its action's colour) · the summary cards show NOW with an "after today's
+   signals" line · an empty state when nothing is kept yet · stocks can be added to and removed from the watchlist. */
 .sdt-page {
   --sdt-sell: #ff5c7a; --sdt-buy: #34d399; --sdt-hold: #60a5fa; --sdt-watch: #a8b3c7; --sdt-cash: #facc15; --sdt-reduce: #fb923c;
   --sdt-sell-bg: rgba(255, 70, 110, 0.16); --sdt-buy-bg: rgba(16, 196, 128, 0.15); --sdt-hold-bg: rgba(96, 165, 250, 0.13);
@@ -16,14 +21,17 @@
   --sdt-up: #6df2bd; --sdt-dn: #ff9db0; --sdt-warn: #ffd98a;
   --sdt-chip: rgba(255, 255, 255, 0.08); --sdt-chip-line: rgba(255, 255, 255, 0.18); --sdt-on-bg: #f5f5fa; --sdt-on-ink: #14182b;
   --sdt-focus: #8ab4ff;
+  --sdt-alert: #ef4444; --sdt-alert-ring: rgba(255, 255, 255, 0.78);   /* round six: the alert's red (= the menu badge) and its ring */
   max-width: 1180px; margin: 0 auto; padding: 8px 16px 48px; font-family: "Inter", "Noto Sans Thai", system-ui, sans-serif;
 }
 .sdt-card { padding: 16px 18px; margin: 0 0 14px; }
 
-/* ---- config bar */
+/* ---- config bar (sdt-6: the scan button and the EOD line — the capital moved to the holdings card) */
 .sdt-config-top { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: flex-end; justify-content: space-between; }
 .sdt-field { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: var(--gc-ink-2); min-width: min(100%, 240px); }
 .sdt-field .gc-field { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* the capital typed by hand, in baht: a field of its own width at the top of the holdings card, not stretched across it */
+.sdt-cap-f { max-width: 320px; justify-self: start; }
 .sdt-scan { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .sdt-asof { font-size: 13px; color: var(--gc-ink-2); }
 .sdt-asof b { color: var(--gc-ink); font-variant-numeric: tabular-nums; }
@@ -44,14 +52,16 @@
 .sdt-tk-pm[data-held="true"] { background: var(--sdt-on-bg); color: var(--sdt-on-ink); border-color: var(--sdt-on-bg); font-weight: 700; }
 .sdt-tk-pm[data-held="true"]::before { content: "✓"; }
 .sdt-tk-w { font-weight: 800; font-variant-numeric: tabular-nums; }
-.sdt-pm-src, .sdt-pm-base, .sdt-pm-none, .sdt-pm-wait, .sdt-pm-out, .sdt-pm-cash { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--gc-ink-2); }
+.sdt-pm-src, .sdt-pm-base, .sdt-pm-none, .sdt-pm-wait, .sdt-pm-out, .sdt-pm-cash, .sdt-pm-val { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--gc-ink-2); }
 .sdt-pm-src a { color: var(--gc-ink); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
-.sdt-pm-out b, .sdt-pm-cash b { color: var(--gc-ink); font-variant-numeric: tabular-nums; }
+.sdt-pm-out b, .sdt-pm-cash b, .sdt-pm-val b { color: var(--gc-ink); font-variant-numeric: tabular-nums; }
+.sdt-pm-val b { font-size: 15px; }   /* the Portfolio Value every amount on the page is sized from */
 .sdt-pm-none, .sdt-pm-wait { font-size: 13px; font-weight: 600; color: var(--gc-ink); }
 .sdt-holdings .sdt-warn { margin: 0; line-height: 1.6; }
 .sdt-h { margin: 0; font-size: 14px; font-weight: 700; color: var(--gc-ink); }
 .sdt-h span { font-weight: 400; font-size: 12.5px; color: var(--gc-ink-2); margin-left: 8px; }
-.sdt-grade { display: grid; grid-template-columns: minmax(150px, 190px) 1fr; gap: 6px 12px; align-items: center; }
+/* the heading carries the target and the OK band now ("Grade A · เป้า 15% ต่อตัว · ช่วงโอเค 10–15%"): room for it on one line */
+.sdt-grade { display: grid; grid-template-columns: minmax(170px, 270px) 1fr; gap: 6px 12px; align-items: center; }
 @media (max-width: 640px) { .sdt-grade { grid-template-columns: 1fr; } }
 .sdt-grade-t { font-size: 12.5px; color: var(--gc-ink-2); }
 .sdt-tks { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -66,7 +76,7 @@
 .sdt-h-help { margin: -4px 0 0; font-size: 12.5px; color: var(--gc-ink-2); }
 .sdt-grade-t b { color: var(--gc-ink); font-weight: 700; }
 .sdt-grade-none { font-size: 12.5px; color: var(--gc-ink-2); }
-/* a held stock's own weight: the field sits right beside its toggle · blank shows the grade cap, dimmer than a typed number */
+/* a held stock's own weight: the field sits right beside its toggle · blank shows the grade's target, dimmer than a typed number */
 .sdt-hold-item { display: inline-flex; align-items: center; gap: 4px; }
 .sdt-wl { display: inline-flex; align-items: center; gap: 3px; font-size: 12.5px; color: var(--gc-ink-2); }
 .sdt-wl[hidden] { display: none; }
@@ -74,7 +84,7 @@
 .sdt-w::placeholder { font-weight: 400; color: var(--gc-ink-3); }
 .sdt-w[aria-invalid="true"] { border-color: var(--sdt-sell); box-shadow: 0 0 0 1px var(--sdt-sell); }
 
-/* ---- editor: grades (priority order · name · cap) and each stock's grade */
+/* ---- editor: grades (priority order · name · target weight · OK band) and each stock's grade */
 .sdt-editor { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--gc-line); }
 .sdt-editor > summary { cursor: pointer; font-size: 14px; font-weight: 700; color: var(--gc-ink); }
 .sdt-editor > summary:focus-visible { outline: 2px solid var(--sdt-focus); outline-offset: 2px; }
@@ -85,14 +95,26 @@
 .sdt-ed-move { display: inline-flex; gap: 4px; }
 .sdt-ed-f { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--gc-ink-2); }
 .sdt-ed-f .gc-field { width: 116px; font-size: 14px; font-weight: 700; }
+/* three numbers a grade now (target · band low · band high): narrower than the name, so a grade still fits one line on a desktop */
+.sdt-ed-f .sdt-g-cap, .sdt-ed-f .sdt-g-min, .sdt-ed-f .sdt-g-max { width: 96px; text-align: right; font-variant-numeric: tabular-nums; }
 .sdt-ed-n { min-width: 44px; padding-bottom: 9px; font-size: 12.5px; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }
 .sdt-ed-btn { min-width: 36px; padding: 8px 12px; }
 .sdt-ed-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .sdt-ed-actions .sdt-ed-btn { white-space: normal; text-align: left; }
 .sdt-ed-msg { margin: 8px 0 0; min-height: 18px; font-size: 12.5px; color: var(--sdt-warn); }
-.sdt-ed-stocks { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px 14px; }
+.sdt-ed-stocks { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 14px; }
 .sdt-ed-stock { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; color: var(--gc-ink); }
 .sdt-ed-stock select { width: 78px; padding: 6px 8px; }
+/* round six: the stocks watched can be added and removed — a × beside each (the last one cannot go) and a row to add one */
+.sdt-ed-item { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sdt-ed-item .sdt-ed-stock { flex: 1 1 auto; min-width: 0; }
+.sdt-t-del { min-width: 36px; min-height: 36px; padding: 4px 10px; font-size: 16px; line-height: 1; }
+.sdt-t-del:disabled { opacity: 0.4; cursor: not-allowed; }
+.sdt-ed-addt { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin-top: 12px; padding: 10px 12px; border-radius: 14px; background: var(--sdt-chip); border: 1px dashed var(--sdt-chip-line); }
+.sdt-t-new { text-transform: uppercase; letter-spacing: 0.02em; }
+.sdt-t-new::placeholder { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--gc-ink-3); }
+.sdt-ed-f .sdt-t-new { width: 132px; }
+.sdt-ed-f .sdt-t-grade { width: 96px; }
 
 /* ---- signals (sdt-5): what there is to trade today — the first thing in the results, and the loudest thing on the page.
    One item per stock: the action's badge, the ticker large, what to trade in plain ink, then why. An item wears its
@@ -121,11 +143,15 @@
    the outline is dashed, and the item says so in words */
 .sdt-sig.sdt-sig-unc { border-style: dashed; box-shadow: inset 5px 0 0 var(--sdt-warn); }
 .sdt-sig-flag { padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; color: var(--sdt-warn); box-shadow: inset 0 0 0 1px var(--sdt-warn); }
-/* nothing on a side · passing but no cash left · held but not judged: named quietly — none of them is something to trade */
-.sdt-sig-none, .sdt-sig-wait, .sdt-sig-unj, .sdt-sig-calm { margin: 0; font-size: 13px; line-height: 1.6; color: var(--gc-ink-2); }
-.sdt-sig-wait b, .sdt-sig-unj b { color: var(--gc-ink); }
+/* round six: a signal still in its first 3 trading days (the one the banner up top links to) — a bright ring and a ใหม่ chip */
+.sdt-sig.sdt-sig-isnew { outline: 2px solid var(--sdt-alert-ring); outline-offset: 1px; }
+.sdt-sig-new { padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: var(--sdt-alert); color: #fff; }
+/* nothing on a side · passing but no cash left · held but not judged · held above its OK band (told, no sell signal):
+   named quietly — none of them is something to trade */
+.sdt-sig-none, .sdt-sig-wait, .sdt-sig-unj, .sdt-sig-above, .sdt-sig-calm { margin: 0; font-size: 13px; line-height: 1.6; color: var(--gc-ink-2); }
+.sdt-sig-wait b, .sdt-sig-unj b, .sdt-sig-above b { color: var(--gc-ink); }
 .sdt-sig-calm b { font-size: 17px; font-weight: 800; color: var(--gc-ink); }
-/* with AI Portfolio Manager's weights: what the money in the block stands on (this page's Total Capital) */
+/* what the money in the block stands on (PM's Portfolio Value or the typed capital) and the USD/THB rate behind the share counts */
 .sdt-sig-cap { margin: 0; font-size: 12px; line-height: 1.6; color: var(--gc-ink-3); }
 @media (max-width: 480px) { .sdt-signals { padding: 16px 14px 16px; } .sdt-sig-h { font-size: 18px; } .sdt-sig-tk { font-size: 24px; } }
 
@@ -133,8 +159,13 @@
 .sdt-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; margin: 0 0 14px; }
 .sdt-sum { gap: 4px; padding: 14px 16px; }
 .sdt-sum-t { font-size: 12.5px; font-weight: 600; color: var(--gc-ink-2); }
-.sdt-sum-usd { font-size: 15px; font-weight: 600; color: var(--gc-ink); font-variant-numeric: tabular-nums; }
+.sdt-sum-amt { font-size: 15px; font-weight: 600; color: var(--gc-ink); font-variant-numeric: tabular-nums; }   /* the card's amount, in baht */
 .sdt-sum-out { font-size: 12px; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }   /* held in AI Portfolio Manager, outside the watchlist */
+/* round six: the big number is NOW (AI Portfolio Manager's own figures in PM mode) — where the number comes from, then
+   where it goes once today's signals are carried out, both as quiet lines under it */
+.sdt-sum-src { font-size: 12px; color: var(--gc-ink-2); }
+.sdt-sum-after { margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--gc-line); font-size: 12px; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }
+.sdt-sum-after b { color: var(--gc-ink); font-weight: 700; }
 .sdt-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }
 .sdt-count { display: grid; gap: 2px; }
 .sdt-count span { font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
@@ -156,8 +187,9 @@
 .sdt-t-buy { background: var(--sdt-buy-bg); box-shadow: inset 3px 0 0 var(--sdt-buy); }
 .sdt-t-wait { box-shadow: inset 3px 0 0 var(--sdt-cash); }
 .sdt-t-reduce { background: var(--sdt-reduce-bg); box-shadow: inset 3px 0 0 var(--sdt-reduce); }
-.sdt-t-reduce.sdt-t-done { background: var(--sdt-reduce-bg-done); box-shadow: inset 0 0 0 1px var(--sdt-reduce); }   /* at or below half the cap: nothing more to sell */
+.sdt-t-reduce.sdt-t-done { background: var(--sdt-reduce-bg-done); box-shadow: inset 0 0 0 1px var(--sdt-reduce); }   /* at or below half the target: nothing more to sell */
 .sdt-t-hold.sdt-t-topup { box-shadow: inset 3px 0 0 var(--sdt-buy); }                                             /* HOLD, with more to buy */
+.sdt-t-hold.sdt-t-above { padding-left: 17px; box-shadow: inset 7px 0 0 var(--sdt-hold); }                         /* HOLD, heavier than its OK band: a wider edge, still HOLD's blue */
 .sdt-t-hold .sdt-tile-s { color: var(--sdt-hold); } .sdt-t-sell .sdt-tile-s { color: var(--sdt-sell); } .sdt-t-buy .sdt-tile-s { color: var(--sdt-buy); } .sdt-t-wait .sdt-tile-s { color: var(--sdt-cash); }
 .sdt-t-reduce .sdt-tile-s { color: var(--sdt-reduce); }
 .sdt-tile .sdt-tile-why { color: var(--gc-ink-2); font-weight: 500; }   /* why a held stock could not be fully judged: plain ink, not the action's colour */
@@ -188,7 +220,9 @@
 .sdt-row.sdt-hold > td:first-child { box-shadow: inset 3px 0 0 var(--sdt-hold); }
 .sdt-row.sdt-reduce > td { background: var(--sdt-reduce-bg); }
 .sdt-row.sdt-reduce > td:first-child { box-shadow: inset 3px 0 0 var(--sdt-reduce); }
-/* a REDUCE 50% that already weighs no more than half its cap: the signal stands, nothing is left to do — lighter tint, outlined badge */
+/* a HOLD heavier than its grade's OK band: still a HOLD and still blue — a wider edge says "more than the band", the note says the rest */
+.sdt-row.sdt-hold.sdt-above > td:first-child { box-shadow: inset 7px 0 0 var(--sdt-hold); }
+/* a REDUCE 50% that already weighs no more than half its target: the signal stands, nothing is left to do — lighter tint, outlined badge */
 .sdt-row.sdt-reduce.sdt-done > td { background: var(--sdt-reduce-bg-done); }
 .sdt-row.sdt-done .sdt-b-reduce { background: transparent; color: var(--sdt-reduce); box-shadow: inset 0 0 0 1px var(--sdt-reduce); }
 /* a HOLD that is topped back up: HOLD's row, BUY's edge, and a green ring on the badge */
@@ -234,6 +268,42 @@
 .sdt-page .mc-empty.gc-card strong { color: var(--gc-ink); }
 .sdt-err { text-align: center; align-items: center; gap: 8px; }
 .sdt-err p { margin: 0; font-size: 13px; color: var(--gc-ink-2); }
+/* round six: nothing kept in this browser yet — the page does not fetch by itself, so it says how to get a first scan */
+.sdt-empty { text-align: center; align-items: center; gap: 8px; }
+.sdt-empty strong { color: var(--gc-ink); }
+.sdt-empty p { margin: 0; max-width: 560px; font-size: 13px; line-height: 1.6; color: var(--gc-ink-2); }
+
+/* ---- round six: the alert banner — signals that ask for a trade, in the first 3 trading days of their signal. The
+   loudest thing on the page: at the very top, its own bright ring, the count in a red pill (the menu's badge says the
+   same count in the same red), the ticker large. Each alert wears its action's colour, as in the signals block, and
+   says the action and its day in words. The dot pulses — except where reduced motion is asked for. */
+.sdt-alert { gap: 12px; padding: 16px 18px 18px; outline: 2px solid var(--sdt-alert-ring); outline-offset: -2px; }
+.sdt-alert-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.sdt-alert-dot { flex: 0 0 auto; width: 12px; height: 12px; border-radius: 50%; background: var(--sdt-alert); animation: sdt-alert-pulse 1.6s ease-out infinite; }
+@keyframes sdt-alert-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.65); }
+  70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
+.sdt-alert-h { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.01em; color: var(--gc-ink); }
+.sdt-alert-h b { display: inline-block; min-width: 28px; margin-left: 4px; padding: 0 9px; border-radius: 999px; text-align: center; background: var(--sdt-alert); color: #fff; font-variant-numeric: tabular-nums; }
+.sdt-alert-sub { font-size: 12.5px; color: var(--gc-ink-2); }
+.sdt-alert-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 10px; }
+.sdt-alert-item { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 4px 10px; padding: 12px 14px 13px 18px; border-radius: 16px;
+  background: var(--sdt-chip); border: 1px solid var(--sdt-chip-line); box-shadow: inset 5px 0 0 var(--sdt-watch); color: var(--gc-ink); text-decoration: none; }
+.sdt-alert-item:hover { border-color: var(--gc-ink); }
+.sdt-alert-item:focus-visible { outline: 2px solid var(--sdt-focus); outline-offset: 2px; }
+.sdt-alert-item .sdt-badge { padding: 4px 12px; font-size: 12.5px; }
+.sdt-alert-tk { font-size: 30px; font-weight: 800; line-height: 1.1; letter-spacing: -0.02em; color: var(--gc-ink); }
+.sdt-alert-g { font-size: 12px; font-weight: 600; color: var(--gc-ink-2); }
+.sdt-alert-day { flex-basis: 100%; font-size: 13px; font-weight: 700; color: var(--gc-ink); }
+.sdt-alert-since { flex-basis: 100%; font-size: 12px; color: var(--gc-ink-2); }
+.sdt-al-sell { background: var(--sdt-sell-bg); border-color: rgba(255, 92, 122, 0.55); box-shadow: inset 5px 0 0 var(--sdt-sell); }
+.sdt-al-reduce { background: var(--sdt-reduce-bg); border-color: rgba(251, 146, 60, 0.55); box-shadow: inset 5px 0 0 var(--sdt-reduce); }
+.sdt-al-buy { background: var(--sdt-buy-bg); border-color: rgba(52, 211, 153, 0.55); box-shadow: inset 5px 0 0 var(--sdt-buy); }
+.sdt-al-topup { background: var(--sdt-hold-bg); border-color: rgba(52, 211, 153, 0.55); box-shadow: inset 5px 0 0 var(--sdt-buy); }
+@media (prefers-reduced-motion: reduce) { .sdt-alert-dot { animation: none; } }
+@media (max-width: 480px) { .sdt-alert { padding: 14px 14px 16px; } .sdt-alert-h { font-size: 18px; } .sdt-alert-tk { font-size: 26px; } }
 
 /* the cards stay dark glass in the light theme too — only the focus ring needs the theme's stronger blue */
 html[data-theme="light"] .sdt-page { --sdt-focus: #2563eb; }

@@ -1,0 +1,287 @@
+// System Daily Trading — what is kept between visits, and the scan Load Latest Data runs from any page
+//   node scripts/system-trading-store-test.js        (public/system-trading-store.js · window.SystemTradingStore)
+// Spec: docs/superpowers/specs/2026-12-16-system-daily-trading-design.md ("Sixth round"). The user, 2026-12-17:
+//   · "ไม่ต้อง load ดึงค่าทุกครั้งที่เข้ามาให้จำค่าเดิมเอาไว้ จะมีการดึงข้อมูลใหม่ก็ต่อเมื่อ กด 'Load Latest Data' หรือ … 'Refresh / Scan Signals'"
+//     + answer: Load Latest Data from ANY page rescans in the background and keeps the result
+//   · "ให้มีการ alert เมื่อครบทุกเงื่อนไข … ค้างไว้ 3 วันแรก" + answer: banner on the page + a count on its menu item
+//   · "ให้สามารถเพิ่มหรือลดหุ้นที่จะ monitor ได้ด้วย"
+// What must stay true:
+//   · the config (sdtConfig_v2) carries the tickers watched — the 19 of Model 7C unless the user changed them · a ticker
+//     added is checked (US symbol shape, not twice, GOOGL = GOOG, SGOV is cash, at most 40) · one always stays
+//   · a scan is kept whole in IndexedDB (BigCache sdt_scan_v1) · AI Portfolio Manager's last good read too (sdt_pm_v1)
+//   · alerts live in localStorage sdtAlerts_v1 (small · the menu reads it on every page) · a change says so once
+//     ("sdt-alerts-changed") · expired ones are not counted
+//   · Load Latest Data: the page's own scan when System Daily Trading is open, else a background scan that keeps the
+//     result and the alerts · a scan that got no price at all keeps the previous one
+//   · AI Portfolio Manager is only READ (GET) · nothing of the user's goes to the exchange-rate site
+// Real engine, real ForeignSleeve + PM module in a vm; synthetic prices; fetch / localStorage / BigCache are stubs.
+"use strict";
+var fs = require("fs"), path = require("path"), vm = require("vm");
+var PUB = path.join(__dirname, "..", "public");
+var pass = 0, fail = 0;
+function t(name, cond, extra) {
+  if (cond) { pass++; console.log("  PASS  " + name); }
+  else { fail++; console.log("  FAIL  " + name + (extra != null ? " — " + (typeof extra === "string" ? extra : JSON.stringify(extra)).slice(0, 500) : "")); }
+}
+function read(f) { return fs.readFileSync(path.join(PUB, f), "utf8"); }
+if (!fs.existsSync(path.join(PUB, "system-trading-store.js"))) {
+  t("public/system-trading-store.js exists", false, "module missing");
+  console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
+  process.exit(1);
+}
+
+// ---- fixtures
+var ALL = ["SPCX", "PLTR", "META", "SHOP", "AMZN", "LLY", "DDOG", "MSFT", "GOOG", "ASML", "AVGO", "TSLA", "AMD", "HOOD", "RBLX", "INTC", "VRT", "NVDA", "CBRS"];
+var FRI = "2026-12-11", SAT_ISO = "2026-12-12T05:00:00.000Z";
+function chain(start, parts) { var out = [], p = start; parts.forEach(function (s) { for (var i = 0; i < s[0]; i++) { p += s[1]; out.push(Math.round(p * 100) / 100); } }); return out; }
+function wbars(closes, last) {
+  var out = [], d = Date.parse(last + "T00:00:00Z");
+  for (var i = closes.length - 1; i >= 0; i--) {
+    while (new Date(d).getUTCDay() === 0 || new Date(d).getUTCDay() === 6) d -= 864e5;
+    out.unshift({ date: new Date(d).toISOString().slice(0, 10), close: closes[i] });
+    d -= 864e5;
+  }
+  return out;
+}
+var DOWN = function () { return wbars(chain(500, [[288, -1]]), FRI); };
+var JUMP1 = function () { return wbars(chain(500, [[286, -1], [1, 150]]), FRI); };     // meets all three on Friday's close only → BUY, day 1
+var DROP2 = function () { return wbars(chain(100, [[286, 1], [2, -110]]), FRI); };     // under SMA 200 on Thu + Fri → SELL, day 2
+function demo(tk) { return tk === "SHOP" ? JUMP1() : tk === "META" ? DROP2() : tk === "CBRS" ? undefined : DOWN(); }
+// AI Portfolio Manager: META held · cash entered on that page
+var PM_ROWS = [{ canonicalSymbol: "META", isHolding: true, marketValue: 1000000, assetName: "Meta", assetType: "stock" }, { canonicalSymbol: "QQQM", isHolding: true, marketValue: 3000000, assetType: "etf" }];
+var PM_DOC = { data: { currentQuarter: "2026-Q4", quarters: { "2026-Q4": { assets: [{ type: "foreign-stock", manualValue: 5000000 }] } }, foreignSleeve: { cash: 1000000 } } };
+
+function env(o) {
+  o = o || {};
+  var store = {}, big = {}, events = [], calls = [], pmCalls = [], pmOpts = [], fxCalls = [], fxOpts = [], clock = { now: o.now || SAT_ISO }, listeners = {};
+  Object.keys(o.local || {}).forEach(function (k) { store[k] = typeof o.local[k] === "string" ? o.local[k] : JSON.stringify(o.local[k]); });
+  Object.keys(o.big || {}).forEach(function (k) { big[k] = o.big[k]; });
+  var D = function (a) { return arguments.length ? new Date(a) : new Date(clock.now); };
+  D.now = function () { return Date.parse(clock.now); }; D.parse = Date.parse; D.UTC = Date.UTC; D.prototype = Date.prototype;
+  var ctx = { console: console, setTimeout: setTimeout, clearTimeout: clearTimeout, JSON: JSON, Math: Math, Object: Object, Array: Array, Promise: Promise, String: String, Number: Number, Boolean: Boolean,
+    isFinite: isFinite, RegExp: RegExp, Error: Error, TypeError: TypeError, Intl: Intl, Date: D,
+    CustomEvent: function (type, init) { this.type = type; this.detail = init && init.detail; },
+    dispatchEvent: function (e) { events.push(e.type); return true; },
+    addEventListener: function (type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    localStorage: o.noStorage ? { getItem: function () { throw new Error("blocked"); }, setItem: function () { throw new Error("blocked"); } }
+      : { getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; }, setItem: function (k, v) { store[k] = String(v); }, removeItem: function (k) { delete store[k]; } },
+    fetch: function (url, opts) {
+      url = String(url);
+      if (url.indexOf("frankfurter") >= 0) {
+        fxCalls.push(url); fxOpts.push(opts);
+        var fa = typeof o.fx === "function" ? o.fx() : o.fx;
+        if (fa === "throw") return Promise.reject(new TypeError("Failed to fetch"));
+        if (fa === "hang") return new Promise(function () {});   // never answers
+        return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ amount: 1, base: "USD", date: "2026-12-11", rates: { THB: fa === undefined ? 34 : fa } }); } });
+      }
+      if (url.indexOf("/api/portfolio") === 0) {
+        var which = url.indexOf("/api/portfolio-holdings") === 0 ? "holdings" : "portfolio";
+        pmCalls.push(url); pmOpts.push(opts);
+        var a = typeof o.pm === "function" ? o.pm(which) : o.pm;
+        if (a === "throw") return Promise.reject(new TypeError("Failed to fetch"));
+        if (typeof a === "number") return Promise.resolve({ ok: false, status: a, json: function () { return Promise.resolve({}); } });
+        var body = a ? (which === "holdings" ? { data: a.holdings } : a.portfolio) : (which === "holdings" ? { data: [] } : { data: null });
+        return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(body); } });
+      }
+      calls.push(url);
+      var m = /symbol=([^&]+)/.exec(url), tk = m ? decodeURIComponent(m[1]) : "";
+      var b = (o.series || demo)(tk);
+      if (b === undefined) return Promise.resolve({ ok: false, status: 502, json: function () { return Promise.resolve({ bars: [] }); } });
+      return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ symbol: tk, bars: b, sourceType: o.cached ? "SERVER_CACHED_DATA" : "LIVE_MARKET_DATA", fetchedAt: o.fetchedAt || clock.now }); } });
+    } };
+  if (!o.noBigCache) ctx.BigCache = {
+    get: function (k) { return Promise.resolve(Object.prototype.hasOwnProperty.call(big, k) ? JSON.parse(JSON.stringify(big[k])) : null); },
+    set: function (k, v) { big[k] = JSON.parse(JSON.stringify(v)); return Promise.resolve(true); }
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  ["technical-indicators.js", "system-trading-engine.js", "foreign-sleeve.js", "system-trading-pm.js", "system-trading-store.js"].forEach(function (f) { vm.runInContext(read(f), ctx, { filename: f }); });
+  // fire(type) → what each window listener of that type returned (the store's are promises)
+  function fire(type) { return (listeners[type] || []).map(function (fn) { return fn({ type: type }); }); }
+  return { ctx: ctx, S: ctx.SystemTradingStore, ST: ctx.SystemTrading, store: store, big: big, events: events, calls: calls, pmCalls: pmCalls, pmOpts: pmOpts, fxCalls: fxCalls, fxOpts: fxOpts, clock: clock, fire: fire, listeners: listeners };
+}
+function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
+
+(async function () {
+  var E = env(), S = E.S;
+  console.log("== the module ==");
+  t("window.SystemTradingStore · version sdts-1 · its keys", !!S && S.VERSION === "sdts-1" && S.KEYS.config === "sdtConfig_v2" && S.KEYS.alerts === "sdtAlerts_v1" && S.KEYS.scan === "sdt_scan_v1" && S.KEYS.pm === "sdt_pm_v1" && S.KEYS.fx === "sdtFx_v1" && S.MAX_TICKERS === 40);
+
+  console.log("== the tickers watched ==");
+  var C0 = S.cleanConfig(null);
+  t("nothing stored → the 19 of Model 7C, in their order, each in its grade", JSON.stringify(C0.tickers) === JSON.stringify(ALL) && C0.gradeOf.SHOP === "A" && C0.gradeOf.AMD === "B" && C0.gradeOf.CBRS === "C", C0.tickers);
+  t("S.DEFAULT_TICKERS is that list (a copy: changing a config never changes it)", (function () { var c = S.cleanConfig(null); c.tickers.push("X"); return JSON.stringify(S.DEFAULT_TICKERS) === JSON.stringify(ALL); })());
+  var CS = S.cleanConfig({ tickers: [" crwd ", "META", "meta", "GOOGL", "GOOG", "BRK-B", "7203.T", "", 5, null, "TOOLONGTICKER1", "PLTR"], gradeOf: { CRWD: "B" } });
+  t("stored tickers are read the way they are typed: trimmed, upper-cased, once each · GOOGL is GOOG · a symbol that is not a US ticker (7203.T, too long, not text) is dropped",
+    JSON.stringify(CS.tickers) === JSON.stringify(["CRWD", "META", "GOOG", "BRK-B", "PLTR"]), CS.tickers);
+  t("…an added ticker keeps the grade stored for it (CRWD → B) · one without a stored grade goes to the last grade (BRK-B → C)", CS.gradeOf.CRWD === "B" && CS.gradeOf["BRK-B"] === "C" && CS.gradeOf.META === "A", CS.gradeOf);
+  t("an empty list, or not a list, is the 19 again", S.cleanConfig({ tickers: [] }).tickers.length === 19 && S.cleanConfig({ tickers: "META" }).tickers.length === 19 && S.cleanConfig({ tickers: ["???"] }).tickers.length === 19);
+  var many = []; for (var i = 0; i < 45; i++) many.push("T" + i);
+  t("at most 40 are kept (the first 40)", S.cleanConfig({ tickers: many }).tickers.length === 40 && S.cleanConfig({ tickers: many }).tickers[39] === "T39");
+  t("holdings typed by hand follow the list: a ticker no longer watched is not held (and its weight goes)", (function () { var c = S.cleanConfig({ tickers: ["META", "PLTR"], holdings: ["META", "SHOP"], weights: { META: 12, SHOP: 5 } }); return JSON.stringify(c.holdings) === JSON.stringify(["META"]) && JSON.stringify(c.weights) === JSON.stringify({ META: 12 }); })());
+  t("the engine's priority list follows them: grade by grade, in the list's order", JSON.stringify(S.watchlistOf(CS).map(function (w) { return w.ticker + ":" + w.grade; })) === JSON.stringify(["META:A", "PLTR:A", "CRWD:B", "GOOG:B", "BRK-B:C"]), S.watchlistOf(CS));
+  S.saveConfig(CS);
+  t("saveConfig keeps the tickers · loadConfig reads them back", JSON.stringify(JSON.parse(E.store.sdtConfig_v2).tickers) === JSON.stringify(CS.tickers) && JSON.stringify(S.loadConfig().tickers) === JSON.stringify(CS.tickers));
+
+  console.log("== adding and removing a ticker ==");
+  var T = S.TickerOps, c1 = S.cleanConfig(null);
+  var r1 = T.add(c1, " crwd ", 1);
+  t("add \" crwd \" to grade B (index 1) → CRWD, last in the list, grade B", r1.ok === true && r1.ticker === "CRWD" && c1.tickers[c1.tickers.length - 1] === "CRWD" && c1.gradeOf.CRWD === "B" && c1.tickers.length === 20, r1);
+  t("…no grade given → the last grade", (function () { var c = S.cleanConfig(null), r = T.add(c, "NET"); return r.ok && c.gradeOf.NET === "C"; })());
+  t("the same ticker twice → refused (why: already)", (function () { var r = T.add(c1, "crwd", 0); return r.ok === false && r.why === "already" && c1.tickers.length === 20; })());
+  t("GOOGL when GOOG is watched → refused as the same stock", (function () { var r = T.add(c1, "GOOGL", 0); return r.ok === false && r.why === "already"; })());
+  t("not a US ticker (\"7203.T\", \"\", \"12AB\", \"ABCDEFGHIJK\") → refused (why: format)", ["7203.T", "", "  ", "12AB", "ABCDEFGHIJK", null].every(function (x) { var r = T.add(c1, x, 0); return r.ok === false && r.why === "format"; }));
+  t("SGOV → refused: it is the system's cash (why: cash)", (function () { var r = T.add(c1, "sgov", 0); return r.ok === false && r.why === "cash"; })());
+  t("the 41st → refused (why: full)", (function () { var c = S.cleanConfig({ tickers: many.slice(0, 40) }), r = T.add(c, "ZZZ", 0); return r.ok === false && r.why === "full" && c.tickers.length === 40; })());
+  t("a grade index that does not exist → the last grade", (function () { var c = S.cleanConfig(null), r = T.add(c, "NET", 9); return r.ok && c.gradeOf.NET === "C"; })());
+  var c2 = S.cleanConfig({ source: "manual", holdings: ["META", "PLTR"], weights: { META: 12, PLTR: 9 } });
+  t("remove META → gone from the list, its grade, the hand-typed holdings and its weight", T.remove(c2, "META") === true && c2.tickers.indexOf("META") < 0 && !("META" in c2.gradeOf) && JSON.stringify(c2.holdings) === JSON.stringify(["PLTR"]) && !("META" in c2.weights) && c2.weights.PLTR === 9, c2);
+  t("…a ticker not in the list → false, nothing changes", T.remove(c2, "ZZZ") === false && c2.tickers.length === 18);
+  t("the last one stays: removing it is refused", (function () { var c = S.cleanConfig({ tickers: ["META"] }); return T.remove(c, "META") === false && c.tickers.length === 1; })());
+  t("a grade with no stock left may now be removed (GradeOps reads the list)", (function () { var c = S.cleanConfig(null); ["SPCX", "PLTR", "META", "SHOP"].forEach(function (tk) { T.remove(c, tk); }); return S.GradeOps.remove(c, 0) === true && c.grades[0].name === "B"; })());
+  t("GradeOps.reset → Model 7C again: the 19 tickers, their grades, targets and bands · a hand-typed holding of a ticker added is dropped", (function () {
+    var c = S.cleanConfig({ source: "manual", holdings: ["META"], weights: { META: 10 } }); T.add(c, "CRWD", 0); c.holdings.push("CRWD"); c.weights.CRWD = 4; T.remove(c, "PLTR");
+    S.GradeOps.reset(c);
+    return JSON.stringify(c.tickers) === JSON.stringify(ALL) && c.gradeOf.PLTR === "A" && !("CRWD" in c.gradeOf) && JSON.stringify(c.holdings) === JSON.stringify(["META"]) && !("CRWD" in c.weights) && c.grades.length === 3;
+  })());
+
+  console.log("== alerts: kept in this browser for the menu ==");
+  var A1 = [{ ticker: "SHOP", kind: "BUY", grade: "A", since: FRI, last: FRI, bars: 1, expiresAt: Date.parse("2026-12-17T00:00:00Z"), unconfirmed: false },
+    { ticker: "META", kind: "SELL", grade: "A", since: "2026-12-10", last: FRI, bars: 2, expiresAt: Date.parse("2026-12-16T00:00:00Z"), unconfirmed: false }];
+  var Ea = env();
+  t("writeAlerts keeps them and says so once (sdt-alerts-changed) → true", Ea.S.writeAlerts(A1) === true && alertsIn(Ea).items.length === 2 && Ea.events.filter(function (x) { return x === "sdt-alerts-changed"; }).length === 1, Ea.events);
+  t("…the same list again changes nothing: no second event → false", Ea.S.writeAlerts(JSON.parse(JSON.stringify(A1))) === false && Ea.events.length === 1);
+  t("readAlerts(now): the ones still running — on Saturday both, on Wednesday 16 Dec 00:00 UTC only SHOP, on Thursday none",
+    Ea.S.readAlerts(Date.parse(SAT_ISO)).length === 2 && JSON.stringify(Ea.S.readAlerts(Date.parse("2026-12-16T00:00:00Z")).map(function (a) { return a.ticker; })) === JSON.stringify(["SHOP"]) && Ea.S.readAlerts(Date.parse("2026-12-17T00:00:00Z")).length === 0);
+  t("an empty list replaces them (a later scan with nothing to do) and says so", Ea.S.writeAlerts([]) === true && alertsIn(Ea).items.length === 0 && Ea.events.length === 2);
+  t("what is kept holds nothing of the user's money: tickers, kinds, grades, dates", (function () { Ea.S.writeAlerts(A1); var s = Ea.store.sdtAlerts_v1; return !/฿|capital|allocation|weight|value/i.test(s); })());
+  var Eb = env({ noStorage: true });
+  t("storage blocked → writeAlerts false, readAlerts [] — never a throw", Eb.S.writeAlerts(A1) === false && Eb.S.readAlerts(Date.now()).length === 0);
+  var Ec = env({ local: { sdtAlerts_v1: "{nope" } });
+  t("something unreadable stored → no alerts", Ec.S.readAlerts(Date.now()).length === 0 && env({ local: { sdtAlerts_v1: { items: [{ ticker: "X" }, null, 5] } } }).S.readAlerts(Date.now()).length === 0);
+
+  console.log("== prices: one scan's worth ==");
+  var Ef = env({ cached: false });
+  var pending = Ef.S.fetchSeries(ALL);
+  var inFlight = Ef.calls.length;
+  var rec = await pending;
+  t("19 requests, 5 in flight at once · /api/ohlc?symbol=…&days=420", inFlight === 5 && Ef.calls.length === 19 && Ef.calls[0] === "/api/ohlc?symbol=SPCX&days=420", [inFlight, Ef.calls[0]]);
+  t("the record: series cleaned on arrival · failed = CBRS · scanAt = when the server fetched · ok", rec.ok === true && JSON.stringify(rec.failed) === JSON.stringify(["CBRS"]) && rec.series.SHOP.length === 287 && rec.series.SHOP[286][0] === FRI && rec.scanAt === Date.parse(SAT_ISO) && rec.cached === false && rec.v === 1 && JSON.stringify(rec.tickers) === JSON.stringify(ALL), { failed: rec.failed, scanAt: rec.scanAt });
+  t("…scannedAt = this computer's clock at the end", rec.scannedAt === Date.parse(SAT_ISO));
+  var Eg = env({ series: function () { return undefined; } });
+  t("no price at all → ok false (nothing to keep)", (await Eg.S.fetchSeries(["META", "PLTR"])).ok === false);
+  var Eh = env({ cached: true });
+  t("the server's backup copy → cached true", (await Eh.S.fetchSeries(["META"])).cached === true);
+
+  console.log("== kept between visits: the scan and AI Portfolio Manager's last read ==");
+  await Ef.S.saveScan(rec);
+  t("saveScan → BigCache sdt_scan_v1 · loadScan gives it back", !!Ef.big.sdt_scan_v1 && (await Ef.S.loadScan()).series.SHOP.length === 287);
+  var Ei = env({ big: { sdt_scan_v1: { v: 1, series: "nope", scanAt: 5 } } });
+  t("a stored record of the wrong shape → null", (await Ei.S.loadScan()) === null && (await env({ big: { sdt_scan_v1: { v: 1, series: {}, scanAt: "x" } } }).S.loadScan()) === null);
+  var Ej = env({ noBigCache: true });
+  t("no BigCache on the page → saveScan false · loadScan null — never a throw", (await Ej.S.saveScan(rec)) === false && (await Ej.S.loadScan()) === null);
+
+  var Ep = env({ pm: { holdings: PM_ROWS, portfolio: PM_DOC } });
+  var got = await Ep.S.readPm();
+  t("readPm: two GETs, no-store, nothing sent · the view of system-trading-pm.js · at = now (ms)", got.state === "ok" && Ep.pmCalls.length === 2 && Ep.pmOpts.every(function (op) { return op && op.cache === "no-store" && !op.method && !op.body; }) && got.view.base === "pm" && got.view.cashValue === 1000000 && got.at === Date.parse(SAT_ISO), got);
+  t("…401 → state error, said in Thai", (await env({ pm: 401 }).S.readPm()).error === "ต้องใส่รหัสผ่านก่อน (HTTP 401)");
+  t("…offline → \"เชื่อมต่อเซิร์ฟเวอร์ไม่ได้\" · a holdings answer that is not a list → \"รูปแบบคำตอบไม่ถูกต้อง\"", (await env({ pm: "throw" }).S.readPm()).error === "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้" && (await env({ pm: function (w) { return w === "holdings" ? { holdings: "x", portfolio: {} } : { holdings: [], portfolio: { data: null } }; } }).S.readPm()).error === "รูปแบบคำตอบไม่ถูกต้อง");
+  await Ep.S.savePm(got);
+  t("savePm → BigCache sdt_pm_v1 { view, at } · loadPm gives it back", !!Ep.big.sdt_pm_v1 && (await Ep.S.loadPm()).view.cashValue === 1000000 && (await Ep.S.loadPm()).at === got.at && !("state" in Ep.big.sdt_pm_v1));
+  t("…a stored read of the wrong shape → null", (await env({ big: { sdt_pm_v1: { view: { positions: "x" } } } }).S.loadPm()) === null);
+
+  console.log("== USD/THB: once a day ==");
+  var Ex = env({ fx: 35.5 });
+  var fx1 = await Ex.S.loadFx();
+  t("no rate kept → one GET to frankfurter (no-store) · kept in sdtFx_v1 with the UTC day", fx1 && fx1.thb === 35.5 && Ex.fxCalls.length === 1 && Ex.fxOpts[0].cache === "no-store" && JSON.parse(Ex.store.sdtFx_v1).day === "2026-12-12", fx1);
+  t("…asked again the same day → no request, the kept rate", (await Ex.S.loadFx()).thb === 35.5 && Ex.fxCalls.length === 1);
+  t("storedFx: whatever day's rate is kept (null when none)", Ex.S.storedFx().thb === 35.5 && env().S.storedFx() === null);
+  t("offline → null, the kept rate is not touched", (await env({ fx: "throw", local: { sdtFx_v1: { day: "2026-12-01", thb: 33, date: "2026-12-01" } } }).S.loadFx()) === null);
+
+  console.log("== what is held: AI Portfolio Manager's view or what was typed ==");
+  var cPm = S.cleanConfig(null), cMan = S.cleanConfig({ source: "manual", holdings: ["PLTR"], weights: { PLTR: 11 } });
+  var hv = S.heldOf(cPm, got);
+  t("source pm + a view → its watchlist stocks and weights, the rest outside", hv.pm === true && JSON.stringify(hv.holdings) === JSON.stringify(["META"]) && Math.abs(hv.weights.META - 20) < 1e-9 && Math.abs(hv.outsidePct - 60) < 1e-9, hv);
+  t("source pm, no view (or a failed read) → what was typed · source manual → what was typed", S.heldOf(cPm, null).pm === false && S.heldOf(cPm, { state: "error" }).pm === false && JSON.stringify(S.heldOf(cMan, got).holdings) === JSON.stringify(["PLTR"]) && S.heldOf(cMan, got).weights.PLTR === 11);
+
+  console.log("== Load Latest Data from another page: the background scan ==");
+  var Eq = env({ pm: { holdings: PM_ROWS, portfolio: PM_DOC } });
+  var res = await Eq.S.backgroundScan();
+  t("prices (19), AI Portfolio Manager (2 GETs) and the rate (1) are fetched", Eq.calls.length === 19 && Eq.pmCalls.length === 2 && Eq.fxCalls.length === 1, [Eq.calls.length, Eq.pmCalls.length, Eq.fxCalls.length]);
+  t("the scan and the read are kept for the next visit", !!Eq.big.sdt_scan_v1 && Eq.big.sdt_scan_v1.series.SHOP.length === 287 && !!Eq.big.sdt_pm_v1 && Eq.big.sdt_pm_v1.view.base === "pm");
+  var al = alertsIn(Eq);
+  t("the alerts are worked out the way the page does: META held in PM and under SMA 200 two days → SELL · SHOP meets all three on Friday → BUY",
+    al && JSON.stringify(al.items.map(function (a) { return a.ticker + ":" + a.kind + ":" + a.bars; }).sort()) === JSON.stringify(["META:SELL:2", "SHOP:BUY:1"]) && Eq.events.indexOf("sdt-alerts-changed") >= 0, al);
+  t("…and it hands back the scan's result", !!res && Array.isArray(res.rows) && res.rows.length === 19);
+  t("a second call while one runs joins it (one scan)", (function () { var Ez = env({ pm: { holdings: PM_ROWS, portfolio: PM_DOC } }), p1 = Ez.S.backgroundScan(), p2 = Ez.S.backgroundScan(); return p1 === p2; })());
+  var OLD = { v: 1, series: { META: DROP2().map(function (b) { return [b.date, b.close]; }) }, failed: [], cached: false, scanAt: Date.parse(SAT_ISO), scannedAt: Date.parse(SAT_ISO) - 864e5, tickers: ALL };
+  var Er = env({ series: function () { return undefined; }, pm: { holdings: PM_ROWS, portfolio: PM_DOC }, big: { sdt_scan_v1: OLD } });
+  await Er.S.backgroundScan();
+  t("no price at all → the scan kept before stays (not replaced by an empty one) and the alerts come from it", Er.big.sdt_scan_v1.scannedAt === OLD.scannedAt && JSON.stringify(alertsIn(Er).items.map(function (a) { return a.ticker; })) === JSON.stringify(["META"]), alertsIn(Er));
+  var Es = env({ pm: 500, big: { sdt_pm_v1: { view: got.view, at: got.at } } });
+  await Es.S.backgroundScan();
+  t("AI Portfolio Manager unreadable → its last good read is used (META still held → SELL) and kept as it was", JSON.stringify(alertsIn(Es).items.map(function (a) { return a.ticker; }).sort()) === JSON.stringify(["META", "SHOP"]) && Es.big.sdt_pm_v1.at === got.at, alertsIn(Es));
+  var Et = env({ local: { sdtConfig_v2: { source: "manual", holdings: [], tickers: ["SHOP", "META"] } } });
+  await Et.S.backgroundScan();
+  t("typed by hand → AI Portfolio Manager is not asked · only the tickers watched are fetched (2)", Et.pmCalls.length === 0 && Et.calls.length === 2 && JSON.stringify(alertsIn(Et).items.map(function (a) { return a.ticker; })) === JSON.stringify(["SHOP"]), [Et.pmCalls.length, Et.calls]);
+
+  // ---- independent review, round six
+  var PREV = { v: 1, items: [{ ticker: "META", kind: "SELL", grade: "A", since: "2026-12-10", last: "2026-12-11", bars: 2, expiresAt: Date.parse(SAT_ISO) + 3 * 864e5, unconfirmed: false }], from: 1 };
+  var Ev = env({ pm: 503, local: { sdtAlerts_v1: PREV, sdtConfig_v2: { source: "pm", holdings: ["SHOP"], weights: {} } } });
+  var rv = await Ev.S.backgroundScan();
+  t("review: AI Portfolio Manager unreadable and no read kept → no alerts are worked out from the hand-typed holdings: the list kept stays, no event · the scan is still kept",
+    rv === null && JSON.stringify(alertsIn(Ev).items.map(function (a) { return a.ticker; })) === JSON.stringify(["META"]) && Ev.events.indexOf("sdt-alerts-changed") < 0 && !!Ev.big.sdt_scan_v1 && Ev.calls.length === 19, [rv && rv.rows && rv.rows.length, alertsIn(Ev)]);
+  var Ew = env({ pm: { holdings: PM_ROWS, portfolio: PM_DOC }, fx: "hang" });
+  var rw = await Promise.race([Ew.S.backgroundScan(), new Promise(function (r) { setTimeout(function () { r("still waiting"); }, 1500); })]);
+  t("review: the rate is asked for (kept for the page) but not waited on — the background scan uses none, and a slow rate must not hold it up",
+    rw !== "still waiting" && !!rw && Ew.fxCalls.length === 1 && alertsIn(Ew).items.length === 2, rw === "still waiting" ? rw : alertsIn(Ew));
+
+  console.log("== alerts written from the newest scan only (two tabs) ==");
+  var Ea = env();
+  t("writeAlerts(items, from) keeps the scan they came from", Ea.S.writeAlerts(PREV.items, 200) === true && alertsIn(Ea).from === 200 && alertsIn(Ea).items.length === 1);
+  var evA = Ea.events.length;
+  t("…a list from an OLDER scan (a tab left open since yesterday, redrawn) does not replace it — no event", Ea.S.writeAlerts([], 100) === false && alertsIn(Ea).items.length === 1 && alertsIn(Ea).from === 200 && Ea.events.length === evA);
+  t("…the same scan may rewrite it (a stock tapped off) · a newer one may", Ea.S.writeAlerts([], 200) === true && alertsIn(Ea).items.length === 0 && Ea.S.writeAlerts(PREV.items, 300) === true && alertsIn(Ea).from === 300);
+  t("…a list kept before this (no `from`) counts as the oldest · a write that names no scan counts as the oldest too",
+    (function () { var Eb = env({ local: { sdtAlerts_v1: { v: 1, items: PREV.items } } }); return Eb.S.writeAlerts([], 5) === true && Eb.S.writeAlerts(PREV.items) === false && alertsIn(Eb).items.length === 0; })());
+  t("the background scan writes with its own scan's time", alertsIn(Eq).from === Eq.big.sdt_scan_v1.scannedAt);
+
+  console.log("== a scan asked for by Load Latest Data that did not finish (the page was left) ==");
+  var DUE = Date.parse(SAT_ISO) - 60000;
+  var Ed = env({ local: { sdtScanDue_v1: { at: DUE } } });
+  t("scanDue(scannedAt): Load Latest Data was pressed after the scan kept → due · before it → not · nothing kept → due",
+    Ed.S.scanDue(DUE - 1) === true && Ed.S.scanDue(DUE + 1) === false && Ed.S.scanDue(null) === true && Ed.S.KEYS.due === "sdtScanDue_v1");
+  t("…no mark, or a broken one → never due · clearDue removes the mark", env().S.scanDue(null) === false && env({ local: { sdtScanDue_v1: "{oops" } }).S.scanDue(null) === false && (Ed.S.clearDue(), Ed.S.scanDue(null) === false && Ed.store.sdtScanDue_v1 == null));
+
+  console.log("== AI Portfolio Manager's values moved after the scan (holding-revalue.js marks them to the new close) ==");
+  var pmNow = { holdings: PM_ROWS, portfolio: PM_DOC };
+  var Er2 = env({ pm: function () { return pmNow; } });
+  await Er2.S.backgroundScan();
+  var callsBefore = Er2.calls.length, pmBefore = Er2.pmCalls.length;
+  pmNow = { holdings: [{ canonicalSymbol: "QQQM", isHolding: true, marketValue: 3000000, assetType: "etf" }], portfolio: PM_DOC };   // META sold since
+  var fired = Er2.fire("holdings-revalued");
+  await Promise.all(fired);
+  t("holdings-revalued on another page → PM read again (2 GETs) and the alerts worked out again from the scan kept — no price fetched (META no longer held: its SELL is gone)",
+    fired.length === 1 && Er2.pmCalls.length === pmBefore + 2 && Er2.calls.length === callsBefore && JSON.stringify(alertsIn(Er2).items.map(function (a) { return a.ticker; })) === JSON.stringify(["SHOP"]) &&
+      Er2.big.sdt_pm_v1.view.positions.every(function (p) { return p.ticker !== "META"; }), [Er2.pmCalls.length - pmBefore, Er2.calls.length - callsBefore, alertsIn(Er2)]);
+  var Er3 = env({ pm: { holdings: PM_ROWS, portfolio: PM_DOC } });
+  Er3.S.setPageScan(function () { return Promise.resolve("page"); });
+  await Promise.all(Er3.fire("holdings-revalued"));
+  t("…with System Daily Trading open (it re-reads PM itself) the store does nothing · typed by hand → nothing either", Er3.pmCalls.length === 0 && Er3.calls.length === 0 &&
+    await (async function () { var Em = env({ local: { sdtConfig_v2: { source: "manual" } } }); await Promise.all(Em.fire("holdings-revalued")); return Em.pmCalls.length === 0; })());
+  var Er4 = env({ pm: { holdings: PM_ROWS, portfolio: PM_DOC } });
+  await Promise.all(Er4.fire("holdings-revalued"));
+  t("…nothing scanned yet → nothing to work out (PM not asked for nothing)", Er4.pmCalls.length === 0 && alertsIn(Er4) === null);
+
+  console.log("== onDataLoaded: the page's own scan when it is open ==");
+  var Eu = env({ pm: { holdings: PM_ROWS, portfolio: PM_DOC } }), hooked = 0;
+  Eu.S.setPageScan(function () { hooked++; return Promise.resolve("page"); });
+  var fromPage = await Eu.S.onDataLoaded();
+  t("a page scan registered → it runs instead (nothing fetched here)", hooked === 1 && fromPage === "page" && Eu.calls.length === 0);
+  Eu.S.setPageScan(null);
+  await Eu.S.onDataLoaded();
+  t("none registered → the background scan", Eu.calls.length === 19);
+
+  console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
+  process.exit(fail ? 1 : 0);
+})().catch(function (e) { console.log("  FAIL  the test itself threw — " + (e && e.stack || e)); process.exit(1); });

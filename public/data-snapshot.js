@@ -559,7 +559,13 @@
 
       emitProgress({ step: 6, stepLabel: "Saving snapshot", completedAssets: completed, totalAssets: loadAssets.length, failedAssets: snapshot.errors.length });
       snapshot.status = snapshot.errors.length ? "partial" : "ready";
-      return writeSnapshot(snapshot);
+      const saved = writeSnapshot(snapshot);
+      // a full load (not a retry of the failed ones) → pages and the menu may follow it: System Daily Trading rescans
+      // its watchlist in the background (app-navigation.js → system-trading-store.js onDataLoaded) · no data in the event
+      if (!options.retryFailed) {
+        try { window.dispatchEvent(new CustomEvent("portfolio-data-loaded")); } catch (_loadedError) { /* the save already happened */ }
+      }
+      return saved;
     } finally {
       isLoading = false;
     }
