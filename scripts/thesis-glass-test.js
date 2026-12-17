@@ -439,7 +439,13 @@ console.log("== 10. overview: highlight cards by thesis health ==");
     var X = IEr.compute(tk, s, o);
     if (X && X.available && FORCE[tk]) { X.health.state = IEr.HEALTH[FORCE[tk][0]]; if (FORCE[tk][0] === "WATCH") X.health.counts.warnings = 2; if (FORCE[tk][1]) X.summary.state = IEr.INTERP[FORCE[tk][1]]; }
     return X; } });
-  var deps = { data: Dr, TE: TEr, VE: VEr, PM: PMr, IE: IEs, AIR: AIRr };
+  // the fixture's clock is pinned: unpinned, a company whose report date passes (AVGO on 2026-12-09)
+  // turns "overdue" (rank 2) and pushes the WATCH card out of the four highlights. 2026-11-22 = the
+  // day this fixture was written; a pinned past day stays stable as the KB's asOf / nextEarnings move on.
+  var FIXTURE_NOW = Date.UTC(2026, 10, 22, 12);
+  function pinNow(E) { return Object.assign({}, E, { compute: function (tk, s, o) { return E.compute(tk, s, Object.assign({}, o, { nowMs: FIXTURE_NOW })); } },
+    typeof E.computeHistory === "function" ? { computeHistory: function (tk, s, o) { return E.computeHistory(tk, s, Object.assign({}, o, { nowMs: FIXTURE_NOW })); } } : {}); }
+  var deps = { data: Dr, TE: pinNow(TEr), VE: pinNow(VEr), PM: PMr, IE: IEs, AIR: AIRr };
   var M = TO.computeModel({}, deps), h = TO.render({}, deps);
   var GC_HEALTH = { INTACT: "gc-calm", WATCH: "gc-normal", DETERIORATING: "gc-warning", BROKEN: "gc-danger", INSUFFICIENT: "gc-neutral" };
   var cards = [], re = /<article class="([^"]*)">[\s\S]*?<b class="tho-tk" >([^<]+)<\/b>/g, m;
