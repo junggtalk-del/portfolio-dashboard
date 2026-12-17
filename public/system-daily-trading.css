@@ -13,7 +13,9 @@
    edge in HOLD's own blue (it is told, never ordered: no action colour) · the capital field sits in the holdings card.
    sdt-7 (round six): an alert banner at the very top for the signals in their first 3 trading days (a white ring, the
    count in the menu badge's red, each alert in its action's colour) · the summary cards show NOW with an "after today's
-   signals" line · an empty state when nothing is kept yet · stocks can be added to and removed from the watchlist. */
+   signals" line · an empty state when nothing is kept yet · stocks can be added to and removed from the watchlist.
+   2026-12-17: with no alert running the banner's place holds a calm card (no ring, still grey dot) naming the latest
+   signal · the table has no Est. Shares column. */
 .sdt-page {
   --sdt-sell: #ff5c7a; --sdt-buy: #34d399; --sdt-hold: #60a5fa; --sdt-watch: #a8b3c7; --sdt-cash: #facc15; --sdt-reduce: #fb923c;
   --sdt-sell-bg: rgba(255, 70, 110, 0.16); --sdt-buy-bg: rgba(16, 196, 128, 0.15); --sdt-hold-bg: rgba(96, 165, 250, 0.13);
@@ -302,6 +304,17 @@
 .sdt-al-reduce { background: var(--sdt-reduce-bg); border-color: rgba(251, 146, 60, 0.55); box-shadow: inset 5px 0 0 var(--sdt-reduce); }
 .sdt-al-buy { background: var(--sdt-buy-bg); border-color: rgba(52, 211, 153, 0.55); box-shadow: inset 5px 0 0 var(--sdt-buy); }
 .sdt-al-topup { background: var(--sdt-hold-bg); border-color: rgba(52, 211, 153, 0.55); box-shadow: inset 5px 0 0 var(--sdt-buy); }
+/* no alert running, once a scan has judged the stocks: the card keeps its place, calm — no ring, a still grey dot — and
+   names the latest signal (a link to its tile in the signals block) */
+.sdt-alert-empty { outline: none; }
+.sdt-alert-empty .sdt-alert-dot { background: var(--gc-ink-2); animation: none; }
+.sdt-alert-empty .sdt-alert-h { font-size: 18px; }
+.sdt-alert-last { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 10px 14px; border-radius: 14px;
+  background: var(--sdt-chip); border: 1px solid var(--sdt-chip-line); color: var(--gc-ink); font-size: 13px; text-decoration: none; }
+.sdt-alert-last b { font-size: 18px; font-weight: 800; letter-spacing: -0.01em; }
+.sdt-alert-last > span:last-child { color: var(--gc-ink-2); }
+a.sdt-alert-last:hover { border-color: var(--gc-ink); }
+.sdt-alert-last:focus-visible { outline: 2px solid var(--sdt-focus); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .sdt-alert-dot { animation: none; } }
 @media (max-width: 480px) { .sdt-alert { padding: 14px 14px 16px; } .sdt-alert-h { font-size: 18px; } .sdt-alert-tk { font-size: 26px; } }
 

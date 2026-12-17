@@ -5,7 +5,9 @@
   // spec: docs/superpowers/specs/2026-12-16-system-daily-trading-design.md
   //   alert       round six: the signals that ask for a trade, in the first 3 trading days of their signal — at the very
   //               top, large (the user: "ให้มีการ alert เมื่อครบทุกเงื่อนไข โดยให้เน้นแสดงทันที และค้างไว้ 3 วันแรก") · the
-  //               same list is kept for the menu's count (system-trading-store.js · app-navigation.js)
+  //               same list is kept for the menu's count (system-trading-store.js · app-navigation.js). Once a scan has
+  //               judged the stocks the card stays in its place with no alert too: calm, "ยังไม่มีสัญญาณใหม่", naming the
+  //               latest signal past its 3 days (the user, 2026-12-17: "ฉันหาไม่เจอนะ หรือ มันมี แต่ยังไม่เกิด")
   //   config      "Refresh / Scan Signals" + the EOD date
   //               editor (folded): the tickers watched (add / remove — round six), grades in priority order — name,
   //               target weight, OK band, add / remove / reorder — and each stock's grade
@@ -18,7 +20,9 @@
   //               เท่ากัน ทั้งส่วนของการลงทุน และเงินสด"), with what they become after today's signals · BUY / SELL / REDUCE /
   //               HOLD counts
   //   board       where every stock stands: held · meets the conditions · does not yet (which of the three is missing)
-  //   table       one row per stock, grouped SELL → REDUCE 50% → BUY → HOLD → รอเงิน → ไม่ครบเงื่อนไข, filterable
+  //   table       one row per stock, grouped SELL → REDUCE 50% → BUY → HOLD → รอเงิน → ไม่ครบเงื่อนไข, filterable · target
+  //               weight and baht, no share-count column (the user, 2026-12-17: "Est. Shares เอาออกได้เลย") — share counts
+  //               stay with the amounts to trade (signal cards · under a REDUCE 50% / เติมกลับ ticker)
   //   A held stock: SELL (Close ≤ SMA 200, all of it) · REDUCE 50% (EMA 12 ≤ EMA 26 above SMA 200: down to half its grade's
   //   target — shown "done" once it weighs no more than that) · HOLD — and a HOLD BELOW its grade's OK band that meets the
   //   three entry conditions is topped back up to the target while cash is left, before any new entry ("เติมกลับ": still a
@@ -60,7 +64,7 @@
   var PM_NAME = "AI Portfolio Manager", PM_PAGE = "/portfolio-manager";
   var NAME_MAX = S.NAME_MAX;
   var MO = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
-  var COLS = ["Action", "Ticker", "Grade", "Close ($)", "EMA 12 vs 26", "vs SMA 200 (%)", "ROC 3M (%)", "Target Weight (%)", "Target Allocation (฿)", "Est. Shares"];
+  var COLS = ["Action", "Ticker", "Grade", "Close ($)", "EMA 12 vs 26", "vs SMA 200 (%)", "ROC 3M (%)", "Target Weight (%)", "Target Allocation (฿)"];
   var UNCONFIRMED = "ยังไม่ยืนยัน";
   // what a row's action is called on the page: the spec's own words, and plain Thai for the two "not bought" states
   var LABEL = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", HOLD: "HOLD", WAIT: "รอเงิน", WATCH: "ไม่ครบเงื่อนไข" };
@@ -314,7 +318,7 @@
   }
   // how much to trade to reach the target. The table's target columns are the whole position after acting, so a row
   // that changes a position already held (REDUCE 50% · เติมกลับ) names its own amount — baht and shares masked like the
-  // columns. No capital = the weight alone · no exchange rate = no share count.
+  // baht column. No capital = the weight alone · no exchange rate = no share count.
   function tradeOf(r, lock) {
     return weight(Math.abs(r.deltaWeight)) + (r.deltaAllocation == null ? "" : " ≈ " + baht(Math.abs(r.deltaAllocation), lock) + (r.deltaShares == null ? "" : " · " + shares(Math.abs(r.deltaShares), lock) + " หุ้น"));
   }
@@ -392,8 +396,7 @@
       '<td class="gc-cell-num">' + (r.vsSma200Pct == null ? "—" : "<span" + toneOf(r.vsSma200Pct) + ">" + signed(r.vsSma200Pct) + "</span>") + "</td>" +
       '<td class="gc-cell-num">' + (r.roc63 == null ? "—" : "<span" + toneOf(r.roc63) + ">" + signed(r.roc63) + "</span>") + "</td>" +
       '<td class="gc-cell-num">' + (target ? weight(r.weight) : "—") + "</td>" +
-      '<td class="gc-cell-num">' + (target ? baht(r.allocation, lock) : "—") + "</td>" +
-      '<td class="gc-cell-num">' + (target ? shares(r.shares, lock) : "—") + "</td></tr>";
+      '<td class="gc-cell-num">' + (target ? baht(r.allocation, lock) : "—") + "</td></tr>";
   }
 
   // ---------------------------------------------------------------- board: where every stock stands
@@ -499,9 +502,12 @@
   var NO_FX = "ดึงอัตราแลกเปลี่ยน USD/THB ไม่ได้ — ยังไม่มีจำนวนหุ้น";
   // where the baht amounts come from, and the rate behind the share counts. Nothing of the user's is in it (the rate is
   // market data), so it reads the same under the lock.
+  // The rate is printed as the share counts used it (ECB rates carry 3 decimals — 34.055 — and toFixed(2) made that
+  // "34.05"): a share count = its baht ÷ this rate ÷ Close ($) must work out by hand from the page.
+  function rateText(v) { return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 }); }
   function moneyNote(pm, fx) {
     return "จำนวนเงิน (฿) = " + (pm ? "มูลค่าพอร์ตใน " + PM_NAME : "เงินทุนทั้งพอร์ตที่กรอก") + " × น้ำหนัก · " +
-      (fx ? "จำนวนหุ้นคิดที่ USD/THB " + fx.thb.toFixed(2) + (fx.date ? " (ECB " + thShort(fx.date) + ")" : "") : NO_FX);
+      (fx ? "จำนวนหุ้นคิดที่ USD/THB " + rateText(fx.thb) + (fx.date ? " (ECB " + thShort(fx.date) + ")" : "") : NO_FX);
   }
   // The invested · cash cards (round six — the user: "จำนวนเงินควรเท่ากัน ทั้งส่วนของการลงทุน และเงินสด"). Two moments:
   //   now    AI Portfolio Manager as the source: the figures that page prints — invested = 100 − its cash %, "ลงทุน ฿…" =
@@ -589,11 +595,11 @@
           (outside.length ? "<span>" + outside.map(function (o) { return esc(o.ticker) + " " + (o.weightPct != null && o.weightPct > 0 ? weight(o.weightPct) : "(ไม่มีมูลค่า)"); }).join(", ") + "</span> " : "") +
           "<span>ถืออยู่ใน " + PM_NAME + " · ไม่มีสัญญาณในหน้านี้</span> <span>ไม่นับเป็นเงินสด</span></small></td>" +
           "<td></td><td></td><td></td><td></td><td></td>" +
-          '<td class="gc-cell-num">' + weight(outBp / 100) + '</td><td class="gc-cell-num">' + baht(tt.capital != null ? tt.capital * outBp / 10000 : null, lock) + "</td><td></td></tr>";
+          '<td class="gc-cell-num">' + weight(outBp / 100) + '</td><td class="gc-cell-num">' + baht(tt.capital != null ? tt.capital * outBp / 10000 : null, lock) + "</td></tr>";
       }
       body += '<tr class="sdt-row sdt-cash"><td><span class="sdt-badge sdt-b-cash">CASH</span></td><td class="sdt-tkcell"><b>Cash / SGOV</b><small class="sdt-note">เงินที่ยังไม่ได้จัดสรร</small></td>' +
         "<td></td><td></td><td></td><td></td><td></td>" +
-        '<td class="gc-cell-num">' + weight(tt.cashPct) + '</td><td class="gc-cell-num">' + baht(tt.cashValue, lock) + "</td><td></td></tr>";
+        '<td class="gc-cell-num">' + weight(tt.cashPct) + '</td><td class="gc-cell-num">' + baht(tt.cashValue, lock) + "</td></tr>";
     }
     return signalsHtml(res, lock, pm, money, view.alerts) + '<section class="sdt-summary">' +
       sumCard("Total Invested in Stocks", "invested", fig, lock) + sumCard("Cash / SGOV Reserve", "cash", fig, lock) +
@@ -606,7 +612,7 @@
       '<div class="gc-table-wrap" tabindex="0" aria-label="ตารางสัญญาณ System Daily Trading"><table class="gc-table sdt-table"><thead><tr>' +
       COLS.map(function (h, i) { return "<th" + (i >= 3 ? ' class="gc-cell-num"' : "") + ">" + h + "</th>"; }).join("") +
       "</tr></thead><tbody>" + body + "</tbody></table></div>" +
-      '<p class="sdt-legend sdt-tnote">Target Weight · Target Allocation · Est. Shares = ขนาดของทั้งสถานะหลังทำตามสัญญาณ — แถว REDUCE 50% และ' + TOPUP + " บอกจำนวนที่ต้องขายออก / ซื้อเพิ่มไว้ใต้ชื่อหุ้น</p>" +
+      '<p class="sdt-legend sdt-tnote">Target Weight · Target Allocation = ขนาดของทั้งสถานะหลังทำตามสัญญาณ — แถว REDUCE 50% และ' + TOPUP + " บอกจำนวนที่ต้องขายออก / ซื้อเพิ่มไว้ใต้ชื่อหุ้น</p>" +
       (money ? '<p class="sdt-legend sdt-tnote sdt-money">' + money + "</p>" : "") + "</section>";
   }
   // waiting for the closes — or, with those in, for AI Portfolio Manager to say what is held
@@ -622,10 +628,40 @@
       " หรือ Load Latest Data (จากหน้าไหนก็ได้) เพื่อดึงราคาปิดล่าสุด แล้วผลจะถูกจำไว้ให้ครั้งต่อไป</p>" +
       '<button type="button" class="gc-btn sdt-retry">' + SCAN_LABEL + "</button></div>";
   }
+  // what a row asks for today, in the alert's words (engine kindOf): SELL · REDUCE still to do · BUY · เติมกลับ · else null
+  function signalKindOf(r) {
+    var notes = r && Array.isArray(r.notes) ? r.notes : [];
+    if (!r) return null;
+    if (r.action === "SELL") return "SELL";
+    if (r.action === "REDUCE") return notes.indexOf("reduced") < 0 ? "REDUCE" : null;
+    if (r.action === "BUY") return "BUY";
+    if (r.action === "HOLD" && notes.indexOf("topup") >= 0) return "TOPUP";
+    return null;
+  }
+  // with no alert running, the card in the alert's place (the user, 2026-12-17: "ฉันหาไม่เจอนะ หรือ มันมี แต่ยังไม่เกิด"):
+  // calm, never red · says what would show here · names the latest signal — the one whose condition was met most recently
+  // (ties: the table's order) — which, not being an alert, is past its first 3 trading days and waits in the signals block
+  function alertEmptyHtml(rows) {
+    var latest = null;
+    rows.forEach(function (r) {
+      var kind = signalKindOf(r);
+      if (!kind || typeof r.since !== "string" || r.since.length < 10) return;
+      if (!latest || r.since > latest.r.since) latest = { r: r, kind: kind };
+    });
+    var last = latest
+      ? '<a class="sdt-alert-last" href="#sdtSig-' + esc(latest.r.ticker) + '">สัญญาณล่าสุด <span class="sdt-badge sdt-b-' + ALERT_BADGE[latest.kind] + '">' + ALERT_LABEL[latest.kind] + "</span> <b>" + esc(latest.r.ticker) + "</b>" +
+        "<span>เงื่อนไขครบตั้งแต่ราคาปิด " + thShort(latest.r.since) + " — พ้น " + ST.ALERT_DAYS + " วันทำการแรกแล้ว · ยังอยู่ในบล็อกสัญญาณด้านล่าง</span></a>"
+      : '<p class="sdt-alert-last">ตอนนี้ไม่มีสัญญาณซื้อ / ขายค้างอยู่</p>';
+    return '<section class="gc-card gc-neutral sdt-card sdt-alert sdt-alert-empty" aria-label="สัญญาณใหม่ที่ต้องลงมือ"><div class="sdt-alert-head"><span class="sdt-alert-dot" aria-hidden="true"></span>' +
+      '<h2 class="sdt-alert-h">ยังไม่มีสัญญาณใหม่</h2>' +
+      '<span class="sdt-alert-sub">หุ้นที่เพิ่งครบเงื่อนไข SELL · REDUCE 50% · BUY · ' + TOPUP + " จะขึ้นที่นี่เป็นสีแดง ค้างไว้ " + ST.ALERT_DAYS + " วันทำการแรก</span></div>" + last + "</section>";
+  }
   // round six: the signals that ask for a trade, in the first 3 trading days of their signal — at the very top, large.
   // list = the alerts running now, each with its `day`. Each links to its tile in the signals block.
-  function alertHtml(list) {
-    if (!Array.isArray(list) || !list.length) return "";
+  // rows = the scan's rows when there is a scan to judge from: with no alert, the calm card above · left out (no scan
+  // yet, or still opening) = nothing — "no new signal" would be a guess
+  function alertHtml(list, rows) {
+    if (!Array.isArray(list) || !list.length) return Array.isArray(rows) ? alertEmptyHtml(rows) : "";
     var items = list.map(function (a) {
       return '<a class="sdt-alert-item sdt-al-' + a.kind.toLowerCase() + '" href="#sdtSig-' + a.ticker + '" data-alert="' + a.ticker + '">' +
         '<span class="sdt-badge sdt-b-' + ALERT_BADGE[a.kind] + '">' + ALERT_LABEL[a.kind] + '</span><b class="sdt-alert-tk">' + a.ticker + "</b>" +
@@ -688,7 +724,7 @@
     });
     return out;
   }
-  function drawAlert(root, list) { var el = root.querySelector("#sdtAlert"); if (el) el.innerHTML = alertHtml(list); }
+  function drawAlert(root, list, rows) { var el = root.querySelector("#sdtAlert"); if (el) el.innerHTML = alertHtml(list, rows); }
   function drawConfig(root, asOf) {
     var el = root.querySelector("#sdtConfig");
     el.innerHTML = configHtml(state.cfg, { asOf: asOf, locked: locked(), loading: state.loading, scannedAt: state.scannedAt, editorOpen: state.editorOpen, resetArmed: state.resetArmed });
@@ -716,7 +752,7 @@
       res = res || result(held);
       var live = liveAlerts(ST.alertsOf(res), nowMs);
       S.writeAlerts(live, state.scannedAt);   // refused when another tab already wrote them from a newer scan
-      drawAlert(root, live);
+      drawAlert(root, live, res.rows);
       // a ticker no longer watched is not reported as failed
       var watched = tickers(), failed = state.failed.filter(function (tk) { return watched.indexOf(tk) >= 0; });
       var fig = figuresOf(res, held.pm ? state.pm.view : null);

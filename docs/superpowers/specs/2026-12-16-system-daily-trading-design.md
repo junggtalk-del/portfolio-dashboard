@@ -45,7 +45,8 @@ Momentum Score = 0.5 × ROC 63 + 0.5 × ROC 126.
 **Page:** config bar (capital in USD, default $10,000 · holdings selector · "Refresh / Scan Signals" with the EOD
 date), summary cards (invested, cash/SGOV, action counts), a signals table filterable by action with the columns
 Action · Ticker · Grade · Close · EMA 12 vs 26 · vs SMA 200 % · ROC 3M % · Target Weight % · Target Allocation $ ·
-Est. Shares. SELL rows red, REDUCE 50% orange, BUY green, HOLD blue/neutral (a topped-up HOLD has a green edge).
+Est. Shares (the Est. Shares column was removed on 2026-12-17 at the user's request — see the sixth round's
+follow-up). SELL rows red, REDUCE 50% orange, BUY green, HOLD blue/neutral (a topped-up HOLD has a green edge).
 
 ## How it is built
 
@@ -393,6 +394,9 @@ The word "เพดาน" is gone from the page — a target is not a ceiling a
 - A line under the signals and under the table says where the amounts come from and which rate was used
   (`จำนวนเงิน (฿) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก · จำนวนหุ้นคิดที่ USD/THB 33.97 (ECB 15 ธ.ค.)`). The
   wording "USD/THB 33.97" is not masked by the Privacy Lock (privacy.js masks `฿<number>`).
+  The rate is printed as the share counts used it — at least 2 decimals, up to 4 (2026-12-17 check: ECB rates carry 3,
+  e.g. 34.055, and `toFixed(2)` printed "34.05", so Target Allocation (฿) ÷ rate ÷ Close ($) worked by hand missed
+  Est. Shares by up to 0.03 on a count of ~185 and 0.1 on ~650).
 
 ### Menu
 
@@ -620,6 +624,30 @@ fixed, each with a test watched failing first; five are left and listed.
 
 **After the fixes:** store 71 · page 579 · snapshot 57 checks, all passing.
 
+### Follow-up — no Est. Shares column · a calm card in the banner's place (2026-12-17)
+
+The user's words:
+
+> Est. Shares เอาออกได้เลย / เพิ่มcard ที่เน้นเรื่อง จับเจอสัญญาณ ซื้อหรือขาย ให้เน้นออกมา แล้วแสดงข้อมูลติดต่อกัน 3 วันเทรดดิ้ง
+> .. ตรงนี้ฉันสั่งคุณไปแล้ว แต่ฉันหาไม่เจอนะ หรือ มันมี แต่ยังไม่เกิด เลยยังไม่แสดง
+
+- **The table ends at `Target Allocation (฿)`** — 9 columns; the outside-the-watchlist and cash rows lose their
+  empty last cell too. Share counts stay where the amount to trade is: the signal tiles (`ซื้อ 15% ≈ ฿150,000 ·
+  26.23 หุ้น`) and the REDUCE / top-up notes under the ticker. The line under the table says the two target columns
+  are the whole position after today's signals.
+- **The banner was there, it had nothing to say.** Built in the sixth round, it shows only while a signal is in its
+  first 3 closes; on 2026-12-16's real closes nothing was (MSFT SELL and AMZN REDUCE had held 5 closes, SHOP's BUY
+  run 4 — only AMD's REDUCE was on day 1, and only for someone holding AMD). So it never appeared.
+- **Now its place always holds a card after a scan.** With alerts running it is the red-ringed banner, as before.
+  With none: a calm glass card, no ring, a still grey dot — `ยังไม่มีสัญญาณใหม่`, a line saying which signals come
+  here, in red, for their first 3 trading days, and **the latest signal still standing**: the signal row (SELL ·
+  REDUCE 50% not yet done · BUY · top-up) whose condition began most recently, with its badge, ticker, the close
+  it began on and `พ้น 3 วันทำการแรกแล้ว · ยังอยู่ในบล็อกสัญญาณด้านล่าง`, linking to its tile. No signal at all →
+  `ตอนนี้ไม่มีสัญญาณซื้อ / ขายค้างอยู่`. Before the first scan (nothing kept) there is no card, as before.
+- My call: a calm card rather than a red one when nothing is new, so that red still means "new, act on this".
+- No `?v=` bump: Vercel serves static files with `max-age=0, must-revalidate` here (no custom headers).
+- page 587 checks · full suite 91/91, all passing.
+
 ## Calls I made (the spec was silent)
 
 1. **EOD only:** a daily bar counts once it is final — from **00:00 UTC of the day after its date** (07:00 Thai
@@ -645,7 +673,8 @@ fixed, each with a test watched failing first; five are left and listed.
 6. **Qualifies but no cash left** → its own state, WAIT (`รอเงิน`), with the note "passes, cash is fully
    allocated" (second round — it used to be WATCH).
 7. **Est. Shares** = allocation ÷ close, 2 decimals (fractional shares) — since the fifth round the allocation is
-   baht, so it is allocation ÷ (close × USD/THB).
+   baht, so it is allocation ÷ (close × USD/THB). The column itself went on 2026-12-17 (user's call); the same
+   formula still gives the share counts in the signal tiles and the REDUCE / top-up notes.
 8. **Privacy Lock:** capital, allocation and share counts are the user's money → masked while locked (`฿XXX` since
    the fifth round, `$XXX` before), and the capital field is blank with a placeholder. Prices, percentages and
    signals stay visible.
