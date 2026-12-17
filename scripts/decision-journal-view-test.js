@@ -645,8 +645,8 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     var re = /<script src="([^"]+)"/g, m, out = [];
     while ((m = re.exec(body)) !== null) out.push(m[1]);
     return out.join("|") === ["/technical-indicators.js?v=20260617-action-priority", "/decision-journal-engine.js?v=20261030-dj-5",
-      "/home-action-engine.js?v=20261119-ha-2", "/decision-journal-page.js?v=20261122-dj-9", "/big-cache.js?v=20261110-bc-2",
-      "/app-navigation.js?v=20261217-nav-42"].join("|");
+      "/home-action-engine.js?v=20261119-ha-2", "/decision-journal-page.js?v=20261217-dj-10", "/big-cache.js?v=20261110-bc-2",
+      "/app-navigation.js?v=20261217-nav-43"].join("|");
   })());
   t("lang th + viewport", /<html lang="th">/.test(dj) && /name="viewport"[^>]*width=device-width/.test(dj));
 
@@ -792,9 +792,10 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     // nav-40 (2026-12-16): + System Daily Trading ในกลุ่ม Signals
     // nav-41 (2026-12-16): ย้าย System Daily Trading ไปกลุ่ม Portfolio ใต้ AI Portfolio Manager (ผู้ใช้สั่ง)
     // nav-42 (2026-12-17): ป้ายนับสัญญาณใหม่ของ System Daily Trading บนเมนู + Load Latest Data สแกนสัญญาณให้ด้วย (รอบหก)
-    t("every HTML that references app-navigation.js uses 20261217-nav-42",
-      navRefs.length >= 19 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261217-nav-42"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261217-nav-42")/.test(readPub(f)); }),
-      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261217-nav-42"/.test(readPub(f)); }));
+    // nav-43 (2026-12-17): SDT_SCRIPTS โหลด system-trading-store.js sdt-8 (รอบแปด: สำเนาค่าตั้งให้หน้ามือถือ /signals + การ์ดบน /home)
+    t("every HTML that references app-navigation.js uses 20261217-nav-43",
+      navRefs.length >= 19 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261217-nav-43"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261217-nav-43")/.test(readPub(f)); }),
+      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261217-nav-43"/.test(readPub(f)); }));
     t("every HTML that references privacy.js uses 20261025-pv-2",
       pvRefs.length >= 19 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
       pvRefs.filter(function (f) { return !/privacy\.js\?v=20261025-pv-2"/.test(readPub(f)); }));
@@ -3265,7 +3266,7 @@ section("home-action entries on the journal (dj-6)", function () {
     t("…while the manual entry that is due is in the queue (the queue really rendered)", reviewIds().join() === "e_fix1", reviewIds());
     t("delete control exists for the home-action entry", /data-dj-delete="ha_NVDA_2_sell_2026-10-28"/.test(html()) || /data-dj-del[^=]*="ha_NVDA_2_sell_2026-10-28"/.test(html()));
     // ตามเวอร์ชันปัจจุบัน (dj-6 → dj-7 ตอนเพิ่มการ์ดผลของการทำตามกฎ 2026-11-19 → dj-8 การ์ดแก้ว 2026-11-22)
-    t("decision-journal.html bumped and page is ES5", /decision-journal-page\.js\?v=20261122-dj-9/.test(DJ_HTML) && es5ok("decision-journal-page.js"));
+    t("decision-journal.html bumped and page is ES5", /decision-journal-page\.js\?v=20261217-dj-10/.test(DJ_HTML) && es5ok("decision-journal-page.js"));
 
     // แถว: วันที่ · สัญลักษณ์ · ฝั่งที่กฎบอก · ชิปสีตามคำตอบ (แทนป้ายตามกฎ/แหกกฎ) · บรรทัดย่อยจาก context.event + ราคา
     var r = haRow();
@@ -3950,7 +3951,7 @@ section("home-action outcome card (dj-7)", function () {
       /<div class="dj-table-wrap"><table class="dj-table dj-hao-table">/.test(haoCard()) &&
       /\.dj-hao-table th,\s*\.dj-hao-table td\s*\{[^}]*white-space:\s*normal/.test(css) && /\.dj-hao-[\w-]+[^{]*\{/.test(mob) &&
       /decision-journal\.css\?v=20261122-dj-8/.test(DJ_HTML), [Object.keys(used), noRule, badColour, mob.length]);
-    t("…decision-journal-page.js bumped (dj-9) and still ES5", /decision-journal-page\.js\?v=20261122-dj-9/.test(DJ_HTML) && es5ok("decision-journal-page.js"));
+    t("…decision-journal-page.js bumped (dj-10) and still ES5", /decision-journal-page\.js\?v=20261217-dj-10/.test(DJ_HTML) && es5ok("decision-journal-page.js"));
     JOURNAL = freshJournal();
     return freshLogPage();
   }).then(null, function (e) { privacyLocked = false; failGet = null; doc.activeElement = null; JOURNAL = freshJournal(); throw e; });
@@ -4390,6 +4391,38 @@ section("home-action search finds the answer text (dj-7 final fix)", function ()
     t("fixture: e_fix1 + skipped sell + done sell + skipped buy", all.join() === [DONE_ID, HA_ID, HA_BUY_ID, "e_fix1"].sort().join(), all);
     t("search 'ไม่ทำ' finds both a skipped buy and a skipped sell, and not a done entry", q1.join() === [HA_ID, HA_BUY_ID].sort().join(), q1);
     t("…search 'ทำแล้ว' finds only the done entry (the answer text is searchable)", q2.join() === DONE_ID, q2);
+    JOURNAL = freshJournal();
+    return freshLogPage();
+  }, function (e) { JOURNAL = freshJournal(); throw e; });
+});
+
+section("System Daily Trading fills on the journal (sdt round seven)", function () {
+  // ไม้ที่หน้า /system-daily-trading บันทึกไว้ใน doc เดียวกัน: source "sdt" + ยอดบาทจริง (thb) + สัญญาณ (signal)
+  var SDT = { id: "t_sdt1", createdAt: "2026-10-02T03:00:00.000Z", updatedAt: "2026-10-02T03:00:00.000Z", deletedAt: null, date: "2026-10-02", symbol: "NVDA",
+    side: "buy", qty: 2, price: 110, currency: "USD", fee: 0, note: "", entryId: null, source: "sdt", thb: 7500,
+    signal: { date: "2026-10-01", close: 108, action: "BUY", thb: 7400, shares: 2 } };
+  JOURNAL = freshJournal();
+  JOURNAL.trades.push(SDT);
+  var n0;
+  return freshLogPage().then(function () {
+    var r = tradeRow("t_sdt1"), r1 = tradeRow("t_fix1");
+    t("an sdt fill is listed with the other trades, a System Trading chip beside its symbol", /dj-sdt-chip" data-hue="blue">System Trading</.test(r), r);
+    t("…its edit and delete become one link to System Daily Trading's trades card", /href="\/system-daily-trading#sdtTrades"[^>]*>แก้ที่หน้า System Daily Trading</.test(r) && !/data-dj-trade-edit="t_sdt1"/.test(r) && !/data-dj-trade-del="t_sdt1"/.test(r), r);
+    t("…a trade typed on the journal keeps its own edit and delete, and no chip", /data-dj-trade-edit="t_fix1"/.test(r1) && /data-dj-trade-del="t_fix1"/.test(r1) && r1.indexOf("dj-sdt-chip") < 0);
+    t("…fifo counts it as before: NVDA open 8 (10 − 4 + 2)", qtyCell(openRow("NVDA")) === "8", qtyCell(openRow("NVDA")));
+    t("…no money in a title or aria-label", !/(title|aria-label)="[^"]*[฿$]\s?[\d,]/.test(html()));
+    n0 = putCalls().length;
+    return Promise.resolve(P._updateTrade("t_sdt1", { qty: "3" }));
+  }).then(function (ok) {
+    t("_updateTrade on an sdt fill → refused with where to edit it, nothing sent", ok === false && /มาจาก System Daily Trading/.test(tradeMsg()) && putCalls().length === n0, tradeMsg());
+    return Promise.resolve(P._deleteTrade("t_sdt1"));
+  }).then(function (ok) {
+    t("_deleteTrade on an sdt fill → refused, nothing sent", ok === false && /มาจาก System Daily Trading/.test(tradeMsg()) && putCalls().length === n0, tradeMsg());
+    return Promise.resolve(P._updateTrade("t_fix1", { note: "แก้จาก Journal" }));
+  }).then(function () {
+    var kept = tradeIn(lastPut(), "t_sdt1");
+    t("saving another trade on the journal sends the sdt fill back whole (source · thb · signal untouched)",
+      putCalls().length === n0 + 1 && !!kept && kept.source === "sdt" && kept.thb === 7500 && JSON.stringify(kept.signal) === JSON.stringify(SDT.signal), kept);
     JOURNAL = freshJournal();
     return freshLogPage();
   }, function (e) { JOURNAL = freshJournal(); throw e; });

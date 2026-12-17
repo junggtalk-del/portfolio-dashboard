@@ -5,6 +5,7 @@ const { loadLocalEnv } = require("./local-env");
 const { isValidPortfolioData } = require("./lib/portfolio-validation");
 const { isValidJournalDoc, JOURNAL_STATE_ID } = require("./lib/journal-validation");
 const { isValidPmSettingsDoc, PM_STATE_ID } = require("./lib/pm-settings-validation");
+const { isValidSdtSettingsDoc, SDT_STATE_ID } = require("./lib/sdt-settings-validation");
 const { fetchWithTimeout, yahooChartJson } = require("./lib/http");
 const marketDataApiHandler = require("./api/price-history");
 const backtestApiHandler = require("./api/backtest");
@@ -28,6 +29,7 @@ const LOCAL_DATA_DIR = process.env.LOCAL_DATA_DIR ? path.resolve(process.env.LOC
 const LOCAL_PORTFOLIO_FILE = path.join(LOCAL_DATA_DIR, "portfolio.json");
 const LOCAL_JOURNAL_FILE = path.join(LOCAL_DATA_DIR, "decision-journal.json");
 const LOCAL_PM_SETTINGS_FILE = path.join(LOCAL_DATA_DIR, "pm-settings.json");
+const LOCAL_SDT_SETTINGS_FILE = path.join(LOCAL_DATA_DIR, "sdt-settings.json");
 const LOCAL_AI_UNIVERSE_FILE = path.join(LOCAL_DATA_DIR, "ai-universe.json");
 const LOCAL_THAI_NAV_CACHE_FILE = path.join(LOCAL_DATA_DIR, "thai-fund-nav-cache.json");
 const LOCAL_MARKET_DATA_CACHE_FILE = path.join(LOCAL_DATA_DIR, "market-data-cache.json");
@@ -482,6 +484,33 @@ function writeLocalPmSettingsData(data) {
   );
 }
 
+// System Daily Trading settings copy local-fallback store (?doc=sdt, 2026-12-17): own file, same rules as the PM one —
+// only a missing file means "no copy yet" (null); a file that exists but can not be read or parsed throws (500), so the
+// page never takes it for an empty server and sends over it.
+function readLocalSdtSettingsData() {
+  if (!fs.existsSync(LOCAL_SDT_SETTINGS_FILE)) return null;
+  const raw = fs.readFileSync(LOCAL_SDT_SETTINGS_FILE, "utf8");
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new Error("Local System Daily Trading settings file is unreadable.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Object.prototype.hasOwnProperty.call(parsed, "data")) {
+    throw new Error("Local System Daily Trading settings file is malformed.");
+  }
+  return parsed.data ?? null;
+}
+
+function writeLocalSdtSettingsData(data) {
+  fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true });
+  fs.writeFileSync(
+    LOCAL_SDT_SETTINGS_FILE,
+    JSON.stringify({ data, updatedAt: new Date().toISOString() }, null, 2),
+    "utf8"
+  );
+}
+
 function sanitizeAiUniverseState(data) {
   const safe = data && typeof data === "object" ? data : {};
   const seen = new Set();
@@ -595,13 +624,14 @@ async function handlePortfolio(req, res) {
 
   try {
     // Mirrors api/portfolio.js (spec §6): `?doc=journal` addresses the Decision
-    // Journal and `?doc=pm` the AI Portfolio Manager settings (each its own
+    // Journal, `?doc=pm` the AI Portfolio Manager settings and `?doc=sdt` the System Daily Trading settings copy (each its own
     // app_state row / local file and validator); no `doc` is the portfolio blob
     // with unchanged behaviour; any other value is rejected before any I/O.
     // Keep this switch in sync with api/portfolio.js.
     const doc = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`).searchParams.get("doc");
-    const unknownDoc = Boolean(doc) && doc !== "journal" && doc !== "pm";
+    const unknownDoc = Boolean(doc) && doc !== "journal" && doc !== "pm" && doc !== "sdt";
     const PM_REJECT = "Refusing to save: PM settings are malformed.";
+    const SDT_REJECT = "Refusing to save: System Daily Trading settings are malformed.";
 
     if (!useSupabase && ENABLE_LOCAL_FALLBACK) {
       if (unknownDoc) {
@@ -610,7 +640,7 @@ async function handlePortfolio(req, res) {
       }
 
       if (req.method === "GET") {
-        const data = doc === "journal" ? readLocalJournalData() : doc === "pm" ? readLocalPmSettingsData() : readLocalPortfolioData();
+        const data = doc === "journal" ? readLocalJournalData() : doc === "pm" ? readLocalPmSettingsData() : doc === "sdt" ? readLocalSdtSettingsData() : readLocalPortfolioData();
         sendJson(res, 200, { data, mode: "local-fallback" });
         return;
       }
@@ -629,6 +659,12 @@ async function handlePortfolio(req, res) {
             return;
           }
           writeLocalPmSettingsData(body.data);
+        } else if (doc === "sdt") {
+          if (!isValidSdtSettingsDoc(body?.data)) {
+            sendJson(res, 400, { error: SDT_REJECT });
+            return;
+          }
+          writeLocalSdtSettingsData(body.data);
         } else {
           if (!isValidPortfolioData(body?.data)) {
             sendJson(res, 400, { error: "Refusing to save: portfolio data is empty or malformed." });
@@ -663,7 +699,7 @@ async function handlePortfolio(req, res) {
       return;
     }
 
-    const stateId = doc === "journal" ? JOURNAL_STATE_ID : doc === "pm" ? PM_STATE_ID : PORTFOLIO_STATE_ID;
+    const stateId = doc === "journal" ? JOURNAL_STATE_ID : doc === "pm" ? PM_STATE_ID : doc === "sdt" ? SDT_STATE_ID : PORTFOLIO_STATE_ID;
 
     if (req.method === "GET") {
       const endpoint = `${getSupabaseUrl()}/rest/v1/app_state?id=eq.${stateId}&select=data`;
@@ -684,6 +720,11 @@ async function handlePortfolio(req, res) {
       } else if (doc === "pm") {
         if (!isValidPmSettingsDoc(body?.data)) {
           sendJson(res, 400, { error: PM_REJECT });
+          return;
+        }
+      } else if (doc === "sdt") {
+        if (!isValidSdtSettingsDoc(body?.data)) {
+          sendJson(res, 400, { error: SDT_REJECT });
           return;
         }
       } else if (!isValidPortfolioData(body?.data)) {

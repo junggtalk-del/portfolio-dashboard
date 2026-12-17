@@ -21,14 +21,23 @@
   //                              dies with its page if the user moves on before it finishes)
   //   BigCache sdt_scan_v1       the last scan whole: { v, series, failed, cached, scanAt, scannedAt, tickers, ok }
   //   BigCache sdt_pm_v1         AI Portfolio Manager's last good read: { view, at } (view = system-trading-pm.js's)
+  //   localStorage sdtRemoteConfig_v1  (the phone page /signals only) the settings copy last read from the server:
+  //                              { config, savedAt, at } — never the browser's own settings (round eight)
+  //
+  // Round eight (2026-12-17 · spec 2026-12-17-sdt-signals-home-mobile-design.md): the phone page /signals scans with the
+  // computer's settings. saveConfig stamps savedAt; publishConfig sends copyOf(cfg) — no capitalThb — to
+  // /api/portfolio?doc=sdt when the server has none, or this browser's savedAt is newer and the settings differ (a
+  // browser with older settings never overwrites the copy · an answer it does not understand is never sent over).
+  // readRemoteConfig / keptRemoteConfig are the phone's side. latestFinal / needsScan: when the phone scans again.
+  // alertsInfo: what the home card reads (the same list as the menu badge).
   // Fetching happens only when asked: the page's Refresh / Scan Signals, or Load Latest Data (onDataLoaded — the page's
   // own scan when System Daily Trading is open, else backgroundScan). AI Portfolio Manager is only READ (two GETs).
   // Needs: system-trading-engine.js (SystemTrading) · foreign-sleeve.js · system-trading-pm.js (SystemTradingPM).
   // window.SystemTradingStore. ES5.
   // ============================================================
 
-  var VERSION = "sdts-1";
-  var KEYS = { config: "sdtConfig_v2", configV1: "sdtConfig_v1", fx: "sdtFx_v1", alerts: "sdtAlerts_v1", scan: "sdt_scan_v1", pm: "sdt_pm_v1", due: "sdtScanDue_v1" };
+  var VERSION = "sdts-2";
+  var KEYS = { config: "sdtConfig_v2", configV1: "sdtConfig_v1", fx: "sdtFx_v1", alerts: "sdtAlerts_v1", scan: "sdt_scan_v1", pm: "sdt_pm_v1", due: "sdtScanDue_v1", remote: "sdtRemoteConfig_v1" };
   var ALERTS_EVENT = "sdt-alerts-changed";
   var MAX_TICKERS = 40;
   var NAME_MAX = 6;        // characters in a grade's name
@@ -38,6 +47,9 @@
   var FX_URL = "https://api.frankfurter.dev/v1/latest?base=USD&symbols=THB";   // ECB · free · no key · nothing of the user's goes with it
   var PM_HOLDINGS_URL = "/api/portfolio-holdings", PM_PORTFOLIO_URL = "/api/portfolio";
   var BAD_ANSWER = "รูปแบบคำตอบไม่ถูกต้อง";
+  var SDT_DOC_URL = "/api/portfolio?doc=sdt";   // the settings copy (round eight)
+  var PUBLISH_WAIT = 1500;  // ms: saves in a row (a weight typed key by key) → one publish
+  var DAY_MS = 864e5;
 
   function engine() { var e = root && root.SystemTrading; if (!e) throw new Error("SystemTrading missing — load system-trading-engine.js first"); return e; }
   function pmModule() { var p = root && root.SystemTradingPM; if (!p) throw new Error("SystemTradingPM missing — load system-trading-pm.js first"); return p; }
@@ -133,6 +145,8 @@
     var tickers = cleanTickers(raw.tickers);
     // source: where the holdings come from — AI Portfolio Manager unless "typed by hand" was chosen
     var cfg = { capitalThb: capitalThb, grades: grades, gradeOf: {}, holdings: cleanHoldings(raw.holdings, tickers), weights: {}, source: raw.source === "manual" ? "manual" : "pm", tickers: tickers };
+    // savedAt (round eight): when this browser last saved them (ms, its own clock) · 0 = saved before round eight / never
+    cfg.savedAt = typeof raw.savedAt === "number" && isFinite(raw.savedAt) && raw.savedAt >= 0 ? raw.savedAt : 0;
     var stored = isObj(raw.gradeOf) ? raw.gradeOf : {}, dflt = defaultGradeOf();
     tickers.forEach(function (tk) {
       var i = own(stored, tk) && typeof stored[tk] === "string" ? gradeIndex(cfg, stored[tk]) : -1;
@@ -146,14 +160,29 @@
     });
     return cfg;
   }
-  function loadConfig() {
+  // this browser's own settings as stored (null = it never saved any)
+  function ownConfigRaw() {
     var raw = readStore(KEYS.config);
     if (!isObj(raw)) raw = readStore(KEYS.configV1);   // sdt-2 kept { capital, holdings } only
-    return cleanConfig(raw);
+    return isObj(raw) ? raw : null;
   }
-  // the tickers are written only when they are not Model 7C's 19 — a config that never changed them follows the model
+  // The settings this browser judges with: its own · else the computer's copy it keeps (the phone, once /signals read it:
+  // Load Latest Data and the full page opened there judge like /signals — independent review, round eight) · else Model
+  // 7C's defaults. Own settings saved before round eight carry no savedAt: they were the user's own edit, so they load as
+  // savedAt 1 — older than any stamp, yet still this browser's to publish (publishConfig).
+  function loadConfig() {
+    var raw = ownConfigRaw();
+    if (raw) { var cfg = cleanConfig(raw); if (!own(raw, "savedAt")) cfg.savedAt = 1; return cfg; }
+    var kept = keptRemoteConfig();
+    return kept ? kept.config : cleanConfig(null);
+  }
+  // the tickers are written only when they are not Model 7C's 19 — a config that never changed them follows the model ·
+  // savedAt is stamped only when the settings the copy carries changed: the capital alone is no change, else a computer
+  // retyping its capital would look newer than another's later edit and overwrite it (independent review, round eight)
   function saveConfig(cfg) {
-    var out = { capitalThb: cfg.capitalThb, grades: cfg.grades, gradeOf: cfg.gradeOf, holdings: cfg.holdings, weights: cfg.weights, source: cfg.source };
+    var before = loadConfig();
+    cfg.savedAt = settingsText(before) === settingsText(cfg) ? msOf(before.savedAt) : Date.now();
+    var out = { capitalThb: cfg.capitalThb, grades: cfg.grades, gradeOf: cfg.gradeOf, holdings: cfg.holdings, weights: cfg.weights, source: cfg.source, savedAt: cfg.savedAt };
     if (Array.isArray(cfg.tickers) && !sameList(cfg.tickers, defaultTickers())) out.tickers = cfg.tickers;
     try { root.localStorage.setItem(KEYS.config, JSON.stringify(out)); }
     catch (e) { /* private window: the choice lasts for this visit only */ }
@@ -262,7 +291,8 @@
   // way, so it is only the fallback when the stamp is missing). Deciding at draw time would let a bar fetched mid-session
   // pass for that day's close once the clock moves on.
   // → { v: 1, series: { TICKER: [[date, close]] }, failed, cached, scanAt (ms: the latest moment a series was judged at),
-  //     scannedAt (ms, this computer's clock), tickers, ok (at least one ticker got prices) }
+  //     oldestAt (ms: the earliest — needsScan judges by it), scannedAt (ms, this computer's clock), tickers, ok (at least one
+  //     ticker got prices) }
   function fetchSeries(list) {
     list = (Array.isArray(list) ? list : []).slice();
     var ST = engine(), out = {}, k = 0;
@@ -279,12 +309,12 @@
     var workers = [];
     for (var i = 0; i < PARALLEL; i++) workers.push(next());
     return Promise.all(workers).then(function () {
-      var series = {}, failed = [], cached = false, at = 0;
+      var series = {}, failed = [], cached = false, at = 0, oldest = 0;
       list.forEach(function (tk) {
         var g = out[tk];
-        if (g && g.series.length) { series[tk] = g.series; if (g.cached) cached = true; if (g.at > at) at = g.at; } else failed.push(tk);
+        if (g && g.series.length) { series[tk] = g.series; if (g.cached) cached = true; if (g.at > at) at = g.at; if (!oldest || g.at < oldest) oldest = g.at; } else failed.push(tk);
       });
-      return { v: 1, series: series, failed: failed, cached: cached, scanAt: at || null, scannedAt: Date.now(), tickers: list, ok: failed.length < list.length };
+      return { v: 1, series: series, failed: failed, cached: cached, scanAt: at || null, oldestAt: oldest || null, scannedAt: Date.now(), tickers: list, ok: failed.length < list.length };
     });
   }
   function saveScan(rec) {
@@ -299,6 +329,7 @@
       return Promise.resolve(b.get(KEYS.scan)).then(function (r) {
         if (!isObj(r) || r.v !== 1 || !isObj(r.series) || Array.isArray(r.series) || typeof r.scanAt !== "number" || !isFinite(r.scanAt)) return null;
         return { v: 1, series: r.series, failed: Array.isArray(r.failed) ? r.failed : [], cached: !!r.cached, scanAt: r.scanAt,
+          oldestAt: typeof r.oldestAt === "number" && isFinite(r.oldestAt) ? r.oldestAt : null,
           scannedAt: typeof r.scannedAt === "number" && isFinite(r.scannedAt) ? r.scannedAt : null, tickers: Array.isArray(r.tickers) ? r.tickers : Object.keys(r.series), ok: true };
       }, function () { return null; });
     } catch (e) { return Promise.resolve(null); }
@@ -356,6 +387,106 @@
     return { pm: false, holdings: cfg ? cfg.holdings : [], weights: cfg ? cfg.weights : {}, outsidePct: 0, outside: [] };
   }
 
+  // ---------------------------------------------------------------- the settings copy on the server (round eight)
+  // What the phone needs to scan the same way: never the capital in baht. The tickers are always listed.
+  function copyOf(cfg) {
+    cfg = isObj(cfg) ? cfg : cleanConfig(null);
+    var gradeOf = {}, weights = {};
+    cfg.tickers.forEach(function (tk) { if (own(cfg.gradeOf, tk)) gradeOf[tk] = cfg.gradeOf[tk]; });
+    cfg.holdings.forEach(function (tk) { if (own(cfg.weights, tk)) weights[tk] = cfg.weights[tk]; });
+    return { savedAt: typeof cfg.savedAt === "number" ? cfg.savedAt : 0, grades: cfg.grades.map(function (g) { return { name: g.name, cap: g.cap, min: g.min, max: g.max }; }),
+      gradeOf: gradeOf, tickers: cfg.tickers.slice(), holdings: cfg.holdings.slice(), weights: weights, source: cfg.source };
+  }
+  // the settings alone (savedAt left out), both sides cleaned the same way — equal text = the same settings
+  function settingsText(raw) { var c = copyOf(cleanConfig(raw)); delete c.savedAt; return JSON.stringify(c); }
+  function isCopyDoc(d) { return isObj(d) && !Array.isArray(d) && d.v === 1 && isObj(d.config) && !Array.isArray(d.config); }
+  // GET → the copy (null = the server has none) · anything else (an error, an answer without data, another version) throws
+  function getCopy() {
+    var p;
+    try { p = fetch(SDT_DOC_URL, { cache: "no-store" }); } catch (e) { p = Promise.reject(e); }
+    return Promise.resolve(p).then(function (r) {
+      if (!r || !r.ok) throw new Error(failText(r, null));
+      return Promise.resolve(r.json()).then(null, function () { throw new Error(BAD_ANSWER); });
+    }).then(function (body) {
+      if (!isObj(body) || !own(body, "data")) throw new Error(BAD_ANSWER);
+      if (body.data === null) return null;
+      if (!isCopyDoc(body.data)) throw new Error(BAD_ANSWER);
+      return body.data;
+    }, function (err) { throw new Error(err && err.message && !/^HTTP |รหัสผ่าน/.test(err.message) ? failText(null, err) : (err && err.message) || BAD_ANSWER); });
+  }
+  function putCopy(doc) {
+    var p;
+    try { p = fetch(SDT_DOC_URL, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ data: doc }) }); } catch (e) { p = Promise.reject(e); }
+    return Promise.resolve(p).then(function (r) { if (!r || !r.ok) throw new Error(failText(r, null)); return true; });
+  }
+  // → "sent" · "same" (the server holds these settings already) · "older" (the server's copy is as new or newer — another
+  // computer's, or this one's from before round eight against a copy that exists) · "error" (nothing sent) · "unsaved"
+  // (nothing asked: this browser never saved settings of its own — Model 7C's defaults, or the computer's copy kept on the
+  // phone — so it has nothing to send: the phone opening the full page must not put the defaults on the server, where the
+  // computer's settings from before round eight (savedAt 1) could never replace them — independent review, round eight).
+  // Never throws. A call while one runs joins it.
+  var pubBusy = null;
+  function publishConfig(cfg) {
+    var mine = copyOf(isObj(cfg) ? cfg : loadConfig());
+    if (!ownConfigRaw() || !(mine.savedAt > 0)) return Promise.resolve("unsaved");
+    if (pubBusy) return pubBusy;
+    pubBusy = getCopy().then(function (remote) {
+      if (remote) {
+        var theirs = typeof remote.config.savedAt === "number" && isFinite(remote.config.savedAt) ? remote.config.savedAt : 0;
+        if (!(mine.savedAt > theirs)) return "older";
+        if (settingsText(remote.config) === settingsText(mine)) return "same";
+      }
+      return putCopy({ v: 1, updatedAt: new Date(Date.now()).toISOString(), config: mine }).then(function () { return "sent"; });
+    }).then(null, function () { return "error"; }).then(function (res) { pubBusy = null; return res; });
+    return pubBusy;
+  }
+  // after a save: wait PUBLISH_WAIT, then publish the settings as they are then (a publish still running is waited for —
+  // joining it would send the settings from before this save)
+  var pubTimer = null;
+  function schedulePublish() {
+    if (!root || typeof root.setTimeout !== "function") return;
+    if (pubTimer && typeof root.clearTimeout === "function") root.clearTimeout(pubTimer);
+    pubTimer = root.setTimeout(function () {
+      pubTimer = null;
+      Promise.resolve(pubBusy).then(null, function () { return null; }).then(function () { return publishConfig(); });
+    }, PUBLISH_WAIT);
+  }
+  // the phone: read the copy → { state: "ok", config (cleaned), savedAt, at } · { state: "none" } (the kept one is dropped) ·
+  // { state: "error", error } (the kept one stays). Kept apart from the phone's own settings (sdtConfig_v2).
+  function readRemoteConfig() {
+    return getCopy().then(function (remote) {
+      var ls = local();
+      if (!remote) { try { if (ls) ls.removeItem(KEYS.remote); } catch (e) { /* stays: read again next time */ } return { state: "none" }; }
+      var savedAt = msOf(remote.config.savedAt), now = Date.now();
+      try { if (ls) ls.setItem(KEYS.remote, JSON.stringify({ config: remote.config, savedAt: savedAt, at: now })); } catch (e) { /* not kept: read again next time */ }
+      return { state: "ok", config: cleanConfig(remote.config), savedAt: savedAt, at: now };
+    }, function (err) { return { state: "error", error: (err && err.message) || BAD_ANSWER }; });
+  }
+  function keptRemoteConfig() {
+    var raw = readStore(KEYS.remote);
+    if (!isObj(raw) || !isObj(raw.config) || Array.isArray(raw.config)) return null;
+    return { config: cleanConfig(raw.config), savedAt: msOf(raw.savedAt), at: msOf(raw.at) };
+  }
+
+  // ---------------------------------------------------------------- when the phone scans again (round eight)
+  // A daily bar is final from 00:00 UTC of the day after it (system-trading-engine.js): the newest moment a bar became
+  // final, at `now` = the last 00:00 UTC that follows a weekday (Tue–Sat 00:00 UTC · 07:00 Thai).
+  function latestFinal(now) {
+    var t = Math.floor((typeof now === "number" && isFinite(now) ? now : Date.now()) / DAY_MS) * DAY_MS;
+    for (var i = 0; i < 7; i++) { var d = new Date(t - DAY_MS).getUTCDay(); if (d !== 0 && d !== 6) return t; t -= DAY_MS; }
+    return t;
+  }
+  // a kept scan is out of date when it was fetched before the newest final bar could exist, got nothing, or lacks a
+  // ticker the settings watch (a market holiday costs one extra scan that brings the same bars) · judged by its OLDEST
+  // series: around 00:00 UTC a CDN can hand back yesterday's answer for most tickers and a fresh one for a few — the
+  // newest stamp would pass the stale ones off as current all day (independent review, round eight)
+  function needsScan(rec, tickers, now) {
+    if (!isObj(rec) || !rec.ok || !Array.isArray(rec.tickers)) return true;
+    var at = msOf(rec.oldestAt) || msOf(rec.scanAt) || msOf(rec.scannedAt);
+    if (!at || at < latestFinal(now)) return true;
+    return (Array.isArray(tickers) ? tickers : []).some(function (tk) { return rec.tickers.indexOf(tk) < 0; });
+  }
+
   // ---------------------------------------------------------------- USD/THB
   // A plain GET with nothing of the user's in it, at most once a day (UTC). → today's rate (kept, or fetched and kept) ·
   // null when it cannot be had (an earlier day's stays kept — storedFx gives it).
@@ -402,6 +533,13 @@
     return storedAlerts().filter(function (a) { return a.expiresAt > t; });
   }
   function msOf(v) { return typeof v === "number" && isFinite(v) ? v : 0; }
+  // the home card (round eight): the alerts still running at `now`, the scan they came from (from, ms · 0 = none) and
+  // whether this browser has scanned at all (a scan with no alert still writes its empty list)
+  function alertsInfo(now) {
+    var raw = readStore(KEYS.alerts), kept = isObj(raw) && Array.isArray(raw.items), t = typeof now === "number" && isFinite(now) ? now : Date.now();
+    var from = kept ? msOf(raw.from) : 0;
+    return { items: kept ? raw.items.filter(isAlert).filter(function (a) { return a.expiresAt > t; }) : [], from: from, scanned: from > 0 };
+  }
   // the list replaces what was kept — unless that came from a NEWER scan (from = the scannedAt of the scan these were
   // worked out from · none = the oldest): a tab left open on yesterday's scan must not wipe what another tab's Load
   // Latest Data found (independent review, round six) · true = it changed, and "sdt-alerts-changed" was fired once
@@ -499,7 +637,9 @@
     fetchSeries: fetchSeries, saveScan: saveScan, loadScan: loadScan,
     readPm: readPm, savePm: savePm, loadPm: loadPm, heldOf: heldOf,
     storedFx: storedFx, loadFx: loadFx, scanDue: scanDue, clearDue: clearDue, onRevalued: onRevalued,
-    readAlerts: readAlerts, writeAlerts: writeAlerts,
+    readAlerts: readAlerts, writeAlerts: writeAlerts, alertsInfo: alertsInfo,
+    copyOf: copyOf, publishConfig: publishConfig, schedulePublish: schedulePublish, readRemoteConfig: readRemoteConfig, keptRemoteConfig: keptRemoteConfig,
+    latestFinal: latestFinal, needsScan: needsScan,
     backgroundScan: backgroundScan, setPageScan: setPageScan, onDataLoaded: onDataLoaded
   };
   if (typeof window !== "undefined") window.SystemTradingStore = SystemTradingStore;

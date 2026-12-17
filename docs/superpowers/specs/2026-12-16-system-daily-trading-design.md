@@ -648,6 +648,144 @@ The user's words:
 - No `?v=` bump: Vercel serves static files with `max-age=0, must-revalidate` here (no custom headers).
 - page 587 checks · full suite 91/91, all passing.
 
+## Seventh round — real trades: profit per round trip and in all (2026-12-17)
+
+The user's words:
+
+> หน้า system trade อยาก track ได้ด้วยว่า กำไร ขาดทุน แต่ละไม้เท่าไหร่ แล้วรวมทั้งหมด กำไรขาดทุนเท่าไหร่ / เพราะประเด็นคือ
+> จุดเข้า อาจจะเข้าไม่ได้ตามราคาจริงๆ แล้วก็ จำนวนที่เข้าก็ ไม่ได้เป็น % เป๊ะๆ
+
+Their four answers: keep the fills **with Decision Journal** · one ไม้ = **a round trip** (first buy until sold out,
+the REDUCE 50% and top-ups in between included) · money = **the baht the broker really took / paid** · show **price
+vs the signal**, **win rate / average per round trip** and **the system, exactly**. Phase 2 (a whole-portfolio replay of
+"the system, exactly", signals not acted on included) comes after this round.
+
+### Where a fill lives
+
+A fill is a trade in Decision Journal's own document (`GET/PUT /api/portfolio?doc=journal` — no new API, the 12-function
+limit stays) with three extra keys: `source: "sdt"` · `thb` (the broker's baht, fees included, required > 0) · `signal`
+(`{ date, close, action, thb, shares }` of the scan row it came from, or `null`). `price` is the real USD price per
+share, `currency: "USD"`, `fee: 0` (the fee is inside `thb`). `DecisionJournal.mergeItems` keeps whole objects, so the
+journal page saving its own changes keeps these keys; its fifo still reads `qty` / `price`. **This is the only thing
+the page writes** — AI Portfolio Manager is still read only (tests pin both).
+
+### The math (`public/system-trading-ledger.js`, pure)
+
+- **Round trip** per stock: starts when 0 shares are held and one is bought, ends when sold back under 1e-6 shares.
+  Fills are ordered by date, and within one stock's day in the order typed (`createdAt`) — so a sell-out and a buy-back
+  on the same day are two round trips — unless that order would sell shares not yet held, then that day's buys go
+  first (Decision Journal's rule). A sell beyond what is held is refused when typed; one found in the data (written
+  elsewhere) counts up to what was held and is warned. Only a JS number or a plain decimal string is a number
+  (`"0x10"`, `"1e2"`, `"Infinity"`, `" "`, `[]` are not — the fill is skipped with a warning, never read as 0).
+- **Closed:** `pnl = baht received − baht paid` — exact, in the broker's money. **Open:** what was sold so far
+  realizes at the average baht cost; what is held is marked ≈ `shares × last kept close × ECB USD/THB` (labelled
+  ≈ and with the close's date and the rate). No close or no rate → the open profit is "not known", and the total
+  shows the realized part only — never a partial sum.
+- **% = profit ÷ all the baht bought in that round trip** (my call; the card says so).
+- **Win rate** over closed round trips only (sign after rounding to the satang) · average win / loss in ฿ and %.
+- **Against the signal**, per fill with a signal: price `slip` — buy: price ÷ close − 1, sell: 1 − price ÷ close (+ =
+  worse) · size = `thb ÷ signal.thb`. Averages on the card.
+- **The system, exactly**, per round trip whose every fill has a signal and whose stock has a close: in USD, price
+  only — real (real shares × real prices) · at the signal's closes (real shares) · the system's sizes (the signal's
+  buy shares; a sell takes the same fraction of the system's own holding as the real sell took of the real one —
+  my call: SELL / REDUCE sizes come from PM's weights, so the signal's own sell shares would not close the system's
+  round trip). The gap is split into a price part and a size part.
+
+### The card (`public/system-daily-trading-trades.js`)
+
+Slots `#sdtTrades` (the card) and `#sdtTrForm` (the form) after the results. The card: the total large and in its
+sign's colour, the split realized / floating, the basis line · the win rate as dots (won green · lost red · even
+hollow) and in words · the averages against the signal · one row per round trip (held first, newest first), opening
+to its fills (date · side · shares · price · baht · against the signal · แก้) and the comparison with the system ·
+warnings for fills that could not be counted · journal trades of watched stocks not yet tagged, with
+`นับเป็นของระบบ` · `+ บันทึกไม้`.
+
+- **From a signal tile:** each tile has `บันทึกว่าทำแล้ว` → the form with today, the stock, the side, the signal's
+  close as the price and the system's share count (the engine's, to 2 decimals, as on the tile), the baht blank with
+  a hint `≈ shares × price × rate`. The signal is kept with the fill only if the stock and side were not changed.
+- **Typed by hand / counted in from the journal / an edit that changes the stock or the side:** the signal is the last
+  kept close before the day traded (the close the system acted on), with no action or size — so price slip still
+  counts, size does not — and only when that close is the trading day before, or the one before that (a holiday
+  between). A kept scan that ends earlier, or none kept → `null` (a weeks-old close would show a slip that never
+  happened).
+- **The day of a fill** is the US trading day — New York's date (03:00 in Bangkok is still the evening before there).
+  The form starts at it, says `วันที่ซื้อขาย (เวลาสหรัฐ)`, and refuses a later day in US time.
+- **Checks:** date (≤ today, US time) · ticker · shares, price and baht > 0 (`validity.badInput` and anything not a plain
+  number are refused, never read as 0) · selling more than held that day is refused with how many are held and a
+  `ขายหมด (N หุ้น)` button · a sell of a stock with no buy in the record says to record the old buy first (stocks
+  held before the record began) · an edit or delete that would leave a later sell short is refused · baht more than
+  25% away from shares × price × today's rate asks once more (`ยืนยันบันทึก`) and is then kept as typed.
+- **Saving** (the journal page's own rule): queued one at a time → GET the server's copy fresh → merge by id (newer
+  `updatedAt` wins) → copy back every document key this page does not know (`haLaunchedAt` of the home action box) →
+  item and size checks → PUT → GET again to see it there; if another device's copy won, sent once more. Until then
+  the fill waits in `localStorage.sdtJournalPending_v1`, is already counted on the card, which says
+  `ยังไม่ถึงเซิร์ฟเวอร์ N ไม้ — why` with `ส่งอีกครั้ง`; the next open sends it. A server copy that cannot be read
+  or has the wrong shape is never written over. "Saved" (`บันทึกไม้ X แล้ว` · `ส่งถึงเซิร์ฟเวอร์แล้ว`) is said only
+  once the server has it.
+  - **One queue for every tab** of this browser: each write is what is stored ∪ what this tab holds (by id, the newer
+    wins) — a fill another tab queued is never written over, and is sent with this tab's. A queue that cannot be
+    written to localStorage (full, blocked) is said on the card: `เก็บไว้ในเบราว์เซอร์นี้ไม่ได้ … ไม้ที่ค้างจะหาย`.
+  - **Only `{ data: null }` is "no journal yet"**, and only until this page has read or written a journal with
+    something in it. An answer without the `data` key, or a later `null`, is an error — a PUT on it would write the
+    whole journal over with this page's fills.
+  - **Sent list:** a fill the server confirmed moves to `localStorage.sdtJournalSent_v1` (≤ 200) and is looked for once
+    more on the next open — Decision Journal open in another tab may still write a copy it read before the fill
+    arrived. One the server no longer has (or has older) is queued again; the list is then emptied.
+- **The form keeps the keyboard:** `ขายหมด` is always in the form, shown or hidden in place, and the baht hint follows
+  the shares and price as they are typed — the side, the stock, the day or a refusal never rebuild the form.
+- **Edit / delete:** `แก้` on a fill · delete takes two taps and writes the journal's tombstone (other devices do not
+  bring it back). Counting a journal trade in keeps its `fee` (Decision Journal's own profit uses it; the baht already
+  has it).
+- **Privacy Lock:** baht, share counts and dollar amounts are `฿XXX` / `XXX` / `$XXX`; prices, percentages and the
+  win rate stay · edit / count-in are disabled (`ปลดล็อกก่อนแก้ไม้`) · a form opened before the lock — a stored
+  fill's or a new one with typed numbers — closes when it comes (one opened under the lock stays: it was drawn
+  masked) · `ขายหมด` is disabled under the lock (`ปลดล็อกก่อนเติมจำนวนที่ถือ` — it would put the share count in the
+  field) · a form opened from a tile is not filled with the system's share count · no ฿ in a title or aria-label.
+- **Redraws:** the card is rewritten only when what it shows changed (typing a weight or rescanning the same closes
+  does not touch it); the form only when it opens, closes or the lock changes — what is half-typed stays.
+- **Decision Journal page:** a fill tagged `sdt` shows a `System Trading` chip, and its แก้ / ลบ become one link
+  `แก้ที่หน้า System Daily Trading` (`/system-daily-trading#sdtTrades` — the card scrolls into view once read); the
+  page also refuses to edit or delete one, so the baht never goes stale. Its fifo and stats are unchanged.
+
+### Calls I made this round
+
+- % on the baht bought in the round trip · the floating part at the ECB rate, marked ≈ · a hand-typed fill takes the
+  close before its day as its signal · the system's sell = the same fraction of its own holding · the 25% baht check
+  asks, never refuses · a sell of a stock bought before the record began is refused until its buy is recorded.
+- After the independent review (below): the US date for a fill's day · the close-before window (the trading day
+  before or the one before that) · an edit that changes the stock or the side falls back to the close before, like
+  a new hand-typed fill (a change of date keeps the signal — a late fill of the same signal is a real cost) · the lock
+  closes every form opened before it (this replaces "a new form keeps what was typed") · the same-day order above ·
+  only plain decimals are numbers · the sent list is checked once, at the next open.
+
+### After the independent review (2026-12-17)
+
+An Opus reviewer read the round without my notes. What it found and what changed (each with a test that failed first):
+
+- **A server answer without `data` was read as an empty journal** — the next save would have PUT a journal holding
+  only the new fill (every entry and trade gone). Now an error; so is `null` after a journal with items was seen.
+- **Two tabs wrote over each other's waiting fills** (and a successful save wiped a fill another tab queued while it
+  was on its way). Now one queue: stored ∪ this tab.
+- **A queue localStorage refused was silent** and the card still said "saved". Now said, and "saved" waits for the
+  server.
+- **Decision Journal in another tab could write an older copy over a confirmed fill** — the sent list.
+- **Choosing ขาย / the stock / the day rebuilt the form** (the keyboard went away mid-word). Now in place.
+- **A weeks-old kept close became a hand-typed fill's signal** · **the default day was this computer's date** ·
+  **a buy edited into a sell kept its BUY signal** · **counting a trade in zeroed its fee** · **ขายหมด showed the
+  real share count under the lock** · **a new form's typed numbers stayed visible under the lock** · **a journal
+  trade with a non-number showed NaN** · the ledger's same-day order and number parsing (above).
+- Seen, not changed (outside this page): Decision Journal's own page treats `data: null` the same way when it saves.
+
+### Known limits (this round)
+
+- The journal page's realized profit for these fills is still its own fifo in USD; the baht profit is on this page.
+- "The system, exactly" is per round trip — the signals that were not acted on are Phase 2.
+- The fills share the journal document's 900 kB limit (a fill is ~400 bytes).
+- The sent list is looked at once, on the next open: an older copy written over a fill after that is not caught.
+
+**Tests:** ledger 93 · page 677 · journal view 777 checks, all passing; the whole suite (92 files) passes; mutation
+runs on the trades card (16 + 1 + 29 after the review), the ledger and the journal page (4) all killed.
+
 ## Calls I made (the spec was silent)
 
 1. **EOD only:** a daily bar counts once it is final — from **00:00 UTC of the day after its date** (07:00 Thai
@@ -748,3 +886,8 @@ The user's words:
   stub: PM's answers are made-up rows and the rate is a made-up number.
 - `node scripts/market-data-last-close-test.js` — the provider's fill conditions on fixtures shaped like Yahoo's
   real answer (no network).
+- `node scripts/system-trading-ledger-test.js` (seventh round) — round trips open / closed, partial sells, same-day
+  order, dust, oversells and broken fills (warned, never silent), no close or no rate (floating not known as a whole),
+  win rate, slip signs, size, the system exactly, the add / edit checks, input never mutated. The page test drives the
+  trades card against a stubbed journal server (made-up fills): save · fail · wait · resend · edit · count in · delete ·
+  lock; the journal view test pins the chip, the link and the refusals.

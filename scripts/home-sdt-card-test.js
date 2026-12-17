@@ -1,0 +1,171 @@
+"use strict";
+// ============================================================
+// /home — the Model 7C signals card (public/home-sdt-card.js · 2026-12-17)
+//   node scripts/home-sdt-card-test.js
+//
+// spec: docs/superpowers/specs/2026-12-17-sdt-signals-home-mobile-design.md §1
+//   the card reads ONLY the alert list the menu badge reads (SystemTradingStore.alertsInfo) · SELL → REDUCE 50% → BUY →
+//   เติมกลับ · day N of 3 (SystemTrading.alertDayOf) · never-scanned / no-signal states · first card of #mcRoot, kept there
+//   after redraws and after the action box re-mounts · redraws on sdt-alerts-changed / storage · no baht anywhere
+// ============================================================
+var fs = require("fs");
+var path = require("path");
+var vm = require("vm");
+var pass = 0, fail = 0;
+function t(name, cond, extra) {
+  if (cond) { pass++; return; }
+  fail++;
+  console.error("  ✗ " + name + (extra !== undefined ? "  → " + JSON.stringify(extra).slice(0, 600) : ""));
+}
+function read(f) { return fs.readFileSync(path.join(__dirname, "..", "public", f), "utf8"); }
+
+// ---- a tiny DOM: elements with children, insertBefore, innerHTML (on #mcRoot it clears the children, as a redraw does)
+function El(id, tag) { this.id = id || ""; this.tagName = tag || "DIV"; this.children = []; this.parentNode = null; this._html = ""; this.listeners = {}; }
+El.prototype.insertBefore = function (n, ref) {
+  if (n.parentNode) n.parentNode.children.splice(n.parentNode.children.indexOf(n), 1);
+  var i = ref ? this.children.indexOf(ref) : -1;
+  if (i < 0) this.children.push(n); else this.children.splice(i, 0, n);
+  n.parentNode = this;
+  return n;
+};
+El.prototype.appendChild = function (n) { return this.insertBefore(n, null); };
+El.prototype.removeChild = function (n) { this.children.splice(this.children.indexOf(n), 1); n.parentNode = null; return n; };
+Object.defineProperty(El.prototype, "firstChild", { get: function () { return this.children[0] || null; } });
+Object.defineProperty(El.prototype, "innerHTML", {
+  get: function () { return this._html; },
+  set: function (v) { this._html = String(v); if (this.id === "mcRoot") { this.children.forEach(function (c) { c.parentNode = null; }); this.children = []; } }
+});
+El.prototype.addEventListener = function (ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); };
+El.prototype.querySelectorAll = function () { return []; };
+function find(el, id) { if (el.id === id) return el; for (var i = 0; i < el.children.length; i++) { var f = find(el.children[i], id); if (f) return f; } return null; }
+
+var D = function (iso) { return Date.parse(iso); };
+var NOW = D("2026-12-16T10:00:00Z");   // a Wednesday: Tuesday's bar is final, Wednesday's is not
+function alert(o) { return Object.assign({ grade: "B", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOW + 3 * 864e5, unconfirmed: false }, o); }
+
+function load(o) {
+  o = o || {};
+  var store = {};
+  if (o.alerts !== undefined) store.sdtAlerts_v1 = typeof o.alerts === "string" ? o.alerts : JSON.stringify(o.alerts);
+  var body = new El("body"), mc = new El("mcRoot");
+  body.appendChild(mc);
+  var observers = [], winL = {}, timers = [], clock = { now: o.now || NOW };
+  var doc = { readyState: "complete", body: body, listeners: {},
+    getElementById: function (id) { return find(body, id); },
+    createElement: function (tag) { return new El("", String(tag).toUpperCase()); },
+    addEventListener: function (ev, fn) { (doc.listeners[ev] = doc.listeners[ev] || []).push(fn); } };
+  var RealDate = Date;
+  var FakeDate = function (a) { return arguments.length ? new RealDate(a) : new RealDate(clock.now); };
+  FakeDate.now = function () { return clock.now; }; FakeDate.parse = RealDate.parse; FakeDate.UTC = RealDate.UTC; FakeDate.prototype = RealDate.prototype;
+  var ctx = { console: console, JSON: JSON, Math: Math, Object: Object, Array: Array, Promise: Promise, String: String, Number: Number, Boolean: Boolean, isFinite: isFinite, RegExp: RegExp, Error: Error,
+    Intl: Intl, Date: FakeDate, document: doc,
+    setTimeout: function (fn, ms) { timers.push({ fn: fn, ms: ms }); return timers.length; }, clearTimeout: function (id) { if (timers[id - 1]) timers[id - 1].fn = null; },
+    addEventListener: function (ev, fn) { (winL[ev] = winL[ev] || []).push(fn); },
+    dispatchEvent: function () { return true; }, CustomEvent: function (type, init) { this.type = type; this.detail = init && init.detail; },
+    MutationObserver: function (cb) { observers.push(cb); this.observe = function () {}; this.disconnect = function () {}; },
+    localStorage: { getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; }, setItem: function (k, v) { store[k] = String(v); }, removeItem: function (k) { delete store[k]; } } };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(read("technical-indicators.js"), ctx, { filename: "technical-indicators.js" });
+  vm.runInContext(read("system-trading-engine.js"), ctx, { filename: "system-trading-engine.js" });
+  vm.runInContext(read("system-trading-store.js"), ctx, { filename: "system-trading-store.js" });
+  var src = null;
+  try { src = read("home-sdt-card.js"); } catch (e) { src = null; }
+  if (src) vm.runInContext(src, ctx, { filename: "home-sdt-card.js" });
+  return { ctx: ctx, C: ctx.HomeSdtCard, mc: mc, body: body, store: store, observers: observers, winL: winL, timers: timers, clock: clock,
+    observe: function () { observers.forEach(function (cb) { cb([]); }); },
+    fireWin: function (type, e) { e = e || {}; e.type = type; (winL[type] || []).forEach(function (fn) { fn(e); }); },
+    card: function () { var el = find(body, "hsRoot"); return el ? el.innerHTML : ""; } };
+}
+
+// ---- the module loads and draws on its own ----
+var A = load({ alerts: { v: 1, items: [
+  alert({ ticker: "PLTR", kind: "BUY", grade: "A", since: "2026-12-16", last: "2026-12-16", bars: 1, expiresAt: NOW + 5 * 864e5 }),
+  alert({ ticker: "SHOP", kind: "TOPUP", grade: "A", since: "2026-12-15", last: "2026-12-15", bars: 1 }),
+  alert({ ticker: "MSFT", kind: "REDUCE", grade: "B", since: "2026-12-11", last: "2026-12-14", bars: 2, unconfirmed: true }),
+  alert({ ticker: "AMZN", kind: "SELL", grade: "B", since: "2026-12-14", last: "2026-12-14", bars: 1 }),
+  alert({ ticker: "OLD", kind: "SELL", expiresAt: NOW - 1 })
+], from: D("2026-12-16T00:12:00Z") } });
+t("home-sdt-card.js loads: window.HomeSdtCard", !!A.C && typeof A.C.html === "function" && typeof A.C.render === "function");
+if (!A.C) { console.log((pass + fail) + " checks · " + pass + " passed · " + fail + " failed"); process.exit(1); }
+var h = A.card();
+t("on load the card is the first child of #mcRoot (id hsRoot)", A.mc.firstChild && A.mc.firstChild.id === "hsRoot", A.mc.children.map(function (c) { return c.id; }));
+function pos(s, needle) { return s.indexOf(needle); }
+t("order: SELL → REDUCE 50% → BUY → เติมกลับ (whatever order they were kept in)",
+  pos(h, ">AMZN<") > 0 && pos(h, ">AMZN<") < pos(h, ">MSFT<") && pos(h, ">MSFT<") < pos(h, ">PLTR<") && pos(h, ">PLTR<") < pos(h, ">SHOP<"), h);
+t("labels are the page's: SELL · REDUCE 50% · BUY · เติมกลับ", /hs-badge[^>]*>SELL</.test(h) && /hs-badge[^>]*>REDUCE 50%</.test(h) && /hs-badge[^>]*>BUY</.test(h) && /hs-badge[^>]*>เติมกลับ</.test(h), h);
+t("an expired alert is not shown", h.indexOf("OLD") < 0);
+t("each row says its ticker's grade", /AMZN<\/b>\s*<span class="hs-grade">B</.test(h) && /PLTR<\/b>\s*<span class="hs-grade">A</.test(h), h);
+// AMZN: day 1 = 14 Dec (Mon) · 15 Dec's bar final at 16 Dec 00:00Z → day 2 at Wed 10:00Z · 16 Dec's not yet
+function rowOf(html, tk) { var i = html.indexOf(">" + tk + "<"); if (i < 0) return ""; var s = html.lastIndexOf("<li", i); return html.slice(s, html.indexOf("</li>", i)); }
+t("day N of 3 from the engine's clock rule: AMZN (first close Mon 14) is on day 2 on Wednesday morning UTC", /วันที่ 2\/3/.test(rowOf(h, "AMZN")) && /●●○/.test(rowOf(h, "AMZN")), rowOf(h, "AMZN"));
+t("MSFT (2nd day at its scan, 14 Dec) is on day 3", /วันที่ 3\/3/.test(rowOf(h, "MSFT")) && /●●●/.test(rowOf(h, "MSFT")), rowOf(h, "MSFT"));
+t("PLTR (first close 16 Dec, not final yet but scanned) is on day 1", /วันที่ 1\/3/.test(rowOf(h, "PLTR")) && /●○○/.test(rowOf(h, "PLTR")), rowOf(h, "PLTR"));
+t("the dots carry a text alternative (aria-label วันที่ N จาก 3)", /aria-label="วันที่ 2 จาก 3"/.test(rowOf(h, "AMZN")), rowOf(h, "AMZN"));
+t("the date the run began, in Thai (เริ่ม 11 ธ.ค.)", /เริ่ม 11 ธ\.ค\./.test(rowOf(h, "MSFT")), rowOf(h, "MSFT"));
+t("an unconfirmed alert says รอยืนยัน", /รอยืนยัน/.test(rowOf(h, "MSFT")) && !/รอยืนยัน/.test(rowOf(h, "AMZN")));
+t("with a SELL / REDUCE the card is red (gc-danger)", /class="hs-card gc-card gc-danger/.test(h), h.slice(0, 200));
+t("it names where the list comes from (the scan's day and time) and links to the full page", /จากผลสแกน 16 ธ\.ค\./.test(h) && /href="\/system-daily-trading"/.test(h), h);
+t("the count of signals is in the heading", /4 สัญญาณ/.test(h), h);
+t("no baht anywhere, and no title / aria-label carrying ฿", h.indexOf("฿") < 0 && !/(title|aria-label)="[^"]*฿/.test(h));
+
+// ---- states ----
+var none = A.C.html({ items: [], from: 0, scanned: false }, NOW);
+t("never scanned in this browser → neutral card telling how to get a scan", /gc-neutral/.test(none) && /ยังไม่เคยสแกน/.test(none) && /Load Latest Data/.test(none) && none.indexOf("<li") < 0, none);
+var quiet = A.C.html({ items: [], from: D("2026-12-16T00:12:00Z"), scanned: true }, NOW);
+t("scanned, no live signal → calm neutral line + the scan's time", /gc-neutral/.test(quiet) && /ไม่มีสัญญาณใหม่ใน 3 วันทำการ/.test(quiet) && /16 ธ\.ค\./.test(quiet) && quiet.indexOf("<li") < 0, quiet);
+var buys = A.C.html({ items: [alert({ ticker: "PLTR", kind: "BUY" })], from: NOW - 1000, scanned: true }, NOW);
+t("only buys → the calm green card (gc-calm)", /class="hs-card gc-card gc-calm/.test(buys), buys.slice(0, 200));
+var evil = A.C.html({ items: [alert({ ticker: "<img src=x>", kind: "SELL", grade: "<b>", since: "<s>" })], from: NOW, scanned: true }, NOW);
+t("what comes out of localStorage is escaped", evil.indexOf("<img") < 0 && evil.indexOf("&lt;img") >= 0 && evil.indexOf("<b>") < 0, evil);
+
+// ---- staying first in #mcRoot ----
+A.ctx.HomeSdtCard.render();
+t("drawing again does not add a second card", A.mc.children.filter(function (c) { return c.id === "hsRoot"; }).length === 1);
+A.mc.innerHTML = "<section>redrawn</section>";   // mission-control-page.js render()
+t("after a redraw of #mcRoot the card is gone…", !find(A.body, "hsRoot"));
+A.observe();
+t("…and the observer puts it back first", A.mc.firstChild && A.mc.firstChild.id === "hsRoot");
+var ha = new El("haRoot");
+A.mc.insertBefore(ha, A.mc.firstChild);   // home-action-page.js mounts its box as the first child
+A.observe();
+t("the action box mounting itself first → the card moves back above it", A.mc.children[0].id === "hsRoot" && A.mc.children[1].id === "haRoot", A.mc.children.map(function (c) { return c.id; }));
+A.observe();
+t("…and stays put (one card, one box)", A.mc.children.length === 2);
+
+// ---- redraws ----
+A.store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [alert({ ticker: "NVDA", kind: "BUY", grade: "C" })], from: NOW });
+A.fireWin("sdt-alerts-changed");
+t("sdt-alerts-changed (a scan wrote new alerts) → redrawn", />NVDA</.test(A.card()) && A.card().indexOf(">AMZN<") < 0, A.card());
+A.store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [alert({ ticker: "TSLA", kind: "SELL" })], from: NOW });
+A.fireWin("storage", { key: "unrelated" });
+t("a storage event for another key → not redrawn", />NVDA</.test(A.card()));
+A.fireWin("storage", { key: "sdtAlerts_v1" });
+t("a storage event for sdtAlerts_v1 (another tab) → redrawn", />TSLA</.test(A.card()));
+
+// ---- the clock ----
+var live = A.timers.filter(function (x) { return x.fn; });
+var last = live[live.length - 1];
+var nextMidnight = Math.ceil((NOW + 1) / 864e5) * 864e5;
+t("a timer redraws by itself no later than the next 00:00 UTC (the day count moves then)", !!last && last.ms > 0 && last.ms <= nextMidnight - NOW + 1000, last && last.ms);
+A.clock.now = NOW + 4 * 864e5;
+if (last) last.fn();
+t("…and when it fires after the alert ran out, the card says there is no live signal", /ไม่มีสัญญาณใหม่ใน 3 วันทำการ/.test(A.card()), A.card().slice(0, 300));
+
+// ---- home.html loads it ----
+var home = read("home.html");
+var iT = home.indexOf("/technical-indicators.js?v="), iE = home.indexOf("/system-trading-engine.js?v="), iS = home.indexOf("/system-trading-store.js?v="), iC = home.indexOf("/home-sdt-card.js?v="), iN = home.indexOf("/app-navigation.js?v=");
+t("home.html loads the engine, the store and the card — after technical-indicators, before app-navigation", iT > 0 && iE > iT && iS > iE && iC > iS && iN > iC, { iT: iT, iE: iE, iS: iS, iC: iC, iN: iN });
+t("home.html links the card's stylesheet", /<link rel="stylesheet" href="\/home-sdt-card\.css\?v=[^"]+" \/>/.test(home));
+var nav = read("app-navigation.js"), list = /const SDT_SCRIPTS = \[([\s\S]*?)\];/.exec(nav);
+function tagOf(src, file) { var m = new RegExp("/" + file.replace(/\./g, "\\.") + "\\?v=([^\"']+)").exec(src); return m ? m[1] : null; }
+t("the engine and store tags on /home are the ones the menu's lazy copy uses (SDT_SCRIPTS)", !!list &&
+  tagOf(home, "system-trading-engine.js") === tagOf(list[1], "system-trading-engine.js") && tagOf(home, "system-trading-store.js") === tagOf(list[1], "system-trading-store.js"),
+  { home: [tagOf(home, "system-trading-engine.js"), tagOf(home, "system-trading-store.js")], nav: list && [tagOf(list[1], "system-trading-engine.js"), tagOf(list[1], "system-trading-store.js")] });
+var css = "";
+try { css = read("home-sdt-card.css"); } catch (e) { css = ""; }
+t("stylesheet: kinds take the page's colours (SELL red · REDUCE orange · BUY green · เติมกลับ blue with a green ring)",
+  /\.hs-k-sell \.hs-badge\s*\{[^}]*#ff5c7a/.test(css) && /\.hs-k-reduce \.hs-badge\s*\{[^}]*#fb923c/.test(css) && /\.hs-k-buy \.hs-badge\s*\{[^}]*#34d399/.test(css) && /\.hs-k-topup \.hs-badge\s*\{[^}]*#60a5fa[^}]*#34d399/.test(css));
+
+console.log((pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
+process.exit(fail ? 1 : 0);

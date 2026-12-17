@@ -1,0 +1,233 @@
+(function (root) {
+  "use strict";
+  // ============================================================
+  // /signals — Model 7C signals on a phone (2026-12-17 · round eight)
+  // spec: docs/superpowers/specs/2026-12-17-sdt-signals-home-mobile-design.md §2
+  //
+  // The user: "ทำหน้าเฉพาะที่ให้เปิดบน mobile แล้วเห็นสัญญาณเลย" · chose: the phone scans for itself, with the computer's
+  // settings copied to the server (?doc=sdt, system-trading-store.js publishConfig).
+  //
+  // Opening the page:
+  //   1. draws at once from what this phone kept: the settings copy (sdtRemoteConfig_v1), the last scan (sdt_scan_v1)
+  //      and the last good AI Portfolio Manager read (sdt_pm_v1) — the engine runs on them
+  //   2. meanwhile reads the copy (GET ?doc=sdt) and AI Portfolio Manager (its two GETs, read only)
+  //   3. scans again (/api/ohlc per ticker) only when SystemTradingStore.needsScan says so: no scan kept, one fetched
+  //      before the newest final close could exist (00:00 UTC after each weekday = 07:00 Thai), or the copy watches a
+  //      ticker the scan lacks · "สแกนใหม่" forces it
+  //   4. draws the signals and writes the alerts (sdtAlerts_v1), so /home and the menu badge on this phone agree
+  //   5. brought back on screen (a home-screen app resumes without a reload): draws again — the day count moves with the
+  //      clock — reads the copy again, and scans when needsScan says so (independent review, round eight)
+  // The settings: the copy on the server → the copy kept on this phone → Model 7C's defaults (a yellow note says so).
+  // Holdings: AI Portfolio Manager's (this read, else the last good one) when the copy says so — with neither, NO list:
+  // judged on empty holdings every SELL / REDUCE of a stock held would vanish (the background scan's rule) — or the
+  // copy's own holdings when they are typed by hand.
+  // Shown: SELL → REDUCE 50% → BUY → เติมกลับ, each with day N of 3, the weights (held now → target) and the close in
+  // dollars. No baht, no share counts: the Privacy Lock has nothing to hide here and is not loaded. Nothing is written
+  // to the server. window.SignalsPage. ES5.
+  // ============================================================
+  var BKK_MS = 7 * 3600e3;
+  var ORDER = ["SELL", "REDUCE", "BUY", "TOPUP"];
+  var LABEL = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ" };
+  var KIND_CLASS = { SELL: "sell", REDUCE: "reduce", BUY: "buy", TOPUP: "topup" };
+  var MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+
+  function ST() { return root.SystemTrading; }
+  function S() { return root.SystemTradingStore; }
+  function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+  function isObj(v) { return !!v && typeof v === "object"; }
+  function dayText(ymd) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || "")); return m ? Number(m[3]) + " " + MONTHS[Number(m[2]) - 1] : ""; }
+  function stampText(ms) {
+    if (!(typeof ms === "number" && isFinite(ms) && ms > 0)) return "";
+    var d = new Date(ms + BKK_MS), hh = d.getUTCHours(), mm = d.getUTCMinutes();
+    return d.getUTCDate() + " " + MONTHS[d.getUTCMonth()] + " " + (hh < 10 ? "0" : "") + hh + ":" + (mm < 10 ? "0" : "") + mm + " น.";
+  }
+  function pct(v) { return typeof v === "number" && isFinite(v) ? String(Math.round(v * 100) / 100) + "%" : "—"; }
+  function usd(v) { return typeof v === "number" && isFinite(v) ? "$" + v.toFixed(2) : "—"; }
+  function dots(n, total) { var s = ""; for (var i = 1; i <= total; i++) s += i <= n ? "●" : "○"; return s; }
+  function has(r, note) { return !!r && Array.isArray(r.notes) && r.notes.indexOf(note) >= 0; }
+
+  // ---------------------------------------------------------------- the model (pure: the state in, what to draw out)
+  // st: { cfg, cfgState, cfgError, rec, pm, scanning, scanError } · now (ms)
+  // cfgState: "kept" / "default" while the copy is being read · then "remote" · "none" (the server has none) ·
+  // "error-kept" / "error-default" (it could not be read)
+  function modelOf(st, now) {
+    var cfg = st.cfg, rec = st.rec, pm = st.pm || { state: "idle" }, notes = [];
+    var m = { list: null, scanning: !!st.scanning, scannedAt: rec ? rec.scannedAt : null, asOf: null, watchedN: cfg ? cfg.tickers.length : 0, heldN: 0, notes: notes,
+      block: null, waiting: null };
+    if (st.cfgState === "none" || st.cfgState === "error-default") {
+      notes.push({ tone: "warn", text: "ใช้ค่าตั้งมาตรฐาน (Model 7C 19 ตัว · เป้า 15 / 8 / 5) — ยังไม่มีค่าตั้งจากคอม: ถ้าเคยแก้ค่าตั้งไว้ เปิดหน้า System Daily Trading บนคอมเครื่องนั้นหนึ่งครั้งเพื่อส่งขึ้นมา" +
+        (st.cfgState === "error-default" && st.cfgError ? " · อ่านค่าตั้งไม่ได้: " + st.cfgError : "") });
+    } else if (st.cfgState === "error-kept") {
+      notes.push({ tone: "quiet", text: "อ่านค่าตั้งล่าสุดไม่ได้" + (st.cfgError ? " (" + st.cfgError + ")" : "") + " — ใช้ชุดที่จำไว้ในเครื่องนี้" });
+    }
+    if (!rec) {
+      if (st.scanning) m.waiting = "กำลังสแกนครั้งแรก… (ราว 5–10 วินาที)";
+      else if (st.scanError) m.block = { text: st.scanError + " — ลองใหม่อีกครั้ง", retry: true };
+      else m.waiting = "กำลังเตรียมข้อมูล…";
+      return m;
+    }
+    var usePm = cfg.source === "pm";
+    if (usePm && !(pm.state === "ok" && pm.view)) {
+      if (pm.state === "error") m.block = { text: "อ่านหุ้นที่ถือจาก AI Portfolio Manager ไม่ได้ (" + (pm.error || "ไม่ทราบสาเหตุ") + ") — ยังบอกสัญญาณไม่ได้: ถ้าคิดโดยไม่รู้ว่าถืออะไร สัญญาณขาย / REDUCE จะหายไปหมด", retry: true };
+      else m.waiting = "กำลังอ่านหุ้นที่ถือจาก AI Portfolio Manager…";
+      return m;
+    }
+    if (usePm && pm.kept && pm.error) notes.push({ tone: "quiet", text: "อ่าน AI Portfolio Manager ไม่ได้ (" + pm.error + ") — ใช้หุ้นที่ถือจากครั้งก่อน" + (pm.at ? " (" + stampText(pm.at) + ")" : "") });
+    var E = ST(), held = S().heldOf(cfg, usePm ? pm : null);
+    var res = E.scan({ series: rec.series, holdings: held.holdings, weights: held.weights, outside: held.outsidePct, capital: null, now: rec.scanAt, watchlist: S().watchlistOf(cfg) });
+    var rows = {};
+    res.rows.forEach(function (r) { rows[r.ticker] = r; });
+    var live = E.alertsOf(res).filter(function (a) { return E.alertDayOf(a, now) != null; });
+    live = live.map(function (a, i) { return { a: a, i: i }; }).sort(function (x, y) { return ORDER.indexOf(x.a.kind) - ORDER.indexOf(y.a.kind) || x.i - y.i; }).map(function (x) { return x.a; });
+    m.list = live.map(function (a) {
+      var r = rows[a.ticker] || {};
+      return { kind: a.kind, ticker: a.ticker, grade: a.grade, day: E.alertDayOf(a, now), total: E.ALERT_DAYS, since: a.since, close: r.close, date: r.date,
+        cur: r.currentWeight, target: r.weight, unconfirmed: !!a.unconfirmed, stale: has(r, "stale"), partial: has(r, "partial") };
+    });
+    m.res = res;
+    m.asOf = res.asOf;
+    m.heldN = held.holdings.length;
+    var failed = (rec.failed || []).filter(function (tk) { return cfg.tickers.indexOf(tk) >= 0; });
+    var missing = cfg.tickers.filter(function (tk) { return !rec.series || !rec.series[tk]; }).filter(function (tk) { return failed.indexOf(tk) < 0; });
+    if (failed.length || missing.length) notes.push({ tone: "quiet", text: "ดึงราคาไม่ได้: " + failed.concat(missing).join(", ") + " — ตัวนี้ยังไม่ถูกตัดสิน" });
+    if (st.scanError) notes.push({ tone: "quiet", text: st.scanError + " — แสดงผลสแกนครั้งก่อน" });
+    return m;
+  }
+
+  // ---------------------------------------------------------------- drawing
+  function whatOf(s) {
+    if (s.kind === "SELL") return "ขายทั้งหมด" + (s.cur > 0 ? " · ถืออยู่ " + pct(s.cur) : "");
+    if (s.kind === "REDUCE") return "ถืออยู่ " + pct(s.cur) + " → ลดเหลือ " + pct(s.target);
+    if (s.kind === "TOPUP") return "ถืออยู่ " + pct(s.cur) + " → เติมกลับถึง " + pct(s.target);
+    return "ซื้อถึง " + pct(s.target) + (s.partial ? " (เงินที่เหลือได้เท่านี้)" : "");
+  }
+  function cardHtml(s) {
+    var day = s.day == null ? "" : '<span class="sg-days" aria-label="วันที่ ' + s.day + " จาก " + s.total + '">' + dots(s.day, s.total) + '</span><span class="sg-day">วันที่ ' + s.day + "/" + s.total + "</span>";
+    var meta = ["ราคาปิด " + usd(s.close) + (s.date ? " (" + dayText(s.date) + ")" : "")];
+    if (s.since) meta.push("เงื่อนไขครบตั้งแต่ " + dayText(s.since));
+    if (s.unconfirmed) meta.push('<span class="sg-flag">รอยืนยัน</span>');
+    if (s.stale) meta.push('<span class="sg-flag">ราคาเก่า</span>');
+    return '<article class="sg-sig sg-k-' + (KIND_CLASS[s.kind] || "buy") + '" data-tk="' + esc(s.ticker) + '">' +
+      '<div class="sg-sig-top"><span class="sg-kind">' + esc(LABEL[s.kind] || s.kind) + "</span>" + day + "</div>" +
+      '<div class="sg-sig-name"><b class="sg-tk">' + esc(s.ticker) + '</b><span class="sg-grade">Grade ' + esc(s.grade) + "</span></div>" +
+      '<p class="sg-what">' + esc(whatOf(s)) + "</p>" +
+      '<p class="sg-meta">' + meta.map(function (x) { return x.charAt(0) === "<" ? x : esc(x); }).join(" · ") + "</p></article>";
+  }
+  function html(m) {
+    m = isObj(m) ? m : {};
+    var status = m.scanning ? "กำลังสแกนราคาล่าสุด…" : m.scannedAt ? (m.asOf ? "ราคาปิด " + dayText(m.asOf) + " · " : "") + "สแกน " + stampText(m.scannedAt) : "ยังไม่มีผลสแกนในเครื่องนี้";
+    var top = '<header class="sg-top"><div class="sg-head"><h1 class="sg-title">สัญญาณ Model 7C</h1><p class="sg-status" role="status" aria-live="polite">' + esc(status) + "</p></div>" +
+      '<button class="sg-scan" type="button" data-sg="scan"' + (m.scanning ? " disabled" : "") + ">" + (m.scanning ? "กำลังสแกน…" : "สแกนใหม่") + "</button></header>";
+    var notes = (m.notes || []).map(function (n) { return '<p class="sg-note sg-note-' + (n.tone === "warn" ? "warn" : "quiet") + '">' + esc(n.text) + "</p>"; }).join("");
+    var body;
+    if (m.block) body = '<section class="sg-block gc-card gc-danger"><p>' + esc(m.block.text) + "</p>" + (m.block.retry ? '<button class="sg-retry" type="button" data-sg="retry">ลองใหม่</button>' : "") + "</section>";
+    else if (!Array.isArray(m.list)) body = '<section class="sg-wait gc-card gc-neutral"><p>' + esc(m.waiting || "กำลังเตรียมข้อมูล…") + "</p></section>";
+    else if (!m.list.length) body = '<section class="sg-calm gc-card gc-neutral"><p class="sg-calm-big">วันนี้ไม่มีสัญญาณ — ถือตามเดิม</p>' +
+      '<p class="sg-calm-sub">ติดตาม ' + (m.watchedN || 0) + " ตัว · ถืออยู่ " + (m.heldN || 0) + " ตัว · แสดงเฉพาะสัญญาณใน 3 วันทำการแรก</p></section>";
+    else body = '<section class="sg-list" aria-label="สัญญาณ ' + m.list.length + ' รายการ">' + m.list.map(cardHtml).join("") + "</section>";
+    var foot = '<footer class="sg-foot"><a class="sg-link" href="/system-daily-trading">เปิดหน้าเต็ม →</a><a class="sg-link" href="/home">Home</a>' +
+      "<p>ตามกฎ Model 7C ที่คุณตั้งไว้ · ราคาปิดของแท่งที่ปิดตลาดแล้ว · ไม่ใช่คำแนะนำการลงทุน</p></footer>";
+    return top + notes + body + foot;
+  }
+
+  // ---------------------------------------------------------------- the controller
+  var state = { cfg: null, cfgState: "default", cfgError: null, rec: null, pm: { state: "idle", view: null, at: null, error: null }, scanning: false, scanError: null, opened: null, busy: null };
+  var rootEl = null;
+  function draw() {
+    if (!rootEl) return null;
+    var m = modelOf(state, Date.now()), out = html(m);
+    if (rootEl.innerHTML !== out) rootEl.innerHTML = out;
+    return m;
+  }
+  // the alerts of what is on screen — only when it was judged (a list) from a scan
+  function keepAlerts(m) {
+    if (!m || !Array.isArray(m.list) || !m.res || !state.rec) return;
+    try { S().writeAlerts(ST().alertsOf(m.res), state.rec.scannedAt); } catch (e) { /* not kept: the page still shows them */ }
+  }
+  function finish() { keepAlerts(draw()); }
+  function readPm() {
+    return S().readPm().then(function (next) {
+      if (next.state === "ok") { S().savePm(next); state.pm = next; return null; }
+      if (state.pm.state === "ok" && state.pm.view) { state.pm = { state: "ok", view: state.pm.view, at: state.pm.at, error: next.error, kept: true }; return null; }
+      return S().loadPm().then(function (saved) {
+        state.pm = saved ? { state: "ok", view: saved.view, at: saved.at, error: next.error, kept: true } : next;
+      });
+    }).then(draw);
+  }
+  function readCopy() {
+    // a copy in hand (kept on this phone, or read earlier — the page brought back on screen reads it again) stays in use
+    var hadKept = state.cfgState === "kept" || state.cfgState === "remote" || state.cfgState === "error-kept";
+    return S().readRemoteConfig().then(function (r) {
+      if (r.state === "ok") { state.cfg = r.config; state.cfgState = "remote"; state.cfgError = null; }
+      else if (r.state === "none") { state.cfg = S().cleanConfig(null); state.cfgState = "none"; state.cfgError = null; }
+      else { state.cfgState = hadKept ? "error-kept" : "error-default"; state.cfgError = r.error || null; }
+      draw();
+    });
+  }
+  function scan() {
+    state.scanning = true;
+    state.scanError = null;
+    draw();
+    return S().fetchSeries(state.cfg.tickers.slice()).then(function (rec) {
+      if (rec.ok) { state.rec = rec; return S().saveScan(rec); }
+      state.scanError = "ดึงราคาไม่ได้";
+      return null;
+    }, function () { state.scanError = "ดึงราคาไม่ได้"; }).then(function () { state.scanning = false; draw(); });
+  }
+  // "สแกนใหม่" / "ลองใหม่": AI Portfolio Manager read again and every price fetched again — one at a time
+  function scanNow() {
+    if (state.busy) return state.busy;
+    var pmRead = readPm();
+    state.busy = Promise.all([scan(), pmRead]).then(finish, finish).then(function () { state.busy = null; });
+    return state.busy;
+  }
+  // brought back on screen: draw (the day count) · read the copy · scan when a newer close can exist — skipped while
+  // anything runs (opening, a scan)
+  function resume() {
+    if (!rootEl || !state.opened || state.busy) return null;
+    draw();
+    state.busy = readCopy().then(function () {
+      if (!S().needsScan(state.rec, state.cfg.tickers, Date.now())) return null;
+      return Promise.all([scan(), readPm()]);
+    }).then(finish, finish).then(function () { state.busy = null; });
+    return state.busy;
+  }
+  function open(el) {
+    if (state.opened) return state.opened;
+    rootEl = el;
+    var d = root.document;
+    if (d && typeof d.addEventListener === "function") d.addEventListener("visibilitychange", function () { if (d.visibilityState === "visible") resume(); });
+    if (typeof root.addEventListener === "function") root.addEventListener("pageshow", function (e) { if (e && e.persisted) resume(); });
+    if (el && typeof el.addEventListener === "function") el.addEventListener("click", function (e) {
+      var b = e && e.target && typeof e.target.closest === "function" ? e.target.closest("[data-sg]") : null;
+      if (!b || b.disabled) return;
+      var act = b.getAttribute("data-sg");
+      if (act === "scan" || act === "retry") scanNow();
+    });
+    var kept = S().keptRemoteConfig();
+    state.cfg = kept ? kept.config : S().cleanConfig(null);
+    state.cfgState = kept ? "kept" : "default";
+    state.pm = { state: "loading", view: null, at: null, error: null };
+    draw();
+    var pmRead = readPm();
+    var copy = readCopy();
+    var restore = Promise.all([S().loadScan(), S().loadPm()]).then(function (got) {
+      if (got[0] && !state.rec) state.rec = got[0];
+      if (got[1] && state.pm.state !== "ok") state.pm = { state: "ok", view: got[1].view, at: got[1].at, error: state.pm.state === "error" ? state.pm.error : null, kept: true };
+      draw();
+    });
+    state.busy = state.opened = Promise.all([restore, copy]).then(function () {
+      if (S().needsScan(state.rec, state.cfg.tickers, Date.now())) return scan();
+      return null;
+    }).then(function () { return pmRead; }).then(finish, finish).then(function () { state.busy = null; });
+    return state.opened;
+  }
+
+  function boot() { var d = root.document, el = d && d.getElementById ? d.getElementById("sgRoot") : null; if (el) open(el); }
+  root.SignalsPage = { modelOf: modelOf, html: html, open: open, scanNow: scanNow, resume: resume, state: state };
+  var d0 = root.document;
+  if (d0) {
+    if (d0.readyState === "loading" && typeof d0.addEventListener === "function") d0.addEventListener("DOMContentLoaded", boot);
+    else boot();
+  }
+})(typeof window !== "undefined" ? window : this);

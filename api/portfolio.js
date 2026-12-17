@@ -4,6 +4,7 @@ const { isPasswordValid } = require("../lib/auth");
 const { isValidPortfolioData } = require("../lib/portfolio-validation");
 const { isValidJournalDoc, JOURNAL_STATE_ID } = require("../lib/journal-validation");
 const { isValidPmSettingsDoc, PM_STATE_ID } = require("../lib/pm-settings-validation");
+const { isValidSdtSettingsDoc, SDT_STATE_ID } = require("../lib/sdt-settings-validation");
 const { parseJsonBody } = require("../lib/request-body");
 
 function send(res, status, payload) {
@@ -76,6 +77,15 @@ function resolveDocTarget(req) {
       id: PM_STATE_ID,
       isValid: isValidPmSettingsDoc,
       rejectMessage: "Refusing to save: PM settings are malformed."
+    };
+  }
+  // `?doc=sdt` (2026-12-17): the copy of System Daily Trading's settings the phone page /signals scans with — its own
+  // row and validator (no baht in it)
+  if (doc === "sdt") {
+    return {
+      id: SDT_STATE_ID,
+      isValid: isValidSdtSettingsDoc,
+      rejectMessage: "Refusing to save: System Daily Trading settings are malformed."
     };
   }
   return null;

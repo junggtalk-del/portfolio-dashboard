@@ -29,6 +29,11 @@
   //   HOLD, with a raised target). Inside the band a HOLD needs nothing; above it the page only says so (round five: the
   //   user's bands A 10–15 · B 7–10 · C 3–6 around the targets 15 / 8 / 5).
   //   A held stock whose signals are not complete (no SMA 200 yet · no price) is not judged: HOLD, weight kept.
+  //   trades      round seven (the user, 2026-12-17: "อยาก track ได้ด้วยว่า กำไร ขาดทุน แต่ละไม้เท่าไหร่ แล้วรวมทั้งหมด"): the real
+  //               fills, kept with Decision Journal's trades, as round trips with their profit in the broker's baht, the
+  //               win rate, price vs the signal and "the system, exactly" — system-daily-trading-trades.js draws it in two
+  //               slots of its own; a signal tile's "บันทึกว่าทำแล้ว" opens its form. The journal document is the one
+  //               thing this page writes (never AI Portfolio Manager).
   // Rules live in system-trading-engine.js (window.SystemTrading). What is kept, fetched and read lives in
   // system-trading-store.js (window.SystemTradingStore). This file draws.
   // Fetching (round six — the user: "ไม่ต้อง load ดึงค่าทุกครั้งที่เข้ามาให้จำค่าเดิมเอาไว้"): opening the page shows the
@@ -61,6 +66,10 @@
   var ST = window.SystemTrading;
   var PM = window.SystemTradingPM;      // system-trading-pm.js: AI Portfolio Manager's two answers → percentages
   var S = window.SystemTradingStore;    // system-trading-store.js: the config, what is kept, what is fetched
+  // system-daily-trading-trades.js (round seven): the real trades card — fills kept with Decision Journal, round trips,
+  // profit in the broker's baht. Its two slots (#sdtTrades · #sdtTrForm) are its own; this file hands it the kept closes,
+  // the rate and the lock, and opens its form from a signal tile ("บันทึกว่าทำแล้ว"). Absent → the page works without it.
+  var TR = window.SystemDailyTradingTrades || null;
   var PM_NAME = "AI Portfolio Manager", PM_PAGE = "/portfolio-manager";
   var NAME_MAX = S.NAME_MAX;
   var MO = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
@@ -106,7 +115,7 @@
   // fx = the USD/THB rate the share counts use: { thb, date } · null = none could be had
   var state = { cfg: null, series: {}, failed: [], cached: false, loaded: false, loading: false, done: null, error: false, filter: "ALL", capitalInvalid: false,
     scannedAt: null, scanAt: null, restoring: false, opened: null, editorOpen: false, resetArmed: false,
-    pm: { state: "idle", view: null, at: null, error: null }, fx: null };
+    pm: { state: "idle", view: null, at: null, error: null }, fx: null, lastRes: null };
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function trim(s) { return String(s == null ? "" : s).replace(/^\s+|\s+$/g, ""); }
@@ -120,7 +129,10 @@
 
   // ---------------------------------------------------------------- config (system-trading-store.js · this browser)
   var parseCapital = S.parseCapital, parseWeight = S.parseWeight, parseCap = S.parseCap;
-  var cleanConfig = S.cleanConfig, loadConfig = S.loadConfig, saveConfig = S.saveConfig, watchlistOf = S.watchlistOf, tickersIn = S.tickersIn;
+  var cleanConfig = S.cleanConfig, loadConfig = S.loadConfig, watchlistOf = S.watchlistOf, tickersIn = S.tickersIn;
+  // round eight (2026-12-17): every save is followed — once the saves stop — by the copy the phone page /signals scans
+  // with (system-trading-store.js publishConfig: no baht in it · a browser with older settings never overwrites it)
+  function saveConfig(cfg) { S.saveConfig(cfg); S.schedulePublish(); }
   var GradeOps = S.GradeOps, TickerOps = S.TickerOps;
   function toggleHolding(holdings, tk) { return S.toggleHolding(holdings, tk, tickers()); }
 
@@ -441,7 +453,8 @@
   // One item per stock with something to do: SELL · REDUCE 50% (still to do) on one side; เติมกลับ, then BUY, on the
   // other — the order the cash goes in. What to trade is written out; baht and shares are masked like the table's.
   // al = the alert of this stock (round six: in the first 3 trading days of its signal) — a chip says which day
-  function sigHtml(r, lock, pm, al) {
+  // logBtn = the trades card is on the page (round seven): the tile carries "บันทึกว่าทำแล้ว"
+  function sigHtml(r, lock, pm, al, logBtn) {
     var cap = weight(r.cap), kind, badge, amt, why, extra = [];
     if (r.action === "SELL") {
       kind = "sell"; badge = '<span class="sdt-badge sdt-b-sell">' + LABEL.SELL + "</span>"; why = "Close ≤ SMA 200";
@@ -466,11 +479,13 @@
       (al ? '<span class="sdt-sig-new">ใหม่ · วันที่ ' + al.day + "/" + ST.ALERT_DAYS + "</span>" : "") +
       (unconfirmed(r) ? '<span class="sdt-sig-flag">' + UNCONFIRMED + "</span>" : "") + "</span>" +
       '<span class="sdt-sig-amt">' + amt + '</span><span class="sdt-sig-why">' + why + "</span>" +
-      extra.map(function (x) { return '<span class="sdt-sig-note">' + esc(x) + "</span>"; }).join("") + "</div>";
+      extra.map(function (x) { return '<span class="sdt-sig-note">' + esc(x) + "</span>"; }).join("") +
+      // round seven: done it for real → the trades card's form, filled in from this tile (its price and size to correct)
+      (logBtn ? '<button type="button" class="gc-btn gc-btn-ghost sdt-sig-log" data-log="' + r.ticker + '" aria-label="บันทึกว่าทำแล้ว ' + r.ticker + '">บันทึกว่าทำแล้ว</button>' : "") + "</div>";
   }
   // money = the line that says where the baht amounts come from and which rate the share counts use ("" = no amounts)
   // alerts = the alerts running now, each with its `day` (round six) — their tiles carry a chip
-  function signalsHtml(res, lock, pm, money, alerts) {
+  function signalsHtml(res, lock, pm, money, alerts, logBtn) {
     var alertOf = Object.create(null);
     (Array.isArray(alerts) ? alerts : []).forEach(function (a) { alertOf[a.ticker] = a; });
     var sells = res.rows.filter(function (r) { return r.action === "SELL" || (r.action === "REDUCE" && !reduceDone(r)); });
@@ -489,7 +504,7 @@
     }
     function side(key, title, list, none, tail) {
       return '<div class="sdt-sig-side sdt-sig-side-' + key + '" data-side="' + key + '"><h3 class="sdt-sig-sh">' + title + " <b>" + list.length + "</b></h3>" +
-        (list.length ? '<div class="sdt-sig-list">' + list.map(function (r) { return sigHtml(r, lock, pm, alertOf[r.ticker] || null); }).join("") + "</div>" : '<p class="sdt-sig-none">' + none + "</p>") + tail + "</div>";
+        (list.length ? '<div class="sdt-sig-list">' + list.map(function (r) { return sigHtml(r, lock, pm, alertOf[r.ticker] || null, logBtn); }).join("") + "</div>" : '<p class="sdt-sig-none">' + none + "</p>") + tail + "</div>";
     }
     // said where the figures are: whose money the ≈ ฿ is, and the rate behind the share counts (no amount in the line:
     // it reads the same under the lock)
@@ -601,7 +616,7 @@
         "<td></td><td></td><td></td><td></td><td></td>" +
         '<td class="gc-cell-num">' + weight(tt.cashPct) + '</td><td class="gc-cell-num">' + baht(tt.cashValue, lock) + "</td></tr>";
     }
-    return signalsHtml(res, lock, pm, money, view.alerts) + '<section class="sdt-summary">' +
+    return signalsHtml(res, lock, pm, money, view.alerts, !!view.log) + '<section class="sdt-summary">' +
       sumCard("Total Invested in Stocks", "invested", fig, lock) + sumCard("Cash / SGOV Reserve", "cash", fig, lock) +
       '<article class="gc-card gc-neutral gc-tile sdt-sum"><span class="sdt-sum-t">สัญญาณวันนี้</span><div class="sdt-counts">' +
       COUNTS.map(function (a) { return '<div class="sdt-count sdt-c-' + a.toLowerCase() + '"><span>' + a + '</span><b class="gc-num gc-num-s" data-count="' + a + '">' + c[a] + "</b></div>"; }).join("") +
@@ -757,13 +772,16 @@
       var watched = tickers(), failed = state.failed.filter(function (tk) { return watched.indexOf(tk) >= 0; });
       var fig = figuresOf(res, held.pm ? state.pm.view : null);
       if (held.pm && state.pm.kept && state.pm.error) fig.stale = true;
+      state.lastRes = res;   // the rows a signal tile's "บันทึกว่าทำแล้ว" fills the trades form from
       el.innerHTML = resultsHtml(res, { filter: state.filter, locked: locked(), failed: failed, cached: state.cached, pm: held.pm, outside: held.outside, fx: state.fx,
-        noMoney: res.totals.capital == null ? (held.pm ? "pm" : "manual") : null, figures: fig, alerts: live, unscanned: unscannedNow() });
+        noMoney: res.totals.capital == null ? (held.pm ? "pm" : "manual") : null, figures: fig, alerts: live, unscanned: unscannedNow(), log: !!trades });
       wireResults(root);
+      if (trades) trades.drawCard();   // new closes or a new rate move the open round trips (redrawn only when they changed)
       return;
     }
     drawAlert(root, liveAlerts(S.readAlerts(nowMs), nowMs));
     wireResults(root);
+    if (trades) trades.drawCard();
   }
   // the whole page (the holdings card is rebuilt with the rest, so the state its capital field caused goes first)
   function draw(root) {
@@ -772,6 +790,7 @@
     drawConfig(root, res ? res.asOf : null);
     drawHoldings(root);
     drawResults(root, res);
+    if (trades) trades.draw();   // the lock reaches the trades card and its form too
   }
   // a scan starting or finishing: the results are redrawn, and on the config card only the button and the EOD line
   // change — rewritten in place. Rebuilding the card here would take the keyboard off the button that was just
@@ -1006,12 +1025,30 @@
       b.addEventListener("click", function () { state.filter = b.getAttribute("data-filter"); drawResults(root); });
     });
     each(root.querySelectorAll(".sdt-retry"), function (b) { b.addEventListener("click", function () { load(root); }); });
+    // round seven: a signal acted on for real → the trades form, filled in from that row
+    each(root.querySelectorAll(".sdt-sig-log"), function (b) {
+      b.addEventListener("click", function () {
+        var tk = b.getAttribute("data-log"), rows = state.lastRes ? state.lastRes.rows : [];
+        var row = null;
+        each(rows, function (r) { if (r.ticker === tk) row = r; });
+        if (trades && row) trades.prefill(row);
+      });
+    });
   }
 
   // ---------------------------------------------------------------- data (system-trading-store.js fetches and keeps)
   function mounted(root) { var m = root.querySelector("#sdtConfig"); return !!m && !!m.innerHTML; }
-  // the page's parts (alert banner · config bar · holdings · results) — each is redrawn on its own afterwards
-  function mount(root) { root.innerHTML = '<div id="sdtAlert"></div><div id="sdtConfig"></div><div id="sdtHoldings"></div><div id="sdtResults"></div>' + RULES_HTML; }
+  // the page's parts (alert banner · config bar · holdings · results · round seven: the real trades card and its form) —
+  // each is redrawn on its own afterwards
+  var trades = null;
+  // what the trades card reads at every draw: the kept closes, the rate, the lock and the tickers watched
+  function tradesCtx() { return { locked: locked(), series: state.series, fx: state.fx, tickers: tickers() }; }
+  function mount(root) {
+    root.innerHTML = '<div id="sdtAlert"></div><div id="sdtConfig"></div><div id="sdtHoldings"></div><div id="sdtResults"></div>' +
+      (TR ? '<div id="sdtTrades"></div><div id="sdtTrForm"></div>' : "") + RULES_HTML;
+    trades = TR ? TR.attach(root, tradesCtx) : null;
+    if (trades) trades.open();   // reads the journal once (GET) and sends any fill still waiting
+  }
   var pmSeq = 0;
   // AI Portfolio Manager, READ ONLY (system-trading-store.js readPm: two GETs, both answers or nothing). A good answer is
   // kept for the next visit. A read that fails keeps the last good one — this visit's, or the one kept from before —
@@ -1091,6 +1128,8 @@
     S.setPageScan(function () { return load(root); });
     var usePm = pmSource();
     var reading = usePm ? readPm(root) : null;
+    // round eight: the settings copy on the server catches up with this browser's (quiet: nothing on the page depends on it)
+    var publishing = S.publishConfig(state.cfg);
     draw(root);
     var restore = Promise.all([S.loadScan(), usePm ? S.loadPm() : null]).then(function (got) {
       var rec = got[0], kept = got[1];
@@ -1111,7 +1150,7 @@
       // this page first): the request still stands — scan now (independent review, round six)
       if (S.scanDue(rec ? rec.scannedAt : null)) { S.clearDue(); load(root); }
     });
-    state.opened = Promise.all([restore, reading]);
+    state.opened = Promise.all([restore, reading, publishing]);
     return state.opened;
   }
   // holding-revalue.js marked AI Portfolio Manager's values to the newest close and saved them (1.5 s after Load Latest

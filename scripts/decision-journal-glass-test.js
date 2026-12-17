@@ -275,8 +275,8 @@ function runAll() {
   t("HTML: glass-cards.css (gc-2) once, after mission-control.css, before decision-journal.css",
     (DJ_HTML.match(/\/glass-cards\.css\?v=/g) || []).length === 1 && iMc >= 0 && iMc < iGc && iGc < iDj, [iMc, iGc, iDj]);
   t("HTML: Inter 700 loaded", /fonts\.googleapis\.com\/css2\?family=Inter:wght@[^"&]*700/.test(DJ_HTML));
-  t("HTML: decision-journal.css 20261122-dj-8 · page script 20261122-dj-9 (pnlCls: a figure that rounds to 0 is neutral)",
-    /decision-journal\.css\?v=20261122-dj-8"/.test(DJ_HTML) && /decision-journal-page\.js\?v=20261122-dj-9"/.test(DJ_HTML));
+  t("HTML: decision-journal.css 20261122-dj-8 · page script 20261217-dj-10 (sdt trades are read-only here)",
+    /decision-journal\.css\?v=20261122-dj-8"/.test(DJ_HTML) && /decision-journal-page\.js\?v=20261217-dj-10"/.test(DJ_HTML));
   t("HTML: the loading placeholder is a neutral glass card",
     /<main id="djRoot" class="dj-page"><div class="dj-empty gc-card gc-neutral"><strong>กำลังโหลด Decision Journal…<\/strong><\/div><\/main>/.test(DJ_HTML));
 

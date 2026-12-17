@@ -82,6 +82,7 @@ Box.prototype.find = function (sel) {
   var k = sel.slice(1);
   return this._els.filter(function (e) { return sel.charAt(0) === "#" ? e.attrs.id === k : (" " + (e.attrs["class"] || "") + " ").indexOf(" " + k + " ") >= 0; });
 };
+Box.prototype.scrollIntoView = function () { this.scrolled = (this.scrolled || 0) + 1; };   // round seven: how often a slot was brought into view
 function Root() { this._html = ""; this.boxes = []; this.mounts = 0; }
 Object.defineProperty(Root.prototype, "innerHTML", { get: function () { return this._html; }, set: function (v) {
   this._html = String(v); this.boxes = []; this.mounts++;
@@ -136,6 +137,17 @@ function page(o) {
   // dated 2026-12-15 · a number = that rate · "throw" = offline · { status } = that HTTP status (with { body }: its JSON) · { body } = that JSON ·
   // { badJson: true } = an answer that is not JSON · a function → any of those, or a promise of one
   var fxCalls = [], fxOpts = [], fx = { answer: o.fx };
+  // round seven: Decision Journal's document (/api/portfolio?doc=journal) — a server of its own, apart from AI Portfolio
+  // Manager's two reads: jr.doc = what the server holds (o.journal · undefined = nothing yet → { data: null }) · GET answers
+  // it, PUT replaces it · jr.fail = { get, put } — a number = that HTTP status, "throw" = offline (the test may change it) ·
+  // jr.onPut(doc) runs before a PUT is stored (to play another device writing at the same moment)
+  var jr = { doc: o.journal === undefined ? null : JSON.parse(JSON.stringify(o.journal)), fail: o.journalFail || {}, gets: 0, puts: [], onPut: null, onGet: null, bodyOf: null };
+  // jr.bodyOf(n) → the JSON a GET answers instead of { data: jr.doc } (a server that answers without "data") ·
+  // ls.fail[key] = true → localStorage.setItem(key) throws (a full or blocked store) — the test may change both
+  var ls = { fail: {} };
+  // round eight: the settings copy (/api/portfolio?doc=sdt) — a server of its own: sd.doc = what it holds (o.sdtCopy ·
+  // undefined = nothing yet → { data: null }) · sd.fail = { get, put } like jr.fail · sd.gets / sd.puts
+  var sd = { doc: o.sdtCopy === undefined ? null : JSON.parse(JSON.stringify(o.sdtCopy)), fail: o.sdtFail || {}, gets: 0, puts: [] };
   var doc = { readyState: o.ready ? "complete" : "loading", listeners: {}, rootEl: o.ready || null,
     getElementById: function (id) { return id === "sdtRoot" ? doc.rootEl : null; },
     addEventListener: function (ev, fn) { (doc.listeners[ev] = doc.listeners[ev] || []).push(fn); } };
@@ -146,6 +158,7 @@ function page(o) {
   function CustomEvt(type, init) { this.type = type; this.detail = init && init.detail; }
   var ctx = { console: console, setTimeout: setTimeout, clearTimeout: clearTimeout, JSON: JSON, Math: Math, Object: Object, Array: Array, Promise: Promise, String: String, Number: Number, Boolean: Boolean,
     isFinite: isFinite, RegExp: RegExp, Error: Error, Intl: Intl, Date: fakeDate(clock),
+    location: o.hash !== undefined ? { hash: o.hash } : undefined,   // round seven: the address's #anchor (o.hash)
     document: doc,
     addEventListener: function (ev, fn) { (winListeners[ev] = winListeners[ev] || []).push(fn); },
     CustomEvent: CustomEvt,
@@ -155,7 +168,7 @@ function page(o) {
       set: function (k, v) { big[k] = JSON.stringify(v); return Promise.resolve(true); }
     },
     localStorage: o.noStorage ? { getItem: function () { throw new Error("blocked"); }, setItem: function () { throw new Error("blocked"); } }
-      : { getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; }, setItem: function (k, v) { store[k] = String(v); }, removeItem: function (k) { delete store[k]; } },
+      : { getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; }, setItem: function (k, v) { if (ls.fail[k]) throw new Error("QuotaExceededError"); store[k] = String(v); }, removeItem: function (k) { delete store[k]; } },
     PortfolioPrivacy: { isLocked: function () { return lock.on; } },
     fetch: function (url, opts) {
       if (String(url).indexOf("frankfurter") >= 0) {
@@ -166,6 +179,36 @@ function page(o) {
           if (a && typeof a === "object" && a.badJson) return { ok: true, status: 200, json: function () { return Promise.reject(new SyntaxError("Unexpected token <")); } };
           var body = a && typeof a === "object" ? a.body : { amount: 1, base: "USD", date: "2026-12-15", rates: { THB: a === undefined ? 34 : a } };
           return { ok: true, status: 200, json: function () { return Promise.resolve(body); } };
+        });
+      }
+      if (String(url) === "/api/portfolio?doc=journal") {
+        var method = opts && opts.method ? opts.method : "GET", f = jr.fail[method === "PUT" ? "put" : "get"];
+        return Promise.resolve().then(function () {
+          if (f === "throw") throw new TypeError("Failed to fetch");
+          if (typeof f === "number") return { ok: false, status: f, json: function () { return Promise.resolve({ error: "nope" }); } };
+          if (method === "PUT") {
+            var sent = JSON.parse(opts.body).data;
+            jr.puts.push(sent);
+            if (jr.onPut) jr.onPut(sent);
+            jr.doc = JSON.parse(JSON.stringify(sent));
+            return { ok: true, status: 200, json: function () { return Promise.resolve({ ok: true }); } };
+          }
+          jr.gets++;
+          if (jr.onGet) jr.onGet(jr.gets);
+          var copy = jr.doc == null ? null : JSON.parse(JSON.stringify(jr.doc));
+          var answer = jr.bodyOf ? jr.bodyOf(jr.gets) : { data: copy };
+          return { ok: true, status: 200, json: function () { return Promise.resolve(answer); } };
+        });
+      }
+      if (String(url) === "/api/portfolio?doc=sdt") {
+        var sdMethod = opts && opts.method ? opts.method : "GET", sf = sd.fail[sdMethod === "PUT" ? "put" : "get"];
+        return Promise.resolve().then(function () {
+          if (sf === "throw") throw new TypeError("Failed to fetch");
+          if (typeof sf === "number") return { ok: false, status: sf, json: function () { return Promise.resolve({ error: "nope" }); } };
+          if (sdMethod === "PUT") { var sentCopy = JSON.parse(opts.body).data; sd.puts.push(sentCopy); sd.doc = JSON.parse(JSON.stringify(sentCopy)); return { ok: true, status: 200, json: function () { return Promise.resolve({ ok: true }); } }; }
+          sd.gets++;
+          var held = sd.doc == null ? null : JSON.parse(JSON.stringify(sd.doc));
+          return { ok: true, status: 200, json: function () { return Promise.resolve({ data: held }); } };
         });
       }
       if (String(url).indexOf("/api/portfolio") === 0) {
@@ -194,8 +237,13 @@ function page(o) {
   vm.runInContext(read("foreign-sleeve.js"), ctx, { filename: "foreign-sleeve.js" });
   vm.runInContext(read("system-trading-pm.js"), ctx, { filename: "system-trading-pm.js" });
   vm.runInContext(read("system-trading-store.js"), ctx, { filename: "system-trading-store.js" });
+  if (!o.noTrades) {
+    vm.runInContext(read("decision-journal-engine.js"), ctx, { filename: "decision-journal-engine.js" });
+    vm.runInContext(read("system-trading-ledger.js"), ctx, { filename: "system-trading-ledger.js" });
+    vm.runInContext(read("system-daily-trading-trades.js"), ctx, { filename: "system-daily-trading-trades.js" });
+  }
   vm.runInContext(read("system-daily-trading-page.js"), ctx, { filename: "system-daily-trading-page.js" });
-  return { ctx: ctx, P: ctx.SystemDailyTradingPage, ST: ctx.SystemTrading, S: ctx.SystemTradingStore, store: store, big: big, events: events,
+  return { ctx: ctx, P: ctx.SystemDailyTradingPage, ST: ctx.SystemTrading, S: ctx.SystemTradingStore, TR: ctx.SystemDailyTradingTrades, jr: jr, sd: sd, ls: ls, store: store, big: big, events: events,
     kept: function (k) { return Object.prototype.hasOwnProperty.call(big, k) ? JSON.parse(big[k]) : null; }, calls: calls, pmCalls: pmCalls, pmOpts: pmOpts, pm: pm, fxCalls: fxCalls, fxOpts: fxOpts, fx: fx, clock: clock, lock: lock, doc: doc,
     fire: function (ev) { (doc.listeners[ev] || []).forEach(function (fn) { fn({ type: ev }); }); },
     // a window event (holdings-revalued · storage …) → what each listener returned
@@ -225,7 +273,7 @@ function groupOf(html, g) { var i = html.indexOf('data-group="' + g + '"'); if (
 
 console.log("== config: stored per browser ==");
 t("no stored config → no capital (baht, not entered) · no holdings · Model 7C's grades (A 15 · B 8 · C 5, each with its OK band) with every stock in its own grade · no weights · holdings read from AI Portfolio Manager",
-  same(P.loadConfig(), { capitalThb: null, grades: DEF_GRADES, gradeOf: DEF_OF, holdings: [], weights: {}, source: "pm", tickers: ALL }), P.loadConfig());
+  same(P.loadConfig(), { capitalThb: null, grades: DEF_GRADES, gradeOf: DEF_OF, holdings: [], weights: {}, source: "pm", tickers: ALL, savedAt: 0 }), P.loadConfig());
 var B = page({ stored: { capital: "25000", holdings: ["meta", "ZZZZ", "META", "NVDA", 5] } });
 t("what the previous version stored (sdtConfig_v1: capital + holdings): the holdings are carried over and cleaned (upper-cased, known tickers only, no duplicates, watchlist order) · its capital was dollars — it is NOT read as baht",
   B.P.loadConfig().capitalThb === null && !("capital" in B.P.loadConfig()) && same(B.P.loadConfig().holdings, ["META", "NVDA"]) && same(B.P.loadConfig().grades, DEF_GRADES) && B.P.loadConfig().source === "pm", B.P.loadConfig());
@@ -233,8 +281,10 @@ t("broken JSON / capital <= 0 → defaults (no capital)", same(page({ stored: "{
 t("storage blocked (private window) → defaults, no throw · saving does not throw either", (function () { var X = page({ noStorage: true }); var c = X.P.loadConfig(); X.P.saveConfig(c); return c.capitalThb === null && c.grades.length === 3; })());
 var saveMe = B.P.cleanConfig({ capitalThb: 5000, holdings: ["SHOP"], weights: { SHOP: 12 }, source: "manual" });
 B.P.saveConfig(saveMe);
-t("saveConfig writes sdtConfig_v2 with the capital in baht, grades, each stock's grade, holdings, weights and the source — the old store is left alone",
-  B.P.STORE === "sdtConfig_v2" && same(B.saved(), { capitalThb: 5000, grades: DEF_GRADES, gradeOf: DEF_OF, holdings: ["SHOP"], weights: { SHOP: 12 }, source: "manual" }) && JSON.parse(B.store.sdtConfig_v1).capital === "25000", B.saved());
+var savedNoStamp = (function () { var o = JSON.parse(JSON.stringify(B.saved() || {})); delete o.savedAt; return o; })();
+t("saveConfig writes sdtConfig_v2 with the capital in baht, grades, each stock's grade, holdings, weights, the source and when it was saved (round eight) — the old store is left alone",
+  B.P.STORE === "sdtConfig_v2" && same(savedNoStamp, { capitalThb: 5000, grades: DEF_GRADES, gradeOf: DEF_OF, holdings: ["SHOP"], weights: { SHOP: 12 }, source: "manual" }) &&
+  typeof (B.saved() || {}).savedAt === "number" && B.saved().savedAt > 0 && JSON.parse(B.store.sdtConfig_v1).capital === "25000", B.saved());
 t("…and once sdtConfig_v2 exists it is the one that is read", same(B.P.loadConfig(), saveMe), B.P.loadConfig());
 t("toggleHolding adds in watchlist order and removes", same(P.toggleHolding(["META"], "SPCX"), ["SPCX", "META"]) && same(P.toggleHolding(["SPCX", "META"], "META"), ["SPCX"]) && same(P.toggleHolding(["META"], "ZZZZ"), ["META"]));
 t("parseCapital: a number above 0 · anything else null", P.parseCapital("12500.50") === 12500.5 && P.parseCapital(" 100 ") === 100 && P.parseCapital("") === null && P.parseCapital("0") === null && P.parseCapital("-3") === null && P.parseCapital("abc") === null);
@@ -909,7 +959,7 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   L.doc.rootEl = root;
   t("before the page runs there is no #sdtConfig / #sdtHoldings / #sdtResults (the page must put them there itself)", root.querySelector("#sdtConfig") === null && root.querySelector("#sdtHoldings") === null && root.querySelector("#sdtResults") === null);
   await L.P.load(root);
-  t("first load mounts the alert banner (round six), the config bar, the holdings card, the results (in that order) and the rules — once", root.mounts === 1 && same(root.boxes.map(function (b) { return b.id; }), ["sdtAlert", "sdtConfig", "sdtHoldings", "sdtResults"]) && /<details class="[^"]*sdt-rules/.test(root.innerHTML), root.mounts);
+  t("first load mounts the alert banner (round six), the config bar, the holdings card, the results, the real-trades card and its form slot (round seven) (in that order) and the rules — once", root.mounts === 1 && same(root.boxes.map(function (b) { return b.id; }), ["sdtAlert", "sdtConfig", "sdtHoldings", "sdtResults", "sdtTrades", "sdtTrForm"]) && /<details class="[^"]*sdt-rules/.test(root.innerHTML), [root.mounts, root.boxes.map(function (b) { return b.id; })]);
   t("19 requests, one per ticker, to /api/ohlc with 420 days (≥ 250 trading days)", L.calls.length === 19 && ALL.every(function (tk) { return L.calls.indexOf("/api/ohlc?symbol=" + tk + "&days=420") >= 0; }), L.calls.slice(0, 3));
   t("…and, the holdings being typed by hand, AI Portfolio Manager is not asked anything", L.pmCalls.length === 0 && /data-src="manual" aria-pressed="true"/.test(holdingsOf(root)) && root.querySelector("#sdtHoldings").draws === 1, L.pmCalls);
   var res = resultsOf(root);
@@ -1837,6 +1887,413 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("Load Latest Data (system-trading-store.js onDataLoaded, which the menu calls) runs THIS page's scan while it is open: 19 requests, the page redrawn, the new scan kept",
     LD.calls.length === 19 && /<table/.test(resultsOf(rld)) && LD.kept("sdt_scan_v1").scannedAt === Date.parse("2026-12-16T01:00:00.000Z") && rld.mounts === 1, [LD.calls.length, LD.kept("sdt_scan_v1").scannedAt]);
 
+  console.log("== round seven: the real trades card — fills kept with Decision Journal ==");
+  // the user: "อยาก track ได้ด้วยว่า กำไร ขาดทุน แต่ละไม้เท่าไหร่ แล้วรวมทั้งหมด" — the fills live in Decision Journal's own
+  // document (made-up rows here), tagged source "sdt", with the broker's baht and the signal they came from
+  function tick() { return new Promise(function (r) { setTimeout(r, 5); }); }
+  // the day a fill is dated is the US trading day (New York's date): 15:00 UTC on 15 ธ.ค. is 10:00 that morning in New York
+  var TJ_NOW = "2026-12-15T15:00:00.000Z", TODAY = "2026-12-15";
+  function jfill(id, date, tk, side, qty, price, thb, signal) {
+    return { id: id, createdAt: date + "T02:00:00.000Z", updatedAt: date + "T02:00:00.000Z", date: date, symbol: tk, side: side, qty: qty, price: price, currency: "USD", fee: 0, note: "", entryId: null, source: "sdt", thb: thb, signal: signal };
+  }
+  var J_OTHER = { id: "t_other001", createdAt: "2026-11-01T01:00:00.000Z", updatedAt: "2026-11-01T01:00:00.000Z", date: "2026-11-01", symbol: "AAPL", side: "buy", qty: 1, price: 200, currency: "USD", fee: 0, note: "", entryId: null };
+  var J_UNTAG = { id: "t_untag001", createdAt: "2026-12-03T01:00:00.000Z", updatedAt: "2026-12-03T01:00:00.000Z", date: "2026-12-03", symbol: "AMZN", side: "buy", qty: 3, price: 230, currency: "USD", fee: 1.5, note: "จาก Journal", entryId: null };
+  var J_ENTRY = { id: "e_entry001", createdAt: "2026-11-02T01:00:00.000Z", updatedAt: "2026-11-02T01:00:00.000Z", date: "2026-11-02", symbol: "NVDA", action: "hold", note: "ดูต่อ" };
+  var F1 = jfill("t_shopbuy1", "2026-11-10", "SHOP", "buy", 2, 600, 41000, { date: "2026-11-07", close: 598, action: "BUY", thb: 40000, shares: 1.9 });
+  var F2 = jfill("t_shopsel1", "2026-12-01", "SHOP", "sell", 2, 650, 44500, { date: "2026-11-28", close: 655, action: "SELL", thb: 44000, shares: 2 });
+  var F3 = jfill("t_pltrbuy1", "2026-12-02", "PLTR", "buy", 10, 380, 129000, null);
+  var JDOC = { v: 1, updatedAt: "2026-12-03T01:00:00.000Z", entries: [J_ENTRY], trades: [J_OTHER, F1, F2, F3, J_UNTAG], haLaunchedAt: "2026-11-16" };
+  var MANUAL = { source: "manual", capitalThb: 10000, holdings: ["META", "PLTR"] };
+  function trOf(r) { return r.querySelector("#sdtTrades").innerHTML; }
+  function formOf(r) { return r.querySelector("#sdtTrForm").innerHTML; }
+  function srv(J, id) { return (J.jr.doc && J.jr.doc.trades || []).filter(function (x) { return x.id === id; })[0] || null; }
+  var noBahtAttr = function (h) { return !/(?:title|aria-label)="[^"]*฿/.test(h); };
+
+  var TJ = page({ series: demoSeries, storedV2: MANUAL, journal: JDOC, now: TJ_NOW }), rt = new Root();
+  TJ.doc.rootEl = rt;
+  await TJ.P.load(rt);
+  await tick();
+  var c0 = trOf(rt);
+  t("the trades card sits after the results: Decision Journal's document is read once (one GET) — nothing is written when no fill waits", TJ.jr.gets === 1 && TJ.jr.puts.length === 0 && /id="sdtTradesCard"/.test(c0) && /ผลการเทรดจริง/.test(c0), [TJ.jr.gets, TJ.jr.puts.length]);
+  t("…the big number is the total in the broker's baht: SHOP realized +฿3,500 (44,500 − 41,000) + PLTR floating ≈ +฿2,920 (10 × $388 × 34 − 129,000) = +฿6,420 · +3.78% of the ฿170,000 bought · the rate and the close it was marked at are named",
+    /sdt-tr-total sdt-up">\+฿6,420</.test(c0) && /sdt-tr-pct sdt-up">\+3\.78%</.test(c0) && /รับรู้แล้ว \+฿3,500 · ลอยตัว ≈ \+฿2,920 \(ราคาปิด 14 ธ\.ค\. · USD\/THB 34\.00 ECB\)/.test(c0) && /% = กำไร ÷ เงินบาทที่ซื้อทั้งหมด/.test(c0), text(c0).slice(0, 700));
+  t("…win rate over closed round trips only: ชนะ 1 จาก 1 — one green dot (the open PLTR is not counted)", /<b>ชนะ 1<\/b> จาก 1 ไม้ที่ปิดแล้ว/.test(c0) && count(c0, /sdt-dot sdt-dot-w/g) === 1 && count(c0, /sdt-dot-[lf]/g) === 0);
+  t("…against the signal: bought 0.33% above its close ($600 vs $598) · sold 0.76% below ($650 vs $655) · size on average 102% of what the system said (41,000 ÷ 40,000 and 44,500 ÷ 44,000)",
+    /ซื้อแพงกว่าสัญญาณ 0\.33%<\/span> โดยเฉลี่ย \(1 ครั้ง\)/.test(c0) && /ขายได้ต่ำกว่าสัญญาณ 0\.76%<\/span> โดยเฉลี่ย \(1 ครั้ง\)/.test(c0) && /ขนาดเฉลี่ย 102% ของที่ระบบบอก \(2 ครั้ง\)/.test(c0), text(c0).slice(0, 900));
+  t("…round trips: PLTR held (≈ +฿2,920 +2.26%) listed before SHOP closed (+฿3,500 +8.54% · 10 พ.ย. – 1 ธ.ค. · 2 รายการ)",
+    c0.indexOf('data-cy="PLTR|') > 0 && c0.indexOf('data-cy="PLTR|') < c0.indexOf('data-cy="SHOP|') && /ถืออยู่<\/span><b class="sdt-cy-tk">PLTR<\/b><span class="sdt-cy-pnl sdt-up">≈ \+฿2,920 <small>\+2\.26%<\/small>/.test(c0) &&
+      /ปิดแล้ว<\/span><b class="sdt-cy-tk">SHOP<\/b><span class="sdt-cy-pnl sdt-up">\+฿3,500 <small>\+8\.54%<\/small>/.test(c0) && /10 พ\.ย\. – 1 ธ\.ค\. · 2 รายการ/.test(c0));
+  t("…SHOP against the system, exactly (USD, price only): real +8.33% · at the signal's closes +9.53% · the system's sizes +9.53% — 1.2 points below the system · the gap is $14.00 of price and $5.70 of size",
+    /ราคาหุ้นล้วน \(USD\) \+8\.33% · ถ้าได้ราคาสัญญาณ \+9\.53% · <b>ระบบเป๊ะ<\/b> \(ขนาดตามระบบ\) \+9\.53%/.test(c0) && /ต่ำกว่าระบบเป๊ะ 1\.2 จุด/.test(c0) && /ต่างเพราะราคา −\$14\.00 · เพราะขนาด \+\$5\.70/.test(c0), text(c0.slice(c0.indexOf('data-cy="SHOP|'))).slice(0, 900));
+  t("…PLTR (bought before any signal was kept) cannot be set against the system, and says why · its fill reads ไม่มีราคาสัญญาณ",
+    /เทียบกับระบบเป๊ะไม่ได้ — มีรายการที่ไม่มีราคาสัญญาณ/.test(c0) && /data-fill="t_pltrbuy1"[\s\S]*?ไม่มีราคาสัญญาณ/.test(c0) && /ถือ 10 หุ้น · ต้นทุนบาทที่เหลือ ฿129,000 · มูลค่า ≈ ฿131,920 \(ราคาปิด 14 ธ\.ค\. \$388\.00\)/.test(c0));
+  t("…a journal trade of a watched stock that is not tagged (AMZN) is offered to be counted in · one of a stock not watched (AAPL) is not",
+    /sdt-tr-tag" data-id="t_untag001"/.test(c0) && c0.indexOf("t_other001") < 0 && /ยังไม่ได้นับเป็นของระบบ <b>1<\/b>/.test(c0));
+  t("…no ฿ in any title or aria-label, and every signal tile carries บันทึกว่าทำแล้ว (META SELL · SHOP BUY)",
+    noBahtAttr(c0) && noBahtAttr(resultsOf(rt)) && ["META", "SHOP"].every(function (tk) { return !!pick(rt, ".sdt-sig-log", "data-log", tk); }) && rt.querySelectorAll(".sdt-sig-log").length === count(resultsOf(rt), /class="sdt-sig sdt-sig-/g),
+    rt.querySelectorAll(".sdt-sig-log").map(function (b) { return b.getAttribute("data-log"); }));
+
+  TJ.lock.on = true; TJ.fire("portfolio-privacy-changed");
+  var cl = trOf(rt);
+  t("lock → every baht and share count on the card is XXX — percentages, prices and the win rate stay (no 6,420 · 3,500 · 2,920 · 41,000 · 129,000 left)",
+    cl.indexOf("฿XXX") >= 0 && !/฿\d/.test(cl) && !/6,420|3,500|2,920|41,000|129,000|131,920/.test(cl) && /\+3\.78%/.test(cl) && /\$600\.00/.test(cl) && /<b>ชนะ 1<\/b>/.test(cl) && /ถือ XXX หุ้น/.test(cl), text(cl).slice(0, 600));
+  t("…dollar amounts too ($XXX) · edit and count-in buttons are disabled and say why (no ฿ in their labels)",
+    /ต่างเพราะราคา \$XXX · เพราะขนาด \$XXX/.test(cl) && rt.querySelectorAll(".sdt-tr-edit").length === 3 && rt.querySelectorAll(".sdt-tr-edit").every(function (b) { return b.disabled && b.getAttribute("aria-label") === "ปลดล็อกก่อนแก้ไม้"; }) &&
+      rt.querySelectorAll(".sdt-tr-tag").every(function (b) { return b.disabled; }) && noBahtAttr(cl));
+  pick(rt, ".sdt-sig-log", "data-log", "SHOP").fire("click");
+  t("locked: บันทึกว่าทำแล้ว on SHOP opens the form with the ticker, the side and the signal's close — not the system's share count · the signal line masks its baht and shares",
+    rt.querySelector("#sdtTrTicker").value === "SHOP" && rt.querySelector("#sdtTrSide").value === "buy" && rt.querySelector("#sdtTrPrice").value === "676" && rt.querySelector("#sdtTrQty").value === "" &&
+      /ระบบบอก ≈ ฿XXX · XXX หุ้น/.test(formOf(rt)) && !/฿\d/.test(formOf(rt)) && noBahtAttr(formOf(rt)), formOf(rt).slice(0, 500));
+  rt.querySelector(".sdt-trf-cancel").fire("click");
+  t("ยกเลิก → the form goes, + บันทึกไม้ is back on the card", formOf(rt) === "" && !!rt.querySelector(".sdt-tr-new"));
+  TJ.lock.on = false; TJ.fire("portfolio-privacy-changed");
+  t("unlock → the figures come back", /\+฿6,420/.test(trOf(rt)) && rt.querySelectorAll(".sdt-tr-edit").every(function (b) { return !b.disabled; }));
+
+  pick(rt, ".sdt-sig-log", "data-log", "SHOP").fire("click");
+  var shopSh = 0.07;   // ฿1,500 ÷ ($676 × 34) = 0.0653 → the engine's share count, to 2 decimals (as on the signal tile)
+  t("บันทึกว่าทำแล้ว on SHOP (unlocked): today, SHOP, buy, the signal's close $676 and the system's shares (฿1,500 ÷ ($676 × 34) → 0.07, as the tile says) — to be corrected to what was really got · the baht field is blank, hinted ≈ ฿1,609 (0.07 × $676 × 34)",
+    rt.querySelector("#sdtTrDate").value === TODAY && rt.querySelector("#sdtTrPrice").value === "676" && rt.querySelector("#sdtTrQty").value === "0.07" && rt.querySelector("#sdtTrThb").value === "" &&
+      rt.querySelector("#sdtTrThb").getAttribute("placeholder") === "≈ 1,609" && /จากสัญญาณ <b>BUY<\/b> ราคาปิด 14 ธ\.ค\. \$676\.00 · ระบบบอก ≈ ฿1,500 · 0\.07 หุ้น/.test(formOf(rt)) && !rt.querySelector(".sdt-tr-new"),
+    [rt.querySelector("#sdtTrQty").value, rt.querySelector("#sdtTrThb").getAttribute("placeholder")]);
+  rt.querySelector("#sdtTrQty").value = "0.08"; rt.querySelector("#sdtTrPrice").value = "680"; rt.querySelector("#sdtTrThb").value = "1,860";
+  rt.querySelector(".sdt-trf-save").fire("click");
+  await tick();
+  var put1 = TJ.jr.puts[0] || { trades: [], entries: [] }, mine = put1.trades.filter(function (x) { return x.symbol === "SHOP" && x.date === TODAY; })[0];
+  t("บันทึก → the server's copy is read fresh, merged, PUT whole, then read again to see the fill there (1 PUT · 3 GETs in all)", TJ.jr.puts.length === 1 && TJ.jr.gets === 3, [TJ.jr.puts.length, TJ.jr.gets]);
+  t("…the PUT keeps everything that was there, untouched: the journal entry, AAPL and AMZN, the three fills — and haLaunchedAt of the home action box",
+    put1.haLaunchedAt === "2026-11-16" && put1.entries.length === 1 && same(put1.entries[0], J_ENTRY) && put1.trades.length === 6 &&
+      [J_OTHER, F1, F2, F3, J_UNTAG].every(function (x) { return put1.trades.some(function (y) { return same(y, x); }); }), put1.trades.map(function (x) { return x.id; }));
+  t("…the new fill: tagged sdt, the real shares / price / baht (0.08 shares, not the 0.07 suggested · 1,860 typed with a comma), USD, fee 0 — and the signal it came from (14 ธ.ค. · $676 · BUY · ฿1,500 · the system's shares)",
+    !!mine && mine.source === "sdt" && mine.qty === 0.08 && mine.price === 680 && mine.thb === 1860 && mine.currency === "USD" && mine.fee === 0 && /^t_/.test(mine.id) && mine.entryId === null &&
+      !!mine.signal && mine.signal.date === "2026-12-14" && mine.signal.close === 676 && mine.signal.action === "BUY" && mine.signal.thb === 1500 && Math.abs(mine.signal.shares - shopSh) < 1e-9, mine);
+  t("…the form closes · the card says it was saved and shows the new SHOP round trip (bought 0.59% above the signal) · nothing waits in localStorage",
+    formOf(rt) === "" && /บันทึกไม้ SHOP แล้ว/.test(trOf(rt)) && TJ.store.sdtJournalPending_v1 === "[]" && count(trOf(rt), /data-cy="SHOP\|/g) === 2 && /ซื้อแพงกว่าสัญญาณ 0\.59%/.test(trOf(rt)));
+
+  // ---- the form refuses what it cannot keep — and says why
+  function fset(id, v) { var el = rt.querySelector(id); el.value = v; return el; }
+  function trMsg() { var m = rt.querySelector("#sdtTrMsg"); return m ? m.textContent : ""; }
+  function trSave() { rt.querySelector(".sdt-trf-save").fire("click"); }
+  rt.querySelector(".sdt-tr-new").fire("click");
+  t("+ บันทึกไม้ → an empty form dated today (buy), the keyboard on the share count", formOf(rt).indexOf('id="sdtTrFormCard"') > 0 && rt.querySelector("#sdtTrDate").value === TODAY && rt.querySelector("#sdtTrSide").value === "buy" && rt.querySelector("#sdtTrTicker").value === "" && focused && focused.attrs.id === "sdtTrQty");
+  trSave();
+  t("no ticker → refused, said, the field marked invalid", /ใส่ ticker หุ้นสหรัฐ/.test(trMsg()) && rt.querySelector("#sdtTrTicker").getAttribute("aria-invalid") === "true" && TJ.jr.puts.length === 1, trMsg());
+  fset("#sdtTrTicker", "pltr"); var qBad = fset("#sdtTrQty", "2"); qBad.validity = { badInput: true }; fset("#sdtTrPrice", "390"); fset("#sdtTrThb", "26500");
+  trSave();
+  t("a share count the browser could not read (validity.badInput — the field reports \"2\" but holds a typo) → refused, not taken as 2", /จำนวนหุ้นต้องเป็นตัวเลขมากกว่า 0/.test(trMsg()) && rt.querySelector("#sdtTrQty").getAttribute("aria-invalid") === "true" && TJ.jr.puts.length === 1, trMsg());
+  qBad.validity = { badInput: false };
+  ["0", "-3", "1e3", "abc", " "].forEach(function (v) { fset("#sdtTrQty", v); trSave(); });
+  t("…0 · −3 · 1e3 · text · a space → each refused (never 0, never a guess)", /จำนวนหุ้นต้องเป็นตัวเลขมากกว่า 0/.test(trMsg()) && TJ.jr.puts.length === 1);
+  fset("#sdtTrQty", "2"); fset("#sdtTrThb", "");
+  trSave();
+  t("no baht → refused: the broker's baht is what the profit is counted in", /ใส่ยอดบาทที่โบรกตัด/.test(trMsg()) && rt.querySelector("#sdtTrThb").getAttribute("aria-invalid") === "true" && TJ.jr.puts.length === 1, trMsg());
+  fset("#sdtTrThb", "26500"); fset("#sdtTrDate", "2026-12-20");
+  trSave();
+  t("a day after today → refused", /วันที่ซื้อขายต้องไม่เกินวันนี้/.test(trMsg()) && TJ.jr.puts.length === 1, trMsg());
+  function allBtn() { return rt.querySelector(".sdt-trf-all"); }
+  function formDraws() { return rt.querySelector("#sdtTrForm").draws; }
+  t("buying → ขายหมด is in the form but hidden", !!allBtn() && allBtn().hidden === true);
+  var dSide = formDraws();
+  fset("#sdtTrDate", TODAY); fset("#sdtTrSide", "sell").fire("change");
+  t("sell PLTR → ขายหมด (10 หุ้น) shows, what the record holds that day — set on the button itself: the form is not rebuilt (the keyboard stays where it was)",
+    !!allBtn() && allBtn().hidden === false && allBtn().textContent === "ขายหมด (10 หุ้น)" && formDraws() === dSide && rt.querySelector("#sdtTrSide").value === "sell" && rt.querySelector("#sdtTrTicker").value === "pltr",
+    [allBtn() && allBtn().hidden, allBtn() && allBtn().textContent, formDraws() - dSide]);
+  fset("#sdtTrQty", "20");
+  trSave();
+  t("sell 20 of the 10 held → refused, with how many are held", /ขายได้ไม่เกินที่ถืออยู่ในบันทึก 10 หุ้น ณ วันนั้น/.test(trMsg()) && TJ.jr.puts.length === 1, trMsg());
+  rt.querySelector(".sdt-trf-all").fire("click");
+  t("ขายหมด → the share count becomes 10", rt.querySelector("#sdtTrQty").value === "10" && trMsg() === "");
+  var dKeys = formDraws();
+  ["M", "MS", "MSF", "MSFT"].forEach(function (v) { fset("#sdtTrTicker", v).fire("input"); });
+  fset("#sdtTrQty", "1"); fset("#sdtTrPrice", "400"); fset("#sdtTrThb", "13600");
+  trSave();
+  t("sell MSFT, never bought in the record (held from before) → refused: record the old buy first, with its date, price and baht · ขายหมด hidden again", /ยังไม่มีไม้ซื้อของ MSFT ในบันทึก — บันทึกไม้ซื้อเดิมก่อน/.test(trMsg()) && !!allBtn() && allBtn().hidden === true && TJ.jr.puts.length === 1, trMsg());
+  t("…typing the ticker one key at a time (M · MS · MSF · MSFT) and the refusal never rebuilt the form", formDraws() === dKeys, formDraws() - dKeys);
+  fset("#sdtTrSide", "buy").fire("change"); fset("#sdtTrTicker", "PLTR").fire("input"); fset("#sdtTrQty", "1").fire("input"); fset("#sdtTrPrice", "390").fire("input"); fset("#sdtTrThb", "390");
+  t("the baht hint follows the share count and the price as they are typed: 1 × $390 × 34 → ≈ 13,260 (in place, the form not rebuilt)", rt.querySelector("#sdtTrThb").getAttribute("placeholder") === "≈ 13,260" && formDraws() === dKeys, rt.querySelector("#sdtTrThb").getAttribute("placeholder"));
+  trSave();
+  t("baht far from shares × price × the rate (390 typed — dollars? — against ≈ ฿13,260): asked once more, the button reads ยืนยันบันทึก, nothing sent",
+    /เกิน 25%/.test(trMsg()) && /≈ ฿13,260/.test(trMsg()) && rt.querySelector(".sdt-trf-save").textContent === "ยืนยันบันทึก" && TJ.jr.puts.length === 1, trMsg());
+  trSave();
+  await tick();
+  t("…ยืนยันบันทึก → kept as typed (the user knows their broker): PUT, the PLTR round trip now has 2 fills", TJ.jr.puts.length === 2 && srv(TJ, TJ.jr.puts[1].trades.filter(function (x) { return x.symbol === "PLTR" && x.thb === 390; })[0].id).thb === 390 && /data-cy="PLTR\|[^"]*"[\s\S]*?ตั้งแต่ 2 ธ\.ค\. · 2 รายการ/.test(trOf(rt)));
+  t("…a fill typed by hand keeps the close the system acted on: the last kept bar before the day traded (PLTR 14 ธ.ค. $388), no action, no size",
+    (function () { var x = TJ.jr.doc.trades.filter(function (y) { return y.symbol === "PLTR" && y.thb === 390; })[0]; return !!x && same(x.signal, { date: "2026-12-14", close: 388, action: null, thb: null, shares: null }); })());
+
+  // ---- the server says no → the fill waits in this browser, is shown, and is sent again
+  TJ.jr.fail.put = 401;
+  rt.querySelector(".sdt-tr-new").fire("click");
+  fset("#sdtTrTicker", "PLTR"); fset("#sdtTrSide", "sell").fire("change"); fset("#sdtTrQty", "5"); fset("#sdtTrPrice", "395"); fset("#sdtTrThb", "67000");
+  trSave();
+  await tick();
+  var waiting = JSON.parse(TJ.store.sdtJournalPending_v1 || "[]");
+  t("a PUT refused (401) → the fill waits in localStorage sdtJournalPending_v1, already counted on the card · the card says it is not on the server yet, why, and offers ส่งอีกครั้ง",
+    waiting.length === 1 && waiting[0].side === "sell" && waiting[0].qty === 5 && !srv(TJ, waiting[0].id) && /ยังไม่ถึงเซิร์ฟเวอร์ 1 ไม้ — ต้องเข้าสู่ระบบก่อน \(HTTP 401\)/.test(trOf(rt)) && !!rt.querySelector(".sdt-tr-retry") &&
+      /data-cy="PLTR\|[^"]*"[\s\S]*?3 รายการ/.test(trOf(rt)), [waiting.length, text(trOf(rt)).slice(0, 300)]);
+  t("…and the card does not also say it was saved (no green บันทึกไม้ PLTR แล้ว beside the red line)", trOf(rt).indexOf("บันทึกไม้ PLTR แล้ว") < 0 && trOf(rt).indexOf("sdt-tr-ok") < 0, text(trOf(rt)).slice(0, 300));
+  TJ.jr.fail.put = undefined;
+  rt.querySelector(".sdt-tr-retry").fire("click");
+  await tick();
+  t("ส่งอีกครั้ง → on the server, nothing waits, the warning is gone — the card says it arrived", !!srv(TJ, waiting[0].id) && TJ.store.sdtJournalPending_v1 === "[]" && trOf(rt).indexOf("ยังไม่ถึงเซิร์ฟเวอร์") < 0 && /ส่งถึงเซิร์ฟเวอร์แล้ว/.test(trOf(rt)), text(trOf(rt)).slice(0, 300));
+
+  // ---- another device wrote at the same moment and its copy won: sent once more · lost twice: kept waiting
+  var lose = 1;
+  TJ.jr.onGet = function () { if (lose > 0 && TJ.jr.doc && TJ.jr.doc.trades.some(function (x) { return x.note === "race"; })) { lose--; TJ.jr.doc.trades = TJ.jr.doc.trades.filter(function (x) { return x.note !== "race"; }); } };
+  var putsWas = TJ.jr.puts.length;
+  rt.querySelector(".sdt-tr-new").fire("click");
+  fset("#sdtTrTicker", "PLTR"); fset("#sdtTrQty", "1"); fset("#sdtTrPrice", "388"); fset("#sdtTrThb", "13200"); fset("#sdtTrNote", "race");
+  trSave();
+  await tick();
+  t("the check-read after the PUT does not find the fill (another device's copy won) → sent once more, then found: 2 PUTs, nothing waits",
+    TJ.jr.puts.length === putsWas + 2 && TJ.jr.doc.trades.some(function (x) { return x.note === "race"; }) && TJ.store.sdtJournalPending_v1 === "[]", [TJ.jr.puts.length - putsWas]);
+  lose = 99;
+  TJ.jr.doc.trades = TJ.jr.doc.trades.filter(function (x) { return x.note !== "race"; });
+  rt.querySelector(".sdt-tr-new").fire("click");
+  fset("#sdtTrTicker", "PLTR"); fset("#sdtTrQty", "1"); fset("#sdtTrPrice", "388"); fset("#sdtTrThb", "13200"); fset("#sdtTrNote", "race");
+  trSave();
+  await tick();
+  t("…lost twice → not dropped: it waits, and the card says the server does not show it yet", JSON.parse(TJ.store.sdtJournalPending_v1).length === 1 && /ยังไม่เห็นไม้ที่ส่งบนเซิร์ฟเวอร์/.test(trOf(rt)));
+  TJ.jr.onGet = null;
+  rt.querySelector(".sdt-tr-retry").fire("click");
+  await tick();
+  t("…ส่งอีกครั้ง once the other device is quiet → there", TJ.store.sdtJournalPending_v1 === "[]" && TJ.jr.doc.trades.filter(function (x) { return x.note === "race"; }).length === 1);
+  pick(rt, ".sdt-sig-log", "data-log", "SHOP").fire("click");
+  fset("#sdtTrTicker", "PLTR").fire("input"); fset("#sdtTrQty", "1"); fset("#sdtTrPrice", "388"); fset("#sdtTrThb", "13200"); fset("#sdtTrNote", "switched");
+  trSave();
+  await tick();
+  t("opened from SHOP's tile but saved as PLTR → SHOP's signal is not PLTR's: the close before the day traded instead (14 ธ.ค. $388, no action, no size)",
+    (function () { var x = TJ.jr.doc.trades.filter(function (y) { return y.note === "switched"; })[0]; return !!x && x.symbol === "PLTR" && same(x.signal, { date: "2026-12-14", close: 388, action: null, thb: null, shares: null }); })());
+
+  // ---- edit · count in · delete
+  var f1Was = srv(TJ, "t_shopbuy1");
+  pick(rt, ".sdt-tr-edit", "data-id", "t_shopbuy1").fire("click");
+  t("แก้ on SHOP's first buy → the form, filled with what is stored (2 · 600 · 41000), with ลบไม้นี้", /<h2 class="sdt-tr-h">แก้ไม้<\/h2>/.test(formOf(rt)) && rt.querySelector("#sdtTrQty").value === "2" && rt.querySelector("#sdtTrPrice").value === "600" && rt.querySelector("#sdtTrThb").value === "41000" && !!rt.querySelector(".sdt-trf-del"));
+  fset("#sdtTrThb", "41200");
+  trSave();
+  await tick();
+  var f1Now = srv(TJ, "t_shopbuy1");
+  t("…changed baht saved: same id, same createdAt, a newer updatedAt, the signal kept · SHOP's closed round trip now +฿3,300",
+    f1Now.thb === 41200 && f1Now.createdAt === f1Was.createdAt && f1Now.updatedAt > f1Was.updatedAt && same(f1Now.signal, F1.signal) && /ปิดแล้ว<\/span><b class="sdt-cy-tk">SHOP<\/b><span class="sdt-cy-pnl sdt-up">\+฿3,300/.test(trOf(rt)));
+  pick(rt, ".sdt-tr-edit", "data-id", "t_shopbuy1").fire("click");
+  rt.querySelector(".sdt-trf-del").fire("click");
+  t("ลบไม้นี้ asks for a second tap", rt.querySelector(".sdt-trf-del").textContent === "กดอีกครั้งเพื่อลบไม้นี้" && !!srv(TJ, "t_shopbuy1").qty);
+  rt.querySelector(".sdt-trf-del").fire("click");
+  t("…deleting the buy the later sell stands on → refused, said", /ลบแล้วไม้ขายที่ตามมาจะขายเกินที่ถือ/.test(trMsg()) && !srv(TJ, "t_shopbuy1").deletedAt);
+  rt.querySelector(".sdt-trf-cancel").fire("click");
+  pick(rt, ".sdt-tr-edit", "data-id", "t_shopsel1").fire("click");
+  rt.querySelector(".sdt-trf-del").fire("click"); rt.querySelector(".sdt-trf-del").fire("click");
+  await tick();
+  var tomb = srv(TJ, "t_shopsel1");
+  t("…deleting the sell (two taps) → Decision Journal's tombstone: same id, deletedAt, its numbers gone (other devices will not bring it back) · SHOP is held again, one round trip",
+    !!tomb && !!tomb.deletedAt && tomb.qty === undefined && tomb.thb === undefined && tomb.source === undefined && count(trOf(rt), /data-cy="SHOP\|/g) === 1 && /ลบไม้ SHOP แล้ว/.test(trOf(rt)));
+  pick(rt, ".sdt-tr-tag", "data-id", "t_untag001").fire("click");
+  t("นับเป็นของระบบ on the AMZN journal trade → its form, its numbers filled, the baht blank and the keyboard on it", /นับไม้จาก Decision Journal เป็นของระบบ/.test(formOf(rt)) && rt.querySelector("#sdtTrTicker").value === "AMZN" && rt.querySelector("#sdtTrQty").value === "3" && rt.querySelector("#sdtTrThb").value === "" && focused && focused.attrs.id === "sdtTrThb");
+  fset("#sdtTrThb", "23500");
+  trSave();
+  await tick();
+  var tagged = srv(TJ, "t_untag001");
+  t("…saved on the same trade (no copy): tagged sdt with the baht, its note, its fee (Decision Journal's own profit counts it) and createdAt kept, the close before that day as its signal · no longer offered",
+    tagged.source === "sdt" && tagged.thb === 23500 && tagged.note === "จาก Journal" && tagged.fee === 1.5 && tagged.createdAt === J_UNTAG.createdAt && same(tagged.signal, { date: "2026-12-02", close: 224, action: null, thb: null, shares: null }) &&
+      TJ.jr.doc.trades.filter(function (x) { return x.id === "t_untag001"; }).length === 1 && trOf(rt).indexOf("sdt-tr-tag") < 0 && /data-cy="AMZN\|/.test(trOf(rt)), tagged);
+
+  // ---- the lock closes a form showing a stored fill · an open form is not rebuilt by other redraws
+  pick(rt, ".sdt-tr-edit", "data-id", "t_pltrbuy1").fire("click");
+  TJ.lock.on = true; TJ.fire("portfolio-privacy-changed");
+  t("lock while editing a fill → the form goes (its numbers would show)", formOf(rt) === "");
+  rt.querySelector(".sdt-tr-new").fire("click");
+  fset("#sdtTrTicker", "PLTR").fire("input"); fset("#sdtTrSide", "sell").fire("change");
+  t("locked: a new form still opens · selling PLTR, ขายหมด shows XXX and is disabled, saying why (it would put the share count held in the field)",
+    !!allBtn() && allBtn().hidden === false && allBtn().disabled === true && allBtn().textContent === "ขายหมด (XXX หุ้น)" && allBtn().getAttribute("aria-label") === "ปลดล็อกก่อนเติมจำนวนที่ถือ",
+    [allBtn() && allBtn().disabled, allBtn() && allBtn().textContent, allBtn() && allBtn().getAttribute("aria-label")]);
+  if (allBtn()) allBtn().fire("click");
+  t("…pressed anyway → the share count stays empty", rt.querySelector("#sdtTrQty").value === "", rt.querySelector("#sdtTrQty").value);
+  TJ.fire("portfolio-privacy-changed");
+  t("…a whole-page redraw while still locked keeps the form that was opened under the lock", formOf(rt) !== "" && rt.querySelector("#sdtTrTicker").value === "PLTR");
+  rt.querySelector(".sdt-trf-cancel").fire("click");
+  TJ.lock.on = false; TJ.fire("portfolio-privacy-changed");
+  rt.querySelector(".sdt-tr-new").fire("click");
+  fset("#sdtTrQty", "4").fire("input"); fset("#sdtTrThb", "52000").fire("input");
+  TJ.lock.on = true; TJ.fire("portfolio-privacy-changed");
+  t("lock while a new form holds typed numbers → it goes too (what was typed would show)", formOf(rt) === "");
+  TJ.lock.on = false; TJ.fire("portfolio-privacy-changed");
+  if (rt.querySelector(".sdt-trf-cancel")) rt.querySelector(".sdt-trf-cancel").fire("click");   // (only if the check above failed)
+  rt.querySelector(".sdt-tr-new").fire("click");
+  fset("#sdtTrTicker", "PLTR").fire("input"); fset("#sdtTrQty", "3").fire("input");
+  var dT = rt.querySelector("#sdtTrades").draws, dF = rt.querySelector("#sdtTrForm").draws, resWas = resultsOf(rt);
+  var wf = pick(rt, ".sdt-w", "data-tk", "PLTR"); wf.value = "9"; wf.fire("input");
+  t("typing a weight redraws the results — not the trades card, not the half-typed form", resultsOf(rt) !== resWas && rt.querySelector("#sdtTrades").draws === dT && rt.querySelector("#sdtTrForm").draws === dF);
+  await TJ.P.load(rt);
+  await tick();
+  t("Refresh / Scan Signals (the same closes) → neither redrawn either: the form keeps 3", rt.querySelector("#sdtTrades").draws === dT && rt.querySelector("#sdtTrForm").draws === dF && rt.querySelector("#sdtTrQty").value === "3");
+  var dT2 = rt.querySelector("#sdtTrades").draws;
+  TJ.fire("portfolio-privacy-changed");
+  t("a whole-page redraw with the lock unchanged → the card is redrawn, the open form is not", rt.querySelector("#sdtTrades").draws > dT2 && rt.querySelector("#sdtTrForm").draws === dF && rt.querySelector("#sdtTrQty").value === "3", [rt.querySelector("#sdtTrades").draws - dT2, rt.querySelector("#sdtTrForm").draws - dF]);
+  t("every trades button has exactly one handler after all the redraws", ["sdt-tr-edit", "sdt-trf-save", "sdt-trf-cancel"].every(function (c) { return rt.querySelectorAll("." + c).every(function (b) { return (b.listeners.click || []).length === 1; }); }) && rt.querySelectorAll(".sdt-sig-log").every(function (b) { return (b.listeners.click || []).length === 1; }));
+  t("in all of this nothing went to AI Portfolio Manager and the only document written is the journal's", TJ.pmCalls.length === 0 && TJ.jr.puts.every(function (d) { return d.v === 1 && Array.isArray(d.entries) && d.haLaunchedAt === "2026-11-16"; }));
+
+  // ---- a fill left waiting by an earlier visit · one the server already has · a server that cannot be read
+  var WAIT = jfill("t_waiting1", "2026-12-04", "AMZN", "buy", 1, 231, 7900, null);
+  var TP = page({ series: demoSeries, storedV2: MANUAL, journal: JDOC, local: { sdtJournalPending_v1: [WAIT, F3] } }), rp = new Root();
+  TP.doc.rootEl = rp;
+  await TP.P.load(rp);
+  await tick();
+  t("open with a fill left waiting by an earlier visit → read, then sent: one PUT carrying it and everything that was there · the one the server already had (same updatedAt) is just dropped from the queue",
+    TP.jr.puts.length === 1 && TP.jr.puts[0].trades.some(function (x) { return x.id === "t_waiting1"; }) && TP.jr.puts[0].trades.length === 6 && TP.jr.puts[0].haLaunchedAt === "2026-11-16" && TP.store.sdtJournalPending_v1 === "[]", [TP.jr.puts.length, TP.store.sdtJournalPending_v1]);
+  var JF = page({ series: demoSeries, storedV2: MANUAL, journal: JDOC, journalFail: { get: 500 } }), rf = new Root();
+  JF.doc.rootEl = rf;
+  await JF.P.load(rf);
+  await tick();
+  t("Decision Journal unreadable (HTTP 500) → the card says so and why · no figures made up", /อ่าน Decision Journal ไม่ได้ — HTTP 500 · nope/.test(trOf(rf)) && /ยังไม่มีไม้ที่บันทึก/.test(trOf(rf)) && JF.jr.puts.length === 0);
+  rf.querySelector(".sdt-tr-new").fire("click");
+  rf.querySelector("#sdtTrTicker").value = "PLTR"; rf.querySelector("#sdtTrQty").value = "1"; rf.querySelector("#sdtTrPrice").value = "388"; rf.querySelector("#sdtTrThb").value = "13200";
+  rf.querySelector(".sdt-trf-save").fire("click");
+  await tick();
+  t("…a fill saved then is never PUT over a copy that could not be read: it waits, with why", JF.jr.puts.length === 0 && JSON.parse(JF.store.sdtJournalPending_v1).length === 1 && /อ่านสำเนาบนเซิร์ฟเวอร์ไม่ได้ · HTTP 500/.test(trOf(rf)));
+  var JB = page({ series: demoSeries, storedV2: MANUAL, journal: { v: 1, updatedAt: "2026-12-01T00:00:00.000Z", entries: "broken", trades: [] } }), rb = new Root();
+  JB.doc.rootEl = rb;
+  await JB.P.load(rb);
+  await tick();
+  rb.querySelector(".sdt-tr-new").fire("click");
+  rb.querySelector("#sdtTrTicker").value = "PLTR"; rb.querySelector("#sdtTrQty").value = "1"; rb.querySelector("#sdtTrPrice").value = "388"; rb.querySelector("#sdtTrThb").value = "13200";
+  rb.querySelector(".sdt-trf-save").fire("click");
+  await tick();
+  t("a journal document of the wrong shape on the server → said, and never written over", /ข้อมูลบนเซิร์ฟเวอร์ผิดรูป/.test(trOf(rb)) && JB.jr.puts.length === 0 && JB.jr.doc.entries === "broken");
+  var JP = page({ series: demoSeries, pm: PM_OK, journal: JDOC }), rpm = new Root();
+  JP.doc.rootEl = rpm;
+  await JP.P.load(rpm);
+  await tick();
+  rpm.querySelector(".sdt-tr-new").fire("click");
+  rpm.querySelector("#sdtTrTicker").value = "PLTR"; rpm.querySelector("#sdtTrQty").value = "1"; rpm.querySelector("#sdtTrPrice").value = "388"; rpm.querySelector("#sdtTrThb").value = "13200";
+  rpm.querySelector(".sdt-trf-save").fire("click");
+  await tick();
+  t("holdings read from AI Portfolio Manager: saving a fill PUTs the journal only — every request to PM is a plain read",
+    JP.jr.puts.length === 1 && JP.pmCalls.length > 0 && JP.pmOpts.every(function (op) { return !op || !op.method || op.method === "GET"; }) && JP.pmCalls.every(function (u) { return u.indexOf("doc=journal") < 0; }), JP.pmOpts);
+  var JH = page({ series: demoSeries, storedV2: MANUAL, journal: JDOC, hash: "#sdtTrades" }), rh = new Root();
+  JH.doc.rootEl = rh;
+  await JH.P.load(rh);
+  await tick();
+  t("arrived from Decision Journal's link (#sdtTrades): once the journal is read the trades card is brought into view · without the anchor it is not",
+    rh.querySelector("#sdtTrades").scrolled === 1 && !rp.querySelector("#sdtTrades").scrolled, [rh.querySelector("#sdtTrades").scrolled, rp.querySelector("#sdtTrades").scrolled]);
+  var NT = page({ series: demoSeries, storedV2: MANUAL, noTrades: true }), rn = new Root();
+  NT.doc.rootEl = rn;
+  await NT.P.load(rn);
+  t("without the trades scripts the page still works: its four slots, the table, no บันทึกว่าทำแล้ว, no journal request",
+    same(rn.boxes.map(function (b) { return b.id; }), ["sdtAlert", "sdtConfig", "sdtHoldings", "sdtResults"]) && /<table/.test(resultsOf(rn)) && resultsOf(rn).indexOf("sdt-sig-log") < 0 && NT.jr.gets === 0);
+
+  console.log("== round seven: what the independent review found ==");
+  function typeFill(r, tk, qty, price, thb, note) {
+    r.querySelector(".sdt-tr-new").fire("click");
+    r.querySelector("#sdtTrTicker").value = tk; r.querySelector("#sdtTrQty").value = qty; r.querySelector("#sdtTrPrice").value = price; r.querySelector("#sdtTrThb").value = thb;
+    if (note) r.querySelector("#sdtTrNote").value = note;
+    r.querySelector(".sdt-trf-save").fire("click");
+  }
+  async function openPage(o) { var J = page(o), r = new Root(); J.doc.rootEl = r; await J.P.load(r); await tick(); return { J: J, r: r }; }
+
+  // the close the system acted on is the bar right before the day traded — not whatever close was kept last
+  var CB = { X: [["2026-12-01", 10], ["2026-12-02", 11], ["2026-12-03", 12]] };
+  t("closeBefore: the last kept bar before the day traded — Fri 4 ธ.ค. → Thu 3rd · Mon 7th → still Thu 3rd (the Friday a holiday) · Thu 3rd → Wed 2nd",
+    same(TJ.TR.closeBefore(CB, "X", "2026-12-04"), { date: "2026-12-03", close: 12 }) && same(TJ.TR.closeBefore(CB, "X", "2026-12-07"), { date: "2026-12-03", close: 12 }) && same(TJ.TR.closeBefore(CB, "X", "2026-12-03"), { date: "2026-12-02", close: 11 }),
+    [TJ.TR.closeBefore(CB, "X", "2026-12-04"), TJ.TR.closeBefore(CB, "X", "2026-12-07"), TJ.TR.closeBefore(CB, "X", "2026-12-03")]);
+  t("…a kept scan that ends before that is not the signal: Tue 8th · Thu 17th → none (a weeks-old close would show a slip that never happened) · nothing before → none",
+    TJ.TR.closeBefore(CB, "X", "2026-12-08") === null && TJ.TR.closeBefore(CB, "X", "2026-12-17") === null && TJ.TR.closeBefore(CB, "X", "2026-12-01") === null,
+    [TJ.TR.closeBefore(CB, "X", "2026-12-08"), TJ.TR.closeBefore(CB, "X", "2026-12-17")]);
+
+  // the day of a fill is the US trading day: 03:00 UTC on the 15th is 10:00 in Bangkok but 22:00 on the 14th in New York
+  var U = await openPage({ series: demoSeries, storedV2: MANUAL, journal: JDOC });
+  U.r.querySelector(".sdt-tr-new").fire("click");
+  t("the day a new fill starts at is New York's date (the evening of the 14th there), and the field says so", U.r.querySelector("#sdtTrDate").value === "2026-12-14" && /วันที่ซื้อขาย \(เวลาสหรัฐ\)/.test(U.r.querySelector("#sdtTrForm").innerHTML), U.r.querySelector("#sdtTrDate").value);
+  ["#sdtTrTicker", "PLTR", "#sdtTrQty", "1", "#sdtTrPrice", "388", "#sdtTrThb", "13200", "#sdtTrDate", "2026-12-15"].forEach(function (v, i, a) { if (i % 2 === 0) U.r.querySelector(v).value = a[i + 1]; });
+  U.r.querySelector(".sdt-trf-save").fire("click");
+  await tick();
+  var uMsg = U.r.querySelector("#sdtTrMsg") ? U.r.querySelector("#sdtTrMsg").textContent : "(the form closed)";
+  t("…the 15th is still tomorrow in New York → refused, said in US time", /ต้องไม่เกินวันนี้ \(เวลาสหรัฐ\)/.test(uMsg) && U.J.jr.puts.length === 0, [uMsg, U.J.jr.puts.length]);
+
+  // two tabs of this browser share one waiting queue
+  var TAB2 = jfill("t_tab2fill", "2026-12-04", "AMZN", "buy", 1, 231, 7900, null), TAB3 = jfill("t_tab3fill", "2026-12-04", "AMZN", "buy", 1, 232, 7950, null);
+  var W = await openPage({ series: demoSeries, storedV2: MANUAL, journal: JDOC, now: TJ_NOW, journalFail: { put: 401 } });
+  W.J.store.sdtJournalPending_v1 = JSON.stringify([TAB2]);   // another tab queued a fill meanwhile
+  typeFill(W.r, "PLTR", "1", "388", "13200", "tab1");
+  await tick();
+  var both = JSON.parse(W.J.store.sdtJournalPending_v1);
+  t("two tabs: the fill another tab left waiting is kept when this tab queues its own — both wait, neither written over · the card counts 2",
+    both.length === 2 && both.some(function (x) { return x.id === "t_tab2fill"; }) && both.some(function (x) { return x.note === "tab1"; }) && /ยังไม่ถึงเซิร์ฟเวอร์ 2 ไม้/.test(trOf(W.r)),
+    [both.map(function (x) { return x.id; }), text(trOf(W.r)).slice(0, 200)]);
+  var TAB4 = jfill("t_tab4fill", "2026-12-04", "AMZN", "buy", 1, 233, 8000, null);
+  W.J.store.sdtJournalPending_v1 = JSON.stringify(JSON.parse(W.J.store.sdtJournalPending_v1).concat([TAB4]));   // …and one more after this tab's save
+  W.J.jr.fail.put = undefined;
+  W.J.jr.onPut = function () { W.J.store.sdtJournalPending_v1 = JSON.stringify(JSON.parse(W.J.store.sdtJournalPending_v1).concat([TAB3])); W.J.jr.onPut = null; };   // the other tab queues one more while the PUT is on its way
+  W.r.querySelector(".sdt-tr-retry").fire("click");
+  await tick();
+  var left2 = JSON.parse(W.J.store.sdtJournalPending_v1);
+  t("…ส่งอีกครั้ง → all three reach the server in one PUT (the one queued after this tab's save too) · the fill the other tab queued while it was on its way is not wiped from the queue: it still waits",
+    W.J.jr.puts.length === 1 && !!srv(W.J, "t_tab2fill") && !!srv(W.J, "t_tab4fill") && W.J.jr.puts[0].trades.some(function (x) { return x.note === "tab1"; }) && left2.length === 1 && left2[0].id === "t_tab3fill",
+    [W.J.jr.puts.length, left2.map(function (x) { return x.id; })]);
+
+  // this browser cannot keep the waiting fill
+  var LF = await openPage({ series: demoSeries, storedV2: MANUAL, journal: JDOC, now: TJ_NOW, journalFail: { put: 401 } });
+  LF.J.ls.fail.sdtJournalPending_v1 = true;
+  typeFill(LF.r, "PLTR", "1", "388", "13200");
+  await tick();
+  t("the server said no and this browser cannot keep the fill either (localStorage full or blocked) → the card says plainly it is lost if the page is closed — nothing green",
+    /เก็บไว้ในเบราว์เซอร์นี้ไม่ได้/.test(trOf(LF.r)) && trOf(LF.r).indexOf("sdt-tr-ok") < 0, text(trOf(LF.r)).slice(0, 400));
+  LF.J.jr.fail.put = undefined;
+  LF.r.querySelector(".sdt-tr-retry").fire("click");
+  await tick();
+  t("…sent again while the page is still open → on the server, the warning goes", LF.J.jr.puts.length === 1 && trOf(LF.r).indexOf("เก็บไว้ในเบราว์เซอร์นี้ไม่ได้") < 0 && trOf(LF.r).indexOf("ยังไม่ถึงเซิร์ฟเวอร์") < 0);
+
+  // an answer that is not a journal is never read as an empty one (a PUT then would wipe it to one fill)
+  var ND = page({ series: demoSeries, storedV2: MANUAL, journal: JDOC, now: TJ_NOW }), rnd = new Root();
+  ND.jr.bodyOf = function () { return { ok: true }; };   // no "data" key at all (a proxy's page, an API that changed)
+  ND.doc.rootEl = rnd;
+  await ND.P.load(rnd); await tick();
+  t("a journal answer with no data key → the card says it could not read it — not \"no fills yet\"", /อ่าน Decision Journal ไม่ได้ — เซิร์ฟเวอร์ตอบกลับไม่มีข้อมูลบันทึก/.test(trOf(rnd)), text(trOf(rnd)).slice(0, 300));
+  typeFill(rnd, "PLTR", "1", "388", "13200");
+  await tick();
+  t("…a fill saved then is never PUT over it: it waits, with why", ND.jr.puts.length === 0 && JSON.parse(ND.store.sdtJournalPending_v1).length === 1 && /ไม่มีข้อมูลบันทึก/.test(trOf(rnd)), ND.jr.puts.length);
+  var NN = await openPage({ series: demoSeries, storedV2: MANUAL, journal: JDOC, now: TJ_NOW });
+  NN.J.jr.doc = null;   // the server now says "no journal" though this page read five trades a moment ago
+  typeFill(NN.r, "PLTR", "1", "388", "13200");
+  await tick();
+  t("the server answers \"no journal\" after this page read one with trades in it → not written over with a journal of one fill: it waits, and says why",
+    NN.J.jr.puts.length === 0 && JSON.parse(NN.J.store.sdtJournalPending_v1).length === 1 && /เซิร์ฟเวอร์ตอบว่าไม่มีบันทึก/.test(trOf(NN.r)), [NN.J.jr.puts.length, text(trOf(NN.r)).slice(0, 300)]);
+  var NE = await openPage({ series: demoSeries, storedV2: MANUAL, now: TJ_NOW });
+  typeFill(NE.r, "PLTR", "1", "388", "13200");
+  await tick();
+  t("…a journal never written before (no journal from the very first read) still takes the first fill", NE.J.jr.puts.length === 1 && NE.J.jr.puts[0].trades.length === 1 && NE.J.jr.puts[0].v === 1 && NE.J.store.sdtJournalPending_v1 === "[]");
+  NE.J.jr.doc = null;   // …and then answers "no journal" again, though this page just wrote one there
+  typeFill(NE.r, "PLTR", "1", "389", "13230");
+  await tick();
+  t("…once this page has written a journal there, a later \"no journal\" is not believed either: the second fill waits, nothing PUT over",
+    NE.J.jr.puts.length === 1 && JSON.parse(NE.J.store.sdtJournalPending_v1).length === 1 && /เซิร์ฟเวอร์ตอบว่าไม่มีบันทึก/.test(trOf(NE.r)), [NE.J.jr.puts.length, text(trOf(NE.r)).slice(0, 200)]);
+
+  // a fill the server confirmed is looked for again on the next visit (Decision Journal in another tab may write an older copy over it)
+  var SN = await openPage({ series: demoSeries, storedV2: MANUAL, journal: JDOC, now: TJ_NOW });
+  typeFill(SN.r, "PLTR", "1", "388", "13200", "sent");
+  await tick();
+  var sentList = JSON.parse(SN.J.store.sdtJournalSent_v1 || "[]"), sentFill = SN.J.jr.doc.trades.filter(function (x) { return x.note === "sent"; })[0];
+  t("a fill the server confirmed leaves the waiting queue for a sent list kept in this browser", SN.J.store.sdtJournalPending_v1 === "[]" && !!sentFill && sentList.length === 1 && sentList[0].id === sentFill.id, sentList);
+  var wiped = JSON.parse(JSON.stringify(SN.J.jr.doc));
+  wiped.trades = wiped.trades.filter(function (x) { return x.note !== "sent"; });
+  var S2 = await openPage({ series: demoSeries, storedV2: MANUAL, journal: wiped, now: TJ_NOW, local: { sdtJournalSent_v1: SN.J.store.sdtJournalSent_v1 } });
+  t("next visit: a sent fill the server no longer has (an older copy written over it) → sent again, back on the server", S2.J.jr.puts.length === 1 && !!srv(S2.J, sentFill.id) && srv(S2.J, sentFill.id).thb === 13200, S2.J.jr.puts.length);
+  var S3 = await openPage({ series: demoSeries, storedV2: MANUAL, journal: SN.J.jr.doc, now: TJ_NOW, local: { sdtJournalSent_v1: SN.J.store.sdtJournalSent_v1 } });
+  t("…a sent fill the server still has → nothing sent, and it leaves the sent list", S3.J.jr.puts.length === 0 && S3.J.store.sdtJournalSent_v1 === "[]", [S3.J.jr.puts.length, S3.J.store.sdtJournalSent_v1]);
+
+  // a buy edited into a sell does not keep the BUY signal
+  var F1B = jfill("t_shopbuy2", "2026-11-12", "SHOP", "buy", 1, 610, 21000, { date: "2026-11-11", close: 605, action: "BUY", thb: 20000, shares: 1 });
+  var EX = await openPage({ series: demoSeries, storedV2: MANUAL, journal: { v: 1, updatedAt: "2026-12-03T01:00:00.000Z", entries: [], trades: [F1, F1B] }, now: TJ_NOW });
+  pick(EX.r, ".sdt-tr-edit", "data-id", "t_shopbuy2").fire("click");
+  EX.r.querySelector("#sdtTrSide").value = "sell"; EX.r.querySelector("#sdtTrSide").fire("change");
+  EX.r.querySelector(".sdt-trf-save").fire("click");
+  await tick();
+  var flipped = srv(EX.J, "t_shopbuy2"), shopBar = up(2).filter(function (b) { return b.date === "2026-11-11"; })[0];
+  t("a buy edited into a sell → the BUY signal it was saved with is not the sell's: the close before that day instead (11 พ.ย., no action, no size)",
+    !!flipped && flipped.side === "sell" && same(flipped.signal, { date: "2026-11-11", close: shopBar.close, action: null, thb: null, shares: null }), flipped && flipped.signal);
+
+  // a journal trade offered to be counted in, with numbers that are not numbers
+  var BADQ = { id: "t_badqty01", createdAt: "2026-12-05T01:00:00.000Z", updatedAt: "2026-12-05T01:00:00.000Z", date: "2026-12-05", symbol: "AMZN", side: "buy", qty: "abc", price: null, currency: "USD", fee: 0, note: "", entryId: null };
+  var BQ = await openPage({ series: demoSeries, storedV2: MANUAL, journal: { v: 1, updatedAt: "2026-12-05T01:00:00.000Z", entries: [], trades: [BADQ] }, now: TJ_NOW });
+  t("a journal trade offered to be counted in whose share count or price is not a number shows —, never NaN", /AMZN<\/b> ซื้อ — หุ้น @ — ·/.test(trOf(BQ.r)) && trOf(BQ.r).indexOf("NaN") < 0, text(trOf(BQ.r)).slice(-300));
+
   console.log("== html · menu · route ==");
   var html = read("system-daily-trading.html");
   var iT = html.indexOf("/technical-indicators.js?v="), iE = html.indexOf("/system-trading-engine.js?v="), iF = html.indexOf("/foreign-sleeve.js?v="), iM = html.indexOf("/system-trading-pm.js?v="), iS = html.indexOf("/system-trading-store.js?v="), iP = html.indexOf("/system-daily-trading-page.js?v="), iN = html.indexOf("/app-navigation.js?v=");
@@ -1856,6 +2313,11 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
       navPairs.map(function (p) { return html.indexOf('src="' + p[1] + '"'); }).every(function (v, i, a) { return i === 0 || v > a[i - 1]; }) &&
       navPairs.map(function (p) { return p[0]; }).join("|") === "AITechnicalIndicators|SystemTrading|ForeignSleeve|SystemTradingPM|SystemTradingStore",
     navPairs);
+  var iDJ = html.indexOf("/decision-journal-engine.js?v="), iL = html.indexOf("/system-trading-ledger.js?v="), iTT = html.indexOf("/system-daily-trading-trades.js?v=");
+  t("round seven: decision-journal-engine → system-trading-ledger → system-daily-trading-trades load after the store and before the page · the journal engine is the very copy Decision Journal's page loads · the menu's background scan does not load them",
+    iDJ > iS && iL > iDJ && iTT > iL && iP > iTT &&
+      (function () { var a = /decision-journal-engine\.js\?v=([\w-]+)/.exec(html), b = /decision-journal-engine\.js\?v=([\w-]+)/.exec(read("decision-journal.html")); return !!a && !!b && a[1] === b[1]; })() &&
+      !/system-trading-ledger|system-daily-trading-trades|decision-journal-engine/.test(sdtList ? sdtList[1] : ""), [iS, iDJ, iL, iTT, iP]);
 
   var nav = read("app-navigation.js");
   // the user, 2026-12-16 (round five): "ย้าย menu System Daily Trading ไปอยู่ใต้ AI Portfolio Manager"
@@ -1868,8 +2330,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("vercel.json: /system-daily-trading → /system-daily-trading.html, before the SPA catch-all (which stays last)",
     (vj.rewrites || []).some(function (r) { return r.source === "/system-daily-trading" && r.destination === "/system-daily-trading.html"; }) && rw.indexOf("/system-daily-trading") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-4));
   var htmls = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); });
-  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41)"/.test(read(f)); });
-  t("every page loads the new menu (no nav-39 / nav-40 / nav-41 left)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261217-nav-42") >= 0; }), old);
+  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42)"/.test(read(f)); });
+  t("every page loads the new menu (no nav-39 / nav-40 / nav-41 / nav-42 left)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261217-nav-43") >= 0; }), old);
   var css = read("system-daily-trading.css");
   // is there a rule that names exactly this selector (alone or in a list) and whose declarations match?
   function ruleWith(sheet, sel, re) {
@@ -1925,6 +2387,54 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
     ruleWith(css, ".sdt-empty p", /color:\s*var\(--gc-ink-2\)/) && ruleWith(css, ".sdt-ed-item", /display:\s*flex/) && ruleWith(css, ".sdt-ed-addt", /display:\s*flex/) &&
     ruleWith(css, ".sdt-t-new", /text-transform:\s*uppercase/) && ruleWith(css, ".sdt-t-del", /min-width:\s*36px/));
 
+  t("stylesheet (round seven): the trades card's total is large and takes its sign's colour over the glass number's white (two classes) · the percentage too",
+    ruleWith(css, ".sdt-tr-total", /font-size:\s*(?:3[2-9]|[4-9][0-9])px/) && ruleWith(css, ".sdt-tr-total.sdt-up", /color:\s*var\(--sdt-up\)/) && ruleWith(css, ".sdt-tr-total.sdt-dn", /color:\s*var\(--sdt-dn\)/) &&
+      ruleWith(css, ".sdt-tr-pct.sdt-up", /color:\s*var\(--sdt-up\)/) && ruleWith(css, ".sdt-tr-pct.sdt-dn", /color:\s*var\(--sdt-dn\)/));
+  t("stylesheet (round seven): win dots — won in BUY's green, lost in SELL's red, even hollow · a held round trip has HOLD's blue edge · a round trip's row is a 44px target with a focus ring",
+    ruleWith(css, ".sdt-dot-w", /background:\s*var\(--sdt-buy\)/) && ruleWith(css, ".sdt-dot-l", /background:\s*var\(--sdt-sell\)/) && ruleWith(css, ".sdt-dot-f", /background:\s*transparent/) &&
+      ruleWith(css, ".sdt-cy-open", /var\(--sdt-hold\)/) && ruleWith(css, ".sdt-cy-sum", /min-height:\s*44px/) && ruleWith(css, ".sdt-cy-sum:focus-visible", /outline:/));
+  t("stylesheet (round seven): the form lays its fields out in a grid, marks an invalid one in red · its buttons and the tiles' บันทึกว่าทำแล้ว are ≥ 36px · warnings in the warning colour",
+    ruleWith(css, ".sdt-trf-grid", /display:\s*grid/) && ruleWith(css, ".sdt-trf-f .gc-field[aria-invalid=\"true\"]", /var\(--sdt-sell\)/) && ruleWith(css, ".sdt-sig-log", /min-height:\s*36px/) &&
+      ruleWith(css, ".sdt-tr-edit", /min-height:\s*36px/) && ruleWith(css, ".sdt-tr-retry", /min-height:\s*36px/) && ruleWith(css, ".sdt-tr-bad", /color:\s*var\(--sdt-warn\)/) && ruleWith(css, ".sdt-tr-warn", /color:\s*var\(--sdt-warn\)/));
+  t("stylesheet (round seven): ขายหมด hidden in the form stays hidden — .gc-btn's display: inline-flex would otherwise beat the browser's [hidden]",
+    ruleWith(css, ".sdt-trf-all[hidden]", /display:\s*none/));
+  t("stylesheet (round seven): on a phone (≤ 560px) a fill is a block, not a table row to scroll sideways — no header row, the share count says หุ้น, the comparison on its own line",
+    /@media \(max-width: 560px\)\s*\{[^@]*\.sdt-cy-fills thead\s*\{\s*display:\s*none/.test(css) && /@media \(max-width: 560px\)\s*\{[^@]*\.sdt-cy-fills tr\s*\{[^}]*display:\s*flex/.test(css) &&
+      /@media \(max-width: 560px\)\s*\{[^@]*\.sdt-cy-fills \.sdt-fill-q::after\s*\{\s*content:\s*" หุ้น"/.test(css) && /@media \(max-width: 560px\)\s*\{[^@]*\.sdt-cy-fills \.sdt-fill-vs\s*\{[^}]*flex-basis:\s*100%/.test(css) &&
+      count(read("system-daily-trading-trades.js"), /sdt-fill-q|sdt-fill-vs|sdt-fill-e/g) >= 3);
+
+  // ---- round eight (2026-12-17): the settings copy the phone page /signals scans with ----
+  console.log("== round eight: settings copy ==");
+  function settle(ms) { return new Promise(function (r) { setTimeout(r, ms || 0); }); }
+  var R8 = page({ series: demoSeries, storedV2: { capitalThb: 777777, holdings: ["META"], weights: { META: 9 }, source: "manual", savedAt: Date.parse(NOW_ISO) - 1000 } });
+  var r8 = new Root();
+  await R8.P.open(r8);
+  await settle(5);
+  var put8 = R8.sd.puts[0];
+  t("round eight: opening the page with no copy on the server sends one (one GET, one PUT of ?doc=sdt)", R8.sd.gets === 1 && R8.sd.puts.length === 1, { gets: R8.sd.gets, puts: R8.sd.puts.length });
+  t("…the copy carries the settings: the source, the holdings and their weights, the tickers, the grades and savedAt",
+    !!put8 && put8.v === 1 && put8.config.source === "manual" && same(put8.config.holdings, ["META"]) && same(put8.config.weights, { META: 9 }) && put8.config.tickers.length === 19 &&
+    same(put8.config.grades, DEF_GRADES) && put8.config.savedAt === Date.parse(NOW_ISO) - 1000, put8);
+  t("…and never the capital in baht", !!put8 && JSON.stringify(put8).indexOf("capitalThb") < 0 && JSON.stringify(put8).indexOf("777777") < 0, put8);
+  t("…AI Portfolio Manager is still only read (no doc=sdt among its calls, every call a GET)", R8.pmCalls.every(function (u) { return u.indexOf("doc=sdt") < 0; }) &&
+    R8.pmOpts.every(function (op) { return !op || !op.method || op.method === "GET"; }), R8.pmCalls);
+  var R8b = page({ series: demoSeries, storedV2: { source: "manual", savedAt: 5 }, sdtCopy: { v: 1, updatedAt: "2026-12-17T00:00:00.000Z", config: Object.assign({}, put8.config, { savedAt: 9 }) } });
+  var r8b = new Root();
+  await R8b.P.open(r8b); await settle(5);
+  t("round eight: a copy on the server newer than this browser's settings is not overwritten (GET only)", R8b.sd.gets === 1 && R8b.sd.puts.length === 0, { gets: R8b.sd.gets, puts: R8b.sd.puts.length });
+  var R8c = page({ series: demoSeries, sdtFail: { get: 401 } });
+  var r8c = new Root();
+  await R8c.P.open(r8c); await settle(5);
+  t("round eight: the copy cannot be read (401) → nothing is sent and the page opens as before, with no word about it", R8c.sd.puts.length === 0 && /sdt-empty/.test(resultsOf(r8c)) && !/doc=sdt|สำเนา/.test(r8c.innerHTML || ""), R8c.sd.puts.length);
+  // a setting changed on the page → the copy follows, once, after the saves stop
+  var gradesBefore = R8.sd.puts.length;
+  R8.P.saveConfig(Object.assign(R8.P.loadConfig(), { source: "pm" }));
+  R8.P.saveConfig(Object.assign(R8.P.loadConfig(), { source: "pm" }));
+  t("round eight: saves in a row send nothing at once", R8.sd.puts.length === gradesBefore);
+  await settle(1700);
+  var put8b = R8.sd.puts[R8.sd.puts.length - 1];
+  t("…then one copy goes out with the new setting and a newer savedAt", R8.sd.puts.length === gradesBefore + 1 && put8b.config.source === "pm" && put8b.config.savedAt > put8.config.savedAt,
+    { puts: R8.sd.puts.length, src: put8b && put8b.config.source });
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(function (e) { console.log("  FAIL  test threw — " + (e && e.stack || e)); process.exit(1); });

@@ -15,7 +15,8 @@
    count in the menu badge's red, each alert in its action's colour) · the summary cards show NOW with an "after today's
    signals" line · an empty state when nothing is kept yet · stocks can be added to and removed from the watchlist.
    2026-12-17: with no alert running the banner's place holds a calm card (no ring, still grey dot) naming the latest
-   signal · the table has no Est. Shares column. */
+   signal · the table has no Est. Shares column.
+   round seven: the real trades card and its form (sdt-tr-* · sdt-cy-* · sdt-trf-*) and the tiles' บันทึกว่าทำแล้ว. */
 .sdt-page {
   --sdt-sell: #ff5c7a; --sdt-buy: #34d399; --sdt-hold: #60a5fa; --sdt-watch: #a8b3c7; --sdt-cash: #facc15; --sdt-reduce: #fb923c;
   --sdt-sell-bg: rgba(255, 70, 110, 0.16); --sdt-buy-bg: rgba(16, 196, 128, 0.15); --sdt-hold-bg: rgba(96, 165, 250, 0.13);
@@ -317,6 +318,96 @@ a.sdt-alert-last:hover { border-color: var(--gc-ink); }
 .sdt-alert-last:focus-visible { outline: 2px solid var(--sdt-focus); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .sdt-alert-dot { animation: none; } }
 @media (max-width: 480px) { .sdt-alert { padding: 14px 14px 16px; } .sdt-alert-h { font-size: 18px; } .sdt-alert-tk { font-size: 26px; } }
+
+/* ---- round seven: the real trades card (fills kept with Decision Journal) — the total leads, large, green / red by
+   its sign · the win rate as dots (won green · lost red · even hollow) · each round trip a row that opens to its fills.
+   Profit and loss are also said with a sign and in words (ชนะ / แพ้ · สูงกว่า / ต่ำกว่า), never by colour alone. */
+.sdt-trades { display: grid; gap: 12px; }
+.sdt-tr-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.sdt-tr-h { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.01em; color: var(--gc-ink); }
+.sdt-tr-sub { font-size: 12.5px; color: var(--gc-ink-2); }
+.sdt-tr-syncs { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; font-size: 12.5px; color: var(--gc-ink-2); }
+.sdt-tr-sync { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.sdt-tr-bad { color: var(--sdt-warn); }
+.sdt-tr-ok { color: var(--sdt-up); }
+.sdt-tr-retry { min-height: 36px; padding: 4px 14px; font-size: 12.5px; }
+.sdt-tr-empty { margin: 0; font-size: 13px; line-height: 1.6; color: var(--gc-ink-2); }
+.sdt-tr-empty b { color: var(--gc-ink); }
+.sdt-tr-hero { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
+.sdt-tr-lbl { flex-basis: 100%; font-size: 12.5px; font-weight: 700; color: var(--gc-ink-2); }
+.sdt-tr-total { font-size: 40px; }
+.sdt-tr-total.sdt-up { color: var(--sdt-up); } .sdt-tr-total.sdt-dn { color: var(--sdt-dn); }
+.sdt-tr-pct { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--gc-ink); }
+.sdt-tr-pct.sdt-up { color: var(--sdt-up); } .sdt-tr-pct.sdt-dn { color: var(--sdt-dn); }
+.sdt-tr-split { flex-basis: 100%; margin-top: 6px; font-size: 13px; line-height: 1.55; color: var(--gc-ink); font-variant-numeric: tabular-nums; }
+.sdt-tr-basis { flex-basis: 100%; font-size: 11.5px; line-height: 1.5; color: var(--gc-ink-2); }
+.sdt-tr-wins, .sdt-tr-exec { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; font-size: 13px; line-height: 1.6; color: var(--gc-ink-2); }
+.sdt-tr-wins b, .sdt-tr-exec b { color: var(--gc-ink); }
+.sdt-dots { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-right: 4px; }
+.sdt-dot { width: 12px; height: 12px; border-radius: 50%; }
+.sdt-dot-w { background: var(--sdt-buy); }
+.sdt-dot-l { background: var(--sdt-sell); }
+.sdt-dot-f { background: transparent; box-shadow: inset 0 0 0 2px var(--gc-ink-2); }
+.sdt-cys { display: grid; gap: 8px; }
+.sdt-cy { border-radius: 14px; background: var(--sdt-chip); border: 1px solid var(--sdt-chip-line); box-shadow: inset 4px 0 0 var(--sdt-watch); }
+.sdt-cy-open { box-shadow: inset 4px 0 0 var(--sdt-hold); }
+.sdt-cy-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 44px; padding: 8px 14px 8px 16px; cursor: pointer; list-style: none; color: var(--gc-ink); }
+.sdt-cy-sum::-webkit-details-marker { display: none; }
+.sdt-cy-sum::after { content: "▸"; margin-left: auto; color: var(--gc-ink-2); transition: transform 0.15s ease; }
+.sdt-cy[open] > .sdt-cy-sum::after { transform: rotate(90deg); }
+.sdt-cy-sum:focus-visible { outline: 2px solid var(--sdt-focus); outline-offset: 2px; border-radius: 14px; }
+.sdt-cy-chip { padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; color: var(--gc-ink-2); box-shadow: inset 0 0 0 1px var(--sdt-chip-line); }
+.sdt-cy-open .sdt-cy-chip { color: var(--sdt-hold); box-shadow: inset 0 0 0 1px var(--sdt-hold); }
+.sdt-cy-tk { font-size: 18px; font-weight: 800; letter-spacing: -0.01em; }
+.sdt-cy-pnl { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sdt-cy-pnl small { font-size: 12px; font-weight: 700; }
+.sdt-cy-when { font-size: 12px; color: var(--gc-ink-2); }
+.sdt-cy-sys { font-size: 12px; font-weight: 700; color: var(--gc-ink-2); }
+.sdt-cy-sys.sdt-up { color: var(--sdt-up); } .sdt-cy-sys.sdt-dn { color: var(--sdt-dn); }
+.sdt-cy-body { display: grid; gap: 8px; padding: 0 14px 12px 16px; }
+.sdt-cy-held, .sdt-cy-exact { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--gc-ink); font-variant-numeric: tabular-nums; }
+.sdt-cy-muted { color: var(--gc-ink-2); }
+.sdt-cy-fills td { font-size: 12.5px; vertical-align: top; }
+.sdt-fill-buy > td:nth-child(2) { color: var(--sdt-buy); font-weight: 700; }
+.sdt-fill-sell > td:nth-child(2) { color: var(--sdt-sell); font-weight: 700; }
+.sdt-fill-over > td { background: rgba(255, 217, 138, 0.08); }
+.sdt-fill-vs { min-width: 200px; white-space: normal; }
+.sdt-fill-vs > span { display: block; line-height: 1.45; }
+.sdt-fill-sig { color: var(--gc-ink-2); }
+.sdt-tr-edit, .sdt-tr-tag { min-height: 36px; padding: 4px 14px; font-size: 12.5px; }
+.sdt-tr-warn { margin: 0; padding-left: 20px; font-size: 12.5px; line-height: 1.6; color: var(--sdt-warn); }
+.sdt-tr-untag summary { cursor: pointer; font-size: 13px; font-weight: 700; color: var(--gc-ink); }
+.sdt-tr-untag summary b { padding: 0 8px; border-radius: 999px; background: var(--sdt-chip); border: 1px solid var(--sdt-chip-line); font-variant-numeric: tabular-nums; }
+.sdt-tr-note { margin: 8px 0; font-size: 12.5px; line-height: 1.55; color: var(--gc-ink-2); }
+.sdt-tr-ulist { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--gc-ink); }
+.sdt-tr-ulist li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.sdt-tr-actions { margin: 0; }
+/* the form (#sdtTrForm, its own card right under the trades card) */
+.sdt-trform { display: grid; gap: 10px; }
+.sdt-trf-from { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--gc-ink-2); }
+.sdt-trf-from b { color: var(--gc-ink); }
+.sdt-trf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 10px 14px; }
+.sdt-trf-f { min-width: 0; }
+.sdt-trf-f .gc-field { width: 100%; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sdt-trf-f .gc-field[aria-invalid="true"] { border-color: var(--sdt-sell); box-shadow: 0 0 0 1px var(--sdt-sell); }
+.sdt-trf-btns { display: flex; flex-wrap: wrap; gap: 8px 10px; margin: 0; }
+/* ขายหมด is always in the form and shown or hidden in place — .gc-btn's inline-flex would beat the browser's [hidden] */
+.sdt-trf-all[hidden] { display: none; }
+/* "บันทึกว่าทำแล้ว" on a signal tile: a quiet button at the foot of the tile */
+.sdt-sig-log { justify-self: start; min-height: 36px; margin-top: 4px; padding: 4px 14px; font-size: 12.5px; }
+@media (max-width: 480px) { .sdt-tr-total { font-size: 32px; } .sdt-tr-pct { font-size: 17px; } }
+/* a phone: each fill is a short block instead of a table row that needs scrolling sideways — date · side · shares ·
+   price · baht on one line, what it was against the signal below, แก้ at the end */
+@media (max-width: 560px) {
+  .sdt-cy-fills thead { display: none; }
+  .sdt-cy-fills, .sdt-cy-fills tbody { display: block; }
+  .sdt-cy-fills tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 8px 0; border-top: 1px solid var(--sdt-chip-line); }
+  .sdt-cy-fills td { padding: 0; border: 0; white-space: nowrap; }
+  .sdt-cy-fills td.gc-cell-num { text-align: left; }
+  .sdt-cy-fills .sdt-fill-q::after { content: " หุ้น"; }
+  .sdt-cy-fills .sdt-fill-vs { order: 2; flex-basis: 100%; min-width: 0; white-space: normal; }
+  .sdt-cy-fills .sdt-fill-e { order: 1; margin-left: auto; }
+}
 
 /* the cards stay dark glass in the light theme too — only the focus ring needs the theme's stronger blue */
 html[data-theme="light"] .sdt-page { --sdt-focus: #2563eb; }

@@ -360,6 +360,54 @@ async function sectionPm() {
   t("server.js requires lib/pm-settings-validation", /require\("\.\/lib\/pm-settings-validation"\)/.test(srv));
 }
 
+// ---- G. ?doc=sdt (System Daily Trading settings copy, 2026-12-17) — mirrors api/portfolio.js ----
+const sdtDoc = { v: 1, updatedAt: "2026-12-17T01:00:00.000Z", config: { savedAt: 1797000000000, grades: [{ name: "A", cap: 15, min: 10, max: 15 }],
+  gradeOf: { PLTR: "A" }, tickers: ["PLTR"], holdings: [], weights: {}, source: "pm" } };
+const SDT_MSG = "Refusing to save: System Daily Trading settings are malformed.";
+async function sectionSdt() {
+  console.log("== G. ?doc=sdt ==");
+  useSupabase(true);
+  nextRows = [{ data: sdtDoc }];
+  let x = await call("GET", "/api/portfolio?doc=sdt");
+  t("supabase GET ?doc=sdt reads row sdt_settings_main", x.res.status === 200 && x.calls.length === 1 && x.calls[0].url.indexOf("id=eq.sdt_settings_main&") > 0 && x.body.data.config.source === "pm", x.calls);
+  x = await call("PUT", "/api/portfolio?doc=sdt", { data: sdtDoc });
+  let row = x.calls.length === 1 ? postedRow(x.calls[0]) : null;
+  t("supabase PUT ?doc=sdt posts row sdt_settings_main with the same data", x.res.status === 200 && row && x.calls[0].method === "POST" && row.id === "sdt_settings_main" && JSON.stringify(row.data) === JSON.stringify(sdtDoc), row);
+  const withBaht = JSON.parse(JSON.stringify(sdtDoc)); withBaht.config.capitalThb = 1;
+  x = await call("PUT", "/api/portfolio?doc=sdt", { data: withBaht });
+  t("supabase PUT ?doc=sdt carrying capitalThb → 400 '" + SDT_MSG + "', no fetch", x.res.status === 400 && x.body.error === SDT_MSG && x.calls.length === 0, x.body);
+  x = await call("PUT", "/api/portfolio?doc=sdt", { data: pmDoc });
+  t("supabase PUT ?doc=sdt with a pm doc → 400, no fetch", x.res.status === 400 && x.body.error === SDT_MSG && x.calls.length === 0, x.body);
+  x = await call("PUT", "/api/portfolio?doc=pm", { data: sdtDoc });
+  t("supabase PUT ?doc=pm with an sdt doc → 400 pm message", x.res.status === 400 && x.body.error === PM_MSG && x.calls.length === 0, x.body);
+  x = await call("GET", "/api/portfolio?doc=sdt", undefined, "wrong");
+  t("supabase ?doc=sdt wrong password → 401, no fetch", x.res.status === 401 && x.calls.length === 0, x.res.status);
+
+  useSupabase(false);
+  const sdtFile = path.join(TMP, "sdt-settings.json");
+  const pmFile = path.join(TMP, "pm-settings.json");
+  const pmBefore = fs.existsSync(pmFile) ? fs.readFileSync(pmFile, "utf8") : null;
+  x = await call("GET", "/api/portfolio?doc=sdt");
+  t("local GET ?doc=sdt with no file → { data: null, mode: local-fallback }", x.res.status === 200 && x.body.data === null && x.body.mode === "local-fallback", x.body);
+  x = await call("PUT", "/api/portfolio?doc=sdt", { data: sdtDoc });
+  t("local PUT ?doc=sdt → 200 · writes <LOCAL_DATA_DIR>/sdt-settings.json · no fetch", x.res.status === 200 && x.body.ok === true && fs.existsSync(sdtFile) && x.calls.length === 0, x.body);
+  t("local PUT ?doc=sdt leaves pm-settings.json untouched", (fs.existsSync(pmFile) ? fs.readFileSync(pmFile, "utf8") : null) === pmBefore);
+  x = await call("GET", "/api/portfolio?doc=sdt");
+  t("local GET ?doc=sdt returns the saved copy", JSON.stringify(x.body.data) === JSON.stringify(sdtDoc), x.body);
+  x = await call("GET", "/api/portfolio?doc=pm");
+  t("local GET ?doc=pm does not return the sdt copy", x.res.status === 200 && JSON.stringify(x.body.data) !== JSON.stringify(sdtDoc), x.body);
+  const before = fingerprint(TMP);
+  x = await call("PUT", "/api/portfolio?doc=sdt", { data: withBaht });
+  t("local PUT malformed sdt → 400, files untouched", x.res.status === 400 && x.body.error === SDT_MSG && fingerprint(TMP) === before, x.body);
+  const good = fs.readFileSync(sdtFile, "utf8");
+  fs.writeFileSync(sdtFile, "{not json", "utf8");
+  x = await call("GET", "/api/portfolio?doc=sdt");
+  t("local GET ?doc=sdt with a corrupt file → 500, not { data: null }", x.res.status === 500 && x.body && !("data" in x.body), { status: x.res.status, body: x.body });
+  fs.writeFileSync(sdtFile, good, "utf8");
+  const srv = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  t("server.js requires lib/sdt-settings-validation", /require\("\.\/lib\/sdt-settings-validation"\)/.test(srv));
+}
+
 (async () => {
   try {
     await sectionModule();
@@ -374,6 +422,7 @@ async function sectionPm() {
       await sectionUtf8();
       await sectionOversize();
       await sectionPm();
+      await sectionSdt();
     }
   } catch (error) {
     fail++;

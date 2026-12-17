@@ -134,6 +134,10 @@
       "destination": "/system-daily-trading.html"
     },
     {
+      "source": "/signals",
+      "destination": "/signals.html"
+    },
+    {
       "source": "/api/market-data",
       "destination": "/api/price-history"
     },

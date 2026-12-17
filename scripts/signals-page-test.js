@@ -1,0 +1,288 @@
+"use strict";
+// ============================================================
+// /signals — the phone page of Model 7C signals (public/signals-page.js · 2026-12-17 · round eight)
+//   node scripts/signals-page-test.js
+//
+// spec: docs/superpowers/specs/2026-12-17-sdt-signals-home-mobile-design.md §2
+//   · draws at once from what this phone kept (settings copy · scan · AI Portfolio Manager read) — before any fetch answers
+//   · reads the copy (?doc=sdt) and AI Portfolio Manager (two GETs) · scans again only when a newer final close can exist
+//     or the copy watches a ticker the scan lacks (SystemTradingStore.needsScan) · "สแกนใหม่" forces it
+//   · SELL → REDUCE 50% → BUY → เติมกลับ, each with day N of 3, the weights (now → target), the close in dollars
+//   · no copy on the server → Model 7C's defaults, said in a yellow note · a manual source uses the copy's holdings
+//   · source AI Portfolio Manager and no read at all → no list (a red card, a retry) — never judged on empty holdings
+//   · writes the alerts (so /home and the menu badge on this phone agree) · never writes anything to the server
+//   · no baht, no share counts
+// Real engine + store + page in a vm; synthetic prices; fetch is a stub (no network).
+// ============================================================
+var fs = require("fs"), path = require("path"), vm = require("vm");
+var pass = 0, fail = 0;
+function t(name, cond, extra) {
+  if (cond) { pass++; return; }
+  fail++;
+  console.error("  ✗ " + name + (extra !== undefined ? "  → " + JSON.stringify(extra).slice(0, 700) : ""));
+}
+function read(f) { return fs.readFileSync(path.join(__dirname, "..", "public", f), "utf8"); }
+function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+
+// ---- fixtures: closes to Mon 14 Dec 2026 · the clock Tue 15 Dec 03:00Z (Monday's bar final at 00:00Z)
+var LAST = "2026-12-14", NOW = Date.parse("2026-12-15T03:00:00.000Z");
+function chain(start, parts) { var out = [], p = start; parts.forEach(function (s) { for (var i = 0; i < s[0]; i++) { p += s[1]; out.push(Math.round(p * 100) / 100); } }); return out; }
+function bars(closes) { var end = Date.parse(LAST + "T00:00:00Z"); return closes.map(function (c, i) { return { date: new Date(end - (closes.length - 1 - i) * 864e5).toISOString().slice(0, 10), close: c }; }); }
+var CRASH = function () { return bars(chain(100, [[287, 1], [1, -250]])); };   // held → SELL, day 1 ($137)
+var DIP90 = function () { return bars(chain(100, [[287, 1], [1, -90]])); };    // held → REDUCE 50%, day 1 ($297)
+var JUMP = function () { return bars(chain(300, [[287, -0.5], [1, 200]])); };  // not held → BUY · held below its band → เติมกลับ ($356.50)
+var UP = function () { return bars(chain(100, [[288, 1]])); };                  // held, healthy all along → HOLD
+var DOWN = function () { return bars(chain(500, [[288, -1]])); };               // not held, below SMA 200 → nothing
+function world(tk) { return tk === "META" ? CRASH() : tk === "MSFT" ? DIP90() : tk === "SHOP" || tk === "HOOD" ? JUMP() : tk === "PLTR" ? UP() : DOWN(); }
+
+var GRADES = [{ name: "A", cap: 15, min: 10, max: 15 }, { name: "B", cap: 8, min: 7, max: 10 }, { name: "C", cap: 5, min: 3, max: 6 }];
+var COPY_TK = ["PLTR", "META", "SHOP", "MSFT", "AMZN", "HOOD"];
+var COPY = { v: 1, updatedAt: "2026-12-14T12:00:00.000Z", config: { savedAt: 1797000000000, grades: GRADES,
+  gradeOf: { PLTR: "A", META: "A", SHOP: "A", MSFT: "B", AMZN: "B", HOOD: "C" }, tickers: COPY_TK,
+  holdings: ["PLTR", "META", "MSFT", "HOOD"], weights: { PLTR: 15, META: 15, MSFT: 8, HOOD: 2 }, source: "manual" } };
+
+// AI Portfolio Manager's two answers (the System Daily Trading test's shapes): META 18.75% · PLTR 11.25% held
+function pmRow(sym, mv) { return { canonicalSymbol: sym, isHolding: true, marketValue: mv, assetName: sym + " Inc", assetType: "stock", portfolioBucket: "" }; }
+function pmDoc(cash) { return { data: { currentQuarter: "2026-Q4", quarters: { "2026-Q4": { assets: [{ type: "foreign-stock", name: "หุ้นนอก", manualValue: 7500000 }] } }, foreignSleeve: { cash: cash, updatedAt: "2026-12-14T10:00:00.000Z" } } }; }
+var PM_OK = { holdings: [pmRow("META", 1500000), pmRow("PLTR", 900000), pmRow("QQQM", 3000000), pmRow("SGOV", 600000)], portfolio: pmDoc(2000000) };
+
+// ---- a page in a vm
+function Root() { this._html = ""; this.draws = 0; this.listeners = {}; this.id = "sgRoot"; }
+Object.defineProperty(Root.prototype, "innerHTML", { get: function () { return this._html; }, set: function (v) { this._html = String(v); this.draws++; } });
+Root.prototype.addEventListener = function (ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); };
+Root.prototype.click = function (act) {
+  var target = { closest: function (sel) { return sel === "[data-sg]" ? { getAttribute: function (k) { return k === "data-sg" ? act : null; }, disabled: false } : null; } };
+  (this.listeners.click || []).forEach(function (fn) { fn({ type: "click", target: target }); });
+};
+function load(o) {
+  o = o || {};
+  var store = {}, big = {}, clock = { now: o.now || NOW };
+  Object.keys(o.local || {}).forEach(function (k) { store[k] = typeof o.local[k] === "string" ? o.local[k] : JSON.stringify(o.local[k]); });
+  Object.keys(o.big || {}).forEach(function (k) { big[k] = JSON.stringify(o.big[k]); });
+  var calls = [], log = [], answers = { remote: o.remote, pm: o.pm }, gate = o.gate || null;
+  var root = new Root(), win = {};
+  var doc = { readyState: o.ready === false ? "loading" : "complete", listeners: {},
+    getElementById: function (id) { return id === "sgRoot" ? root : null; },
+    addEventListener: function (ev, fn) { (doc.listeners[ev] = doc.listeners[ev] || []).push(fn); } };
+  var RealDate = Date;
+  var FakeDate = function (a) { return arguments.length ? new RealDate(a) : new RealDate(clock.now); };
+  FakeDate.now = function () { return clock.now; }; FakeDate.parse = RealDate.parse; FakeDate.UTC = RealDate.UTC; FakeDate.prototype = RealDate.prototype;
+  function res(status, body) { return { ok: status >= 200 && status < 300, status: status, json: function () { return Promise.resolve(body); } }; }
+  function answer(a, okBody) {
+    if (a === "throw") return Promise.reject(new TypeError("Failed to fetch"));
+    if (typeof a === "number") return Promise.resolve(res(a, { error: "nope" }));
+    return Promise.resolve(res(200, okBody(a)));
+  }
+  var ctx = { console: console, JSON: JSON, Math: Math, Object: Object, Array: Array, Promise: Promise, String: String, Number: Number, Boolean: Boolean, isFinite: isFinite, RegExp: RegExp, Error: Error,
+    TypeError: TypeError, Intl: Intl, Date: FakeDate, document: doc, setTimeout: setTimeout, clearTimeout: clearTimeout,
+    addEventListener: function (ev, fn) { (win[ev] = win[ev] || []).push(fn); }, dispatchEvent: function () { return true }, CustomEvent: function (type, init) { this.type = type; this.detail = init && init.detail; },
+    BigCache: { get: function (k) { return Promise.resolve(Object.prototype.hasOwnProperty.call(big, k) ? JSON.parse(big[k]) : null); }, set: function (k, v) { big[k] = JSON.stringify(v); return Promise.resolve(true); } },
+    localStorage: { getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; }, setItem: function (k, v) { store[k] = String(v); }, removeItem: function (k) { delete store[k]; } },
+    fetch: function (url, opts) {
+      var u = String(url), method = opts && opts.method ? opts.method : "GET";
+      log.push(method + " " + u);
+      var go = function () {
+        if (u === "/api/portfolio?doc=sdt") return answer(answers.remote, function (a) { return { data: a === undefined ? null : JSON.parse(JSON.stringify(a)) }; });
+        if (u.indexOf("/api/portfolio-holdings") === 0) return answer(answers.pm, function (a) { return { data: a ? a.holdings : [] }; });
+        if (u.indexOf("/api/portfolio") === 0) return answer(answers.pm, function (a) { return a ? a.portfolio : { data: null }; });
+        if (u.indexOf("/api/ohlc") === 0) {
+          calls.push(u);
+          var m = /symbol=([^&]+)/.exec(u), tk = m ? decodeURIComponent(m[1]) : "", b = (o.series || world)(tk);
+          if (b === "throw") return Promise.reject(new TypeError("offline"));
+          if (b === undefined) return Promise.resolve(res(502, { error: "boom", bars: [] }));
+          return Promise.resolve(res(200, { symbol: tk, bars: b, sourceType: "LIVE_MARKET_DATA", fetchedAt: new RealDate(clock.now).toISOString() }));
+        }
+        return Promise.reject(new Error("unexpected " + u));
+      };
+      return gate ? gate.then(go) : go();
+    } };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  ["technical-indicators.js", "system-trading-engine.js", "foreign-sleeve.js", "system-trading-pm.js", "system-trading-store.js"].forEach(function (f) { vm.runInContext(read(f), ctx, { filename: f }); });
+  var src = null;
+  try { src = read("signals-page.js"); } catch (e) { src = null; }
+  if (src) vm.runInContext(src, ctx, { filename: "signals-page.js" });
+  return { ctx: ctx, P: ctx.SignalsPage, S: ctx.SystemTradingStore, root: root, store: store, big: big, calls: calls, log: log, answers: answers, clock: clock, doc: doc, win: win,
+    kept: function (k) { return Object.prototype.hasOwnProperty.call(big, k) ? JSON.parse(big[k]) : null; } };
+}
+function card(html, tk) { var i = html.indexOf('data-tk="' + tk + '"'); if (i < 0) return ""; return html.slice(html.lastIndexOf("<article", i), html.indexOf("</article>", i)); }
+function text(h) { return h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "); }
+
+// a scan that is already kept (what the page saved on an earlier visit): the world above, fetched at 15 Dec 00:10Z
+function keptScan(tickers, at) {
+  var ST = load().ctx.SystemTrading, series = {};
+  (tickers || COPY_TK).forEach(function (tk) { series[tk] = ST.cleanSeries(world(tk), at); });
+  return { v: 1, series: series, failed: [], cached: false, scanAt: at, scannedAt: at, tickers: (tickers || COPY_TK).slice(), ok: true };
+}
+var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
+
+(async function () {
+  var A = load({ remote: COPY, ready: false });
+  t("signals-page.js loads: window.SignalsPage", !!A.P && typeof A.P.open === "function" && typeof A.P.modelOf === "function" && typeof A.P.html === "function");
+  if (!A.P) { console.log((pass + fail) + " checks · " + pass + " passed · " + fail + " failed"); process.exit(1); }
+
+  // ---- first visit: nothing kept → reads the copy, scans, draws ----
+  console.log("== first visit ==");
+  t("a document still loading: nothing fetched yet", A.log.length === 0);
+  (A.doc.listeners.DOMContentLoaded || []).forEach(function (fn) { fn({}); });
+  var firstHtml = A.root.innerHTML;
+  t("it draws at once, before any answer: the title and a first-scan line", /สัญญาณ Model 7C/.test(firstHtml) && /กำลัง/.test(firstHtml), firstHtml.slice(0, 300));
+  await A.P.open(A.root);
+  var h = A.root.innerHTML;
+  t("the copy was read (GET ?doc=sdt) and the copy's 6 tickers were scanned", A.log.indexOf("GET /api/portfolio?doc=sdt") >= 0 && A.calls.length === 6, { log: A.log.slice(0, 4), n: A.calls.length });
+  t("nothing was written to the server (every call a GET)", A.log.every(function (l) { return l.indexOf("GET ") === 0; }), A.log);
+  t("source manual: AI Portfolio Manager is still read (harmless), but the copy's holdings are the ones judged", /data-tk="META"/.test(h) && /data-tk="HOOD"/.test(h));
+  function pos(s) { return h.indexOf('data-tk="' + s + '"'); }
+  t("order: SELL (META) → REDUCE 50% (MSFT) → BUY (SHOP) → เติมกลับ (HOOD)", pos("META") > 0 && pos("META") < pos("MSFT") && pos("MSFT") < pos("SHOP") && pos("SHOP") < pos("HOOD"), [pos("META"), pos("MSFT"), pos("SHOP"), pos("HOOD")]);
+  t("PLTR (HOLD) and AMZN (nothing) have no card", pos("PLTR") < 0 && pos("AMZN") < 0);
+  t("SELL card: the word, the grade, ขายทั้งหมด with what is held, the close in dollars", /sg-kind">SELL</.test(card(h, "META")) && /Grade A/.test(card(h, "META")) && /ขายทั้งหมด/.test(card(h, "META")) && /ถืออยู่ 15%/.test(card(h, "META")) && /\$137\.00/.test(card(h, "META")), card(h, "META"));
+  t("REDUCE card: held 8% → ลดเหลือ 4%", /sg-kind">REDUCE 50%</.test(card(h, "MSFT")) && /ถืออยู่ 8% → ลดเหลือ 4%/.test(text(card(h, "MSFT"))), text(card(h, "MSFT")));
+  t("BUY card: ซื้อถึง 15% · $356.50", /sg-kind">BUY</.test(card(h, "SHOP")) && /ซื้อถึง 15%/.test(card(h, "SHOP")) && /\$356\.50/.test(card(h, "SHOP")), text(card(h, "SHOP")));
+  t("เติมกลับ card: held 2% → เติมกลับถึง 5%", /sg-kind">เติมกลับ</.test(card(h, "HOOD")) && /ถืออยู่ 2% → เติมกลับถึง 5%/.test(text(card(h, "HOOD"))), text(card(h, "HOOD")));
+  t("each card says day 1 of 3 with dots and a text alternative", /aria-label="วันที่ 1 จาก 3"/.test(card(h, "META")) && /●○○/.test(card(h, "META")) && /วันที่ 1\/3/.test(card(h, "SHOP")));
+  t("…and the close its condition first held on (เงื่อนไขครบตั้งแต่ 14 ธ.ค.)", /เงื่อนไขครบตั้งแต่ 14 ธ\.ค\./.test(card(h, "META")), text(card(h, "META")));
+  t("the status line says the close's date and the scan's time", /ราคาปิด 14 ธ\.ค\./.test(h) && /สแกน 15 ธ\.ค\. 10:00 น\./.test(h), (/sg-status[^>]*>([^<]*)/.exec(h) || [])[1]);
+  t("no baht anywhere · no share count · no title / aria-label with ฿ or $", h.indexOf("฿") < 0 && !/\d[\d,.]*\s*หุ้น/.test(text(h)) &&!/(title|aria-label)="[^"]*[฿$]/.test(h));
+  t("the scan is kept for the next visit (sdt_scan_v1) and the copy too (sdtRemoteConfig_v1)", !!A.kept("sdt_scan_v1") && A.kept("sdt_scan_v1").tickers.length === 6 && !!A.store.sdtRemoteConfig_v1);
+  var al = JSON.parse(A.store.sdtAlerts_v1 || "null");
+  t("the alerts are written (so /home and the menu on this phone agree): META SELL · MSFT REDUCE · SHOP BUY · HOOD TOPUP", !!al && same(al.items.map(function (a) { return a.ticker + ":" + a.kind; }).sort(), ["HOOD:TOPUP", "META:SELL", "MSFT:REDUCE", "SHOP:BUY"]), al);
+  t("the footer links to the full page", /href="\/system-daily-trading"/.test(h));
+
+  // ---- second visit: kept scan is fresh → no price fetched, drawn from what is kept before any answer ----
+  console.log("== a later visit ==");
+  var gateOpen;
+  var B = load({ remote: COPY, pm: PM_OK, local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: COPY.config.savedAt, at: NOW - 3600e3 } }, big: { sdt_scan_v1: keptScan(null, AT_FRESH) },
+    gate: new Promise(function (r) { gateOpen = r; }) });
+  var opening = B.P.open(B.root);
+  await new Promise(function (r) { setTimeout(r, 5); });
+  t("drawn from what is kept while every request is still on its way (META's SELL is there already)", /data-tk="META"/.test(B.root.innerHTML) && /sg-kind">SELL</.test(card(B.root.innerHTML, "META")), B.root.innerHTML.slice(0, 400));
+  gateOpen();
+  await opening;
+  t("a kept scan fetched after the newest final bar → no price fetched", B.calls.length === 0, B.calls.length);
+  B.root.click("scan");
+  await B.P.state.busy;
+  await new Promise(function (r) { setTimeout(r, 5); });
+  t("สแกนใหม่ forces a scan (6 requests)", B.calls.length === 6, B.calls.length);
+
+  // ---- the rescan rule ----
+  console.log("== when the phone scans again ==");
+  var C = load({ remote: COPY, local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: 1, at: 1 } }, big: { sdt_scan_v1: keptScan(null, Date.parse("2026-12-14T23:59:00Z")) } });
+  await C.P.open(C.root);
+  t("a kept scan from before Tuesday 00:00Z (Monday's close not final then) → scanned again", C.calls.length === 6, C.calls.length);
+  var Cm = load({ remote: COPY, now: Date.parse("2026-12-14T03:00:00Z"), local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: 1, at: 1 } }, big: { sdt_scan_v1: keptScan(null, Date.parse("2026-12-12T08:00:00Z")) } });
+  await Cm.P.open(Cm.root);
+  t("Monday morning with Saturday's scan → no scan (no close over the weekend)", Cm.calls.length === 0, Cm.calls.length);
+  var more = JSON.parse(JSON.stringify(COPY)); more.config.tickers.push("NVDA"); more.config.gradeOf.NVDA = "C";
+  var D = load({ remote: more, local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: 1, at: 1 } }, big: { sdt_scan_v1: keptScan(null, AT_FRESH) } });
+  await D.P.open(D.root);
+  t("the copy now watches NVDA, which the kept scan lacks → scanned again with 7 tickers", D.calls.length === 7 && D.calls.some(function (u) { return u.indexOf("NVDA") > 0; }), D.calls.length);
+
+  // ---- no copy on the server → defaults ----
+  console.log("== no copy ==");
+  var E = load({ remote: undefined, pm: PM_OK });
+  await E.P.open(E.root);
+  var eh = E.root.innerHTML;
+  t("no copy on the server → Model 7C's 19 tickers are scanned", E.calls.length === 19, E.calls.length);
+  t("…with a yellow note saying so and how to send one", /sg-note sg-note-warn/.test(eh) && /ใช้ค่าตั้งมาตรฐาน/.test(eh) && /System Daily Trading บนคอม/.test(eh), eh.slice(0, 600));
+  t("…holdings from AI Portfolio Manager: META (held, crashing) is a SELL", /sg-kind">SELL</.test(card(eh, "META")) && /ถืออยู่ 18\.75%/.test(card(eh, "META")), text(card(eh, "META")));
+  var Ek = load({ remote: undefined, pm: PM_OK, local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: 1, at: 1 } } });
+  await Ek.P.open(Ek.root);
+  t("the server says there is no copy any more → the kept one is dropped and the defaults are used", !Ek.store.sdtRemoteConfig_v1 && Ek.calls.length === 19 && /ใช้ค่าตั้งมาตรฐาน/.test(Ek.root.innerHTML));
+  var Ee = load({ remote: 500, local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: 1, at: 1 } }, big: { sdt_scan_v1: keptScan(null, AT_FRESH) } });
+  await Ee.P.open(Ee.root);
+  t("the copy cannot be read → the kept one is used, with a quiet note", /data-tk="HOOD"/.test(Ee.root.innerHTML) && /อ่านค่าตั้งล่าสุดไม่ได้/.test(Ee.root.innerHTML) && !/sg-note-warn/.test(Ee.root.innerHTML), Ee.root.innerHTML.slice(0, 500));
+
+  // ---- source AI Portfolio Manager and no read ----
+  console.log("== AI Portfolio Manager unreadable ==");
+  var pmCopy = JSON.parse(JSON.stringify(COPY)); pmCopy.config.source = "pm"; pmCopy.config.holdings = []; pmCopy.config.weights = {};
+  var F = load({ remote: pmCopy, pm: 401, big: { sdt_scan_v1: keptScan(null, AT_FRESH) } });
+  await F.P.open(F.root);
+  var fh = F.root.innerHTML;
+  t("source PM, the read fails (401) and nothing is kept → no signal list at all", !/<article/.test(fh), fh.slice(0, 500));
+  t("…a red card says why, with a retry button", /sg-block/.test(fh) && /อ่านหุ้นที่ถือจาก AI Portfolio Manager ไม่ได้/.test(fh) && /รหัสผ่าน|401/.test(fh) && /data-sg="retry"/.test(fh), fh.slice(0, 600));
+  t("…and no alert list is written from it", !F.store.sdtAlerts_v1);
+  F.answers.pm = PM_OK;
+  F.root.click("retry");
+  await F.P.state.busy;
+  await new Promise(function (r) { setTimeout(r, 5); });
+  t("retry after logging in → read, judged: META SELL", /sg-kind">SELL</.test(card(F.root.innerHTML, "META")) && !/sg-block/.test(F.root.innerHTML), F.root.innerHTML.slice(0, 400));
+  var G = load({ remote: pmCopy, pm: "throw", big: { sdt_scan_v1: keptScan(null, AT_FRESH), sdt_pm_v1: { view: load().ctx.SystemTradingPM.viewOf(PM_OK.holdings, PM_OK.portfolio, { now: NOW }), at: NOW - 864e5 } } });
+  await G.P.open(G.root);
+  t("offline, but a read is kept → judged on it, with a quiet note", /sg-kind">SELL</.test(card(G.root.innerHTML, "META")) && /ใช้หุ้นที่ถือจากครั้งก่อน/.test(G.root.innerHTML), G.root.innerHTML.slice(0, 500));
+
+  // ---- nothing to do / no price ----
+  console.log("== quiet day · no price ==");
+  var calm = JSON.parse(JSON.stringify(COPY)); calm.config.tickers = ["PLTR", "AMZN"]; calm.config.holdings = ["PLTR"]; calm.config.weights = { PLTR: 12 }; calm.config.gradeOf = { PLTR: "A", AMZN: "B" };
+  var H = load({ remote: calm });
+  await H.P.open(H.root);
+  t("no live signal → a calm card: วันนี้ไม่มีสัญญาณ — ถือตามเดิม, and what is watched / held", /sg-calm/.test(H.root.innerHTML) && /วันนี้ไม่มีสัญญาณ — ถือตามเดิม/.test(H.root.innerHTML) && /ติดตาม 2 ตัว · ถืออยู่ 1 ตัว/.test(H.root.innerHTML), H.root.innerHTML.slice(0, 600));
+  var I = load({ remote: COPY, series: function () { return undefined; } });
+  await I.P.open(I.root);
+  t("no price at all and nothing kept → a red card with a retry, no list", /sg-block/.test(I.root.innerHTML) && /ดึงราคาไม่ได้/.test(I.root.innerHTML) && /data-sg="retry"/.test(I.root.innerHTML) && !/<article/.test(I.root.innerHTML), I.root.innerHTML.slice(0, 500));
+  var J = load({ remote: COPY, series: function (tk) { return tk === "AMZN" ? undefined : world(tk); } });
+  await J.P.open(J.root);
+  t("a ticker without prices is named (ดึงราคาไม่ได้: AMZN) and the rest are judged", /ดึงราคาไม่ได้: AMZN/.test(J.root.innerHTML) && /data-tk="META"/.test(J.root.innerHTML), J.root.innerHTML.slice(0, 600));
+
+  // ---- the page left open overnight (independent review, round eight): a phone resumes a home-screen app without a
+  // reload — brought back on screen, the page draws again (the day count moves) and scans when a newer close can exist
+  console.log("== left open overnight ==");
+  function fire(list, ev) { (list || []).forEach(function (fn) { fn(ev); }); }
+  async function settle(X) { await new Promise(function (r) { setTimeout(r, 5); }); await (X.P.state.busy || Promise.resolve()); await new Promise(function (r) { setTimeout(r, 5); }); }
+  var R = load({ remote: COPY });
+  await R.P.open(R.root);
+  var n0 = R.calls.length;
+  R.clock.now = Date.parse("2026-12-15T15:00:00.000Z");
+  R.doc.visibilityState = "visible";
+  fire(R.doc.listeners.visibilitychange, { type: "visibilitychange" });
+  await settle(R);
+  t("brought back the same day (no newer close) → no price fetched", R.calls.length === n0, R.calls.length - n0);
+  R.clock.now = Date.parse("2026-12-16T01:00:00.000Z");
+  R.doc.visibilityState = "hidden";
+  fire(R.doc.listeners.visibilitychange, { type: "visibilitychange" });
+  await settle(R);
+  t("hidden → nothing fetched", R.calls.length === n0, R.calls.length - n0);
+  R.doc.visibilityState = "visible";
+  fire(R.doc.listeners.visibilitychange, { type: "visibilitychange" });
+  await settle(R);
+  t("brought back after Wednesday 00:00 UTC (Tuesday's close final) → it scans again", R.calls.length === n0 + COPY_TK.length, R.calls.length - n0);
+  t("…and the status line shows the new scan (16 ธ.ค. 08:00 น.)", /สแกน 16 ธ\.ค\. 08:00 น\./.test(R.root.innerHTML), R.root.innerHTML.slice(0, 300));
+  var Q = load({ remote: COPY, big: { sdt_scan_v1: keptScan(null, AT_FRESH) } });
+  await Q.P.open(Q.root);
+  t("(a kept scan of 15 Dec 00:10Z, opened Tue → SELL META on day 1/3)", /วันที่ 1\/3/.test(card(Q.root.innerHTML, "META")), card(Q.root.innerHTML, "META"));
+  var nq = Q.calls.length;
+  Q.clock.now = Date.parse("2026-12-16T01:00:00.000Z");
+  fire(Q.win.pageshow, { type: "pageshow", persisted: true });
+  await settle(Q);
+  t("pageshow from the back-forward cache → scans again too", Q.calls.length === nq + COPY_TK.length, Q.calls.length - nq);
+  t("…and the day count moved: META SELL is now day 2/3", /วันที่ 2\/3/.test(card(Q.root.innerHTML, "META")), card(Q.root.innerHTML, "META"));
+
+  // ---- escaping ----
+  var K = load();
+  var evil = K.P.html({ list: [{ kind: "SELL", ticker: "<img>", grade: "<b>", day: 1, total: 3, since: "2026-12-14", close: 1, date: "2026-12-14", cur: 1, target: 0 }], scannedAt: NOW, asOf: LAST, watchedN: 1, heldN: 1, notes: [] });
+  t("what came from storage is escaped", evil.indexOf("<img>") < 0 && evil.indexOf("&lt;img&gt;") >= 0, evil.slice(0, 300));
+
+  // ---- the html file and the route ----
+  console.log("== signals.html · route ==");
+  var html = read("signals.html");
+  var order = ["/api-auth.js?v=", "/big-cache.js?v=", "/technical-indicators.js?v=", "/system-trading-engine.js?v=", "/foreign-sleeve.js?v=", "/system-trading-pm.js?v=", "/system-trading-store.js?v=", "/signals-page.js?v="].map(function (s) { return html.indexOf(s); });
+  t("signals.html loads api-auth (the password) → big-cache → indicators → engine → foreign-sleeve → pm → store → page", order.every(function (v, i, a) { return v > 0 && (i === 0 || v > a[i - 1]); }), order);
+  t("…no menu shell, no privacy.js (nothing in baht to hide), no btc-value.js", html.indexOf("app-navigation.js") < 0 && html.indexOf("privacy.js") < 0 && html.indexOf("btc-value.js") < 0);
+  t("…made for a phone: viewport, theme-color, add-to-home-screen meta, lang th, #sgRoot", /name="viewport" content="width=device-width, initial-scale=1/.test(html) && /name="theme-color"/.test(html) &&
+    /name="apple-mobile-web-app-capable" content="yes"/.test(html) && /<html lang="th">/.test(html) && /id="sgRoot"/.test(html));
+  var sdtHtml = read("system-daily-trading.html");
+  ["system-trading-engine.js", "system-trading-pm.js", "system-trading-store.js", "foreign-sleeve.js", "technical-indicators.js"].forEach(function (f) {
+    var re = new RegExp("/" + f.replace(/\./g, "\\.") + "\\?v=([\\w-]+)"), a = re.exec(html), b = re.exec(sdtHtml);
+    t("…" + f + " is the very copy System Daily Trading loads (same tag)", !!a && !!b && a[1] === b[1], [a && a[1], b && b[1]]);
+  });
+  var vj = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8")), rw = (vj.rewrites || []).map(function (r) { return r.source; });
+  t("vercel.json: /signals → /signals.html, before the catch-all (which stays last)", (vj.rewrites || []).some(function (r) { return r.source === "/signals" && r.destination === "/signals.html"; }) &&
+    rw.indexOf("/signals") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-3));
+  var css = "";
+  try { css = read("signals.css"); } catch (e) { css = ""; }
+  t("signals.css: kinds in System Daily Trading's colours · the scan button is a 44px target", /\.sg-k-sell\b[^{]*\{[^}]*#ff5c7a/.test(css) && /\.sg-k-reduce\b[^{]*\{[^}]*#fb923c/.test(css) && /\.sg-k-buy\b[^{]*\{[^}]*#34d399/.test(css) &&
+    /\.sg-scan(?:,[^{]*)?\s*\{[^}]*min-height:\s*44px/.test(css));
+  t("signals-page.js is ES5 (no let / const / arrow / template)", !/\b(let|const)\s|=>|`/.test(read("signals-page.js")));
+
+  console.log((pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
+  process.exit(fail ? 1 : 0);
+})().catch(function (e) { console.error("  ✗ test threw → " + (e && e.stack || e)); process.exit(1); });

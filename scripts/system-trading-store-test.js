@@ -105,7 +105,7 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
 (async function () {
   var E = env(), S = E.S;
   console.log("== the module ==");
-  t("window.SystemTradingStore · version sdts-1 · its keys", !!S && S.VERSION === "sdts-1" && S.KEYS.config === "sdtConfig_v2" && S.KEYS.alerts === "sdtAlerts_v1" && S.KEYS.scan === "sdt_scan_v1" && S.KEYS.pm === "sdt_pm_v1" && S.KEYS.fx === "sdtFx_v1" && S.MAX_TICKERS === 40);
+  t("window.SystemTradingStore · version sdts-2 · its keys", !!S && S.VERSION === "sdts-2" && S.KEYS.config === "sdtConfig_v2" && S.KEYS.remote === "sdtRemoteConfig_v1" && S.KEYS.alerts === "sdtAlerts_v1" && S.KEYS.scan === "sdt_scan_v1" && S.KEYS.pm === "sdt_pm_v1" && S.KEYS.fx === "sdtFx_v1" && S.MAX_TICKERS === 40);
 
   console.log("== the tickers watched ==");
   var C0 = S.cleanConfig(null);

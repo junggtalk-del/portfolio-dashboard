@@ -577,10 +577,10 @@
   const SDT_ALERT_KINDS = ["SELL", "REDUCE", "BUY", "TOPUP"];
   const SDT_SCRIPTS = [
     ["AITechnicalIndicators", "/technical-indicators.js?v=20260617-action-priority"],
-    ["SystemTrading", "/system-trading-engine.js?v=20261217-sdt-7"],
+    ["SystemTrading", "/system-trading-engine.js?v=20261217-r8-sdt-7"],
     ["ForeignSleeve", "/foreign-sleeve.js?v=20261109-fs-4"],
-    ["SystemTradingPM", "/system-trading-pm.js?v=20261217-sdt-7"],
-    ["SystemTradingStore", "/system-trading-store.js?v=20261217-sdt-7"]
+    ["SystemTradingPM", "/system-trading-pm.js?v=20261217-r8-sdt-7"],
+    ["SystemTradingStore", "/system-trading-store.js?v=20261217-r8-sdt-7"]
   ];
   function sdtAlertsAt(now) {
     let raw = null;

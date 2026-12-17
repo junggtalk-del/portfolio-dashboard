@@ -2126,11 +2126,18 @@
   }
 
   // แก้ไม้ (ไม้พิมพ์ผิดได้ สเปก §5.1) · patch = ช่องที่จะเปลี่ยน ช่องที่ไม่ส่งมาใช้ค่าเดิม
+  // ไม้ของ System Daily Trading (source "sdt" · system-daily-trading-trades.js): ยอดบาทที่โบรกตัดจริง (thb) กับสัญญาณผูกอยู่กับ
+  //   จำนวน/ราคา — แก้ที่นี่ยอดบาทจะค้างค่าเก่า และหน้านั้นตรวจขายเกินที่ถือไว้ → แก้/ลบที่หน้านั้นที่เดียว · ที่นี่แสดง + นับ fifo ตามเดิม
+  var SDT_HREF = "/system-daily-trading#sdtTrades";
+  var SDT_REFUSE = "ไม้นี้มาจาก System Daily Trading — แก้หรือลบที่หน้า System Daily Trading — ไม่ได้ส่งอะไร";
+  function isSdtTrade(x) { return !!x && x.source === "sdt"; }
+
   function updateTrade(id, patch, fromForm) {
     state.tradeMsg = null;
     if (state.saving) return tradeRefuse("กำลังบันทึกรายการก่อนหน้าอยู่ — รอสักครู่แล้วกดอีกครั้ง");
     var cur = liveTradeById(id);
     if (!cur) return tradeRefuse("ไม่พบไม้นี้ (อาจถูกลบไปแล้ว) — ไม่ได้ส่งอะไร");
+    if (isSdtTrade(cur)) return tradeRefuse(SDT_REFUSE);
     var p = obj(patch), input = {};
     each(TRADE_KEYS, function (k) { input[k] = Object.prototype.hasOwnProperty.call(p, k) ? p[k] : cur[k]; });
     var b = buildTrade(input, cur);
@@ -2157,6 +2164,7 @@
     if (state.saving) return tradeRefuse("กำลังบันทึกรายการก่อนหน้าอยู่ — รอสักครู่แล้วกดอีกครั้ง");
     var cur = liveTradeById(id);
     if (!cur) return tradeRefuse("ไม่พบไม้นี้ (อาจถูกลบไปแล้ว) — ไม่ได้ส่งอะไร");
+    if (isSdtTrade(cur)) return tradeRefuse(SDT_REFUSE);
     var stamp = nowIso();
     var tomb = E().tombstone(clone(cur), stamp);
     if (!tomb) return tradeRefuse("ลบไม่ได้ — ข้อมูลไม้นี้อ่านไม่ได้ ยังไม่ได้ส่ง");
@@ -2167,7 +2175,7 @@
   function startTradeEdit(id) {
     var D = E();
     var cur = liveTradeById(id);
-    if (!cur || state.locked) return;
+    if (!cur || state.locked || isSdtTrade(cur)) return;
     function str(v) { return v == null ? "" : String(v); }
     state.tradeForm = {
       date: str(cur.date), symbol: D.canonicalSymbol(cur.symbol) || str(cur.symbol), side: str(cur.side),
@@ -2294,6 +2302,10 @@
   function tradeActions(x, sym) {
     var id = esc(x.id);
     var label = esc(sym + " " + (x.date || ""));
+    // ไม้ของ System Daily Trading: แก้/ลบที่หน้านั้นที่เดียว (มียอดบาทจริง + สัญญาณผูกอยู่ · ลบไม้ซื้อที่ไม้ขายยืนอยู่ไม่ได้)
+    if (isSdtTrade(x)) {
+      return '<div class="dj-trow-acts"><a class="dj-btn gc-btn gc-btn-ghost dj-sdt-link" href="' + SDT_HREF + '" aria-label="แก้ไม้ ' + label + ' ที่หน้า System Daily Trading">แก้ที่หน้า System Daily Trading</a></div>';
+    }
     if (state.tradeConfirmDelId === x.id) {
       return '<div class="dj-tconfirm" role="alert"><span>ลบไม้นี้?</span>' +
         '<button type="button" class="dj-btn gc-btn gc-btn-ghost" data-dj-trade-del-cancel="' + id + '">ยกเลิก</button>' +
@@ -2330,7 +2342,8 @@
       var note = typeof x.note === "string" ? trimStr(x.note) : "";
       rows += '<tr class="dj-trow' + (state.tradeEditId === x.id ? " is-editing" : "") + '" data-dj-trade="' + esc(x.id) + '">' +
         '<td><span class="dj-cell-date">' + esc(x.date || "—") + "</span></td>" +
-        '<td><span class="dj-sym">' + esc(sym) + "</span>" + (note ? '<span class="dj-cell-s dj-cell-note">' + esc(note) + "</span>" : "") + "</td>" +
+        '<td><span class="dj-sym">' + esc(sym) + "</span>" + (isSdtTrade(x) ? ' <span class="dj-ha-chip dj-sdt-chip" data-hue="blue">System Trading</span>' : "") +
+          (note ? '<span class="dj-cell-s dj-cell-note">' + esc(note) + "</span>" : "") + "</td>" +
         "<td>" + esc(thaiOf(D.ACTIONS, x.side) || "—") + "</td>" +
         '<td class="dj-num dj-qty">' + esc(personal(fmtQty(numIn(x.qty)))) + "</td>" +
         '<td class="dj-num">' + esc(unitPrice(numIn(x.price), ccy)) + "</td>" +
