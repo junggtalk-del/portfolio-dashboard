@@ -692,10 +692,10 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     var re = /<script src="([^"]+)"/g, m, out = [];
     while ((m = re.exec(body)) !== null) out.push(m[1]);
     return out.join("|") === ["/technical-indicators.js?v=20260617-action-priority",
-      "/system-trading-engine.js?v=20261218-r9-sdt-7", "/system-trading-store.js?v=20261218-r9-sdt-7",
+      "/system-trading-engine.js?v=20261218-r10-sdt-7", "/system-trading-store.js?v=20261218-r10-sdt-7",
       "/decision-journal-engine.js?v=20261218-dj-11",
       "/decision-journal-page.js?v=20261218-dj-13", "/big-cache.js?v=20261110-bc-2",
-      "/app-navigation.js?v=20261218-nav-45"].join("|");
+      "/app-navigation.js?v=20261218-nav-46"].join("|");
   })(), dj.slice(dj.indexOf("<body")).match(/<script src="[^"]+"/g));
   t("lang th + viewport", /<html lang="th">/.test(dj) && /name="viewport"[^>]*width=device-width/.test(dj));
 
@@ -844,9 +844,10 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     // nav-43 (2026-12-17): SDT_SCRIPTS โหลด system-trading-store.js sdt-8 (รอบแปด: สำเนาค่าตั้งให้หน้ามือถือ /signals + การ์ดบน /home)
     // nav-44 (2026-12-18): SDT_SCRIPTS โหลด engine · pm · store แท็ก 20261218-r8b-sdt-7 (ค่าตั้งสองชุด: หน้าเต็มบอกว่าต่างจากชุดของ /signals ยังไง ให้ผู้ใช้เลือก)
     // nav-45 (2026-12-18): บันทึกว่าไม่ทำ — ป้ายบนเมนูไม่นับสัญญาณที่ผู้ใช้เลือกไม่ทำ (sdtSkips_v1) · SDT_SCRIPTS แท็ก 20261218-r9-sdt-7
-    t("every HTML that references app-navigation.js uses 20261218-nav-45",
-      navRefs.length >= 19 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261218-nav-45"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261218-nav-45")/.test(readPub(f)); }),
-      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261218-nav-45"/.test(readPub(f)); }));
+    // nav-46 (2026-12-18): BTC + ETH — SDT_SCRIPTS โหลด system-trading-crypto.js ด้วย (สแกนเบื้องหลังได้สัญญาณคริปโต) · ป้ายนับ alert คริปโต · แท็ก 20261218-r10-sdt-7
+    t("every HTML that references app-navigation.js uses 20261218-nav-46",
+      navRefs.length >= 19 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261218-nav-46"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261218-nav-46")/.test(readPub(f)); }),
+      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261218-nav-46"/.test(readPub(f)); }));
     t("every HTML that references privacy.js uses 20261025-pv-2",
       pvRefs.length >= 19 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
       pvRefs.filter(function (f) { return !/privacy\.js\?v=20261025-pv-2"/.test(readPub(f)); }));

@@ -1,0 +1,154 @@
+// System Daily Trading — Model 7C signals for BTC + ETH, signal only (public/system-trading-crypto.js)
+//   node scripts/system-trading-crypto-test.js
+// Spec: docs/superpowers/specs/2026-12-18-sdt-crypto-signals-design.md. The user (2026-12-18): "ต้องการให้มีสัญญาณ
+// model7C กับ BTCUSD กับ ETHUSD ด้วย" — picked: signal only (no %, no money, no size) · daily bars every day of the week.
+// What must stay true:
+//   · the same rules as the stocks, on the coin's own daily closes (EMA 12 / EMA 26 / SMA 200 / ROC 63 — one bar = one day)
+//   · one zone per coin, whether or not it is held: SELL Close <= SMA 200 · REDUCE EMA 12 <= EMA 26 above SMA 200 ·
+//     BUY all three entry conditions · HOLD EMA 12 > EMA 26 above SMA 200 but ROC 63 <= 0 · null = signals not complete
+//   · SELL / REDUCE / BUY start on the same bar as the engine's runs (the same arrays, the same tests)
+//   · the day of a signal is counted by DATE (calendar days, weekends too) — a missing bar does not shift it
+//   · an alert lasts days 1–3 and ends when day 4's close is final · no money, no grade, no weight in it · HOLD never alerts
+//   · a series that is not data never becomes a price of 0
+// Synthetic prices only; no network.
+"use strict";
+var path = require("path");
+var PUB = path.join(__dirname, "..", "public");
+var pass = 0, fail = 0;
+function t(name, cond, extra) {
+  if (cond) { pass++; console.log("  PASS  " + name); }
+  else { fail++; console.log("  FAIL  " + name + (extra != null ? " — " + (typeof extra === "string" ? extra : JSON.stringify(extra)).slice(0, 500) : "")); }
+}
+var ST = require(path.join(PUB, "system-trading-engine.js"));
+var C = null;
+try { C = require(path.join(PUB, "system-trading-crypto.js")); } catch (e) { C = null; }
+if (!C) {
+  t("public/system-trading-crypto.js loads", false, "module missing");
+  console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
+  process.exit(1);
+}
+
+// ---- fixtures (the engine test's): closes from (count, step) segments · dates = consecutive CALENDAR days ending LAST
+var DAY = 864e5, LAST = "2026-12-14", NOW = Date.parse("2026-12-15T03:00:00Z");
+function chain(start, parts) { var out = [], p = start; parts.forEach(function (s) { for (var i = 0; i < s[0]; i++) { p += s[1]; out.push(Math.round(p * 100) / 100); } }); return out; }
+function bars(closes, last) {
+  var end = Date.parse((last || LAST) + "T00:00:00Z");
+  return closes.map(function (c, i) { return { date: new Date(end - (closes.length - 1 - i) * DAY).toISOString().slice(0, 10), close: c }; });
+}
+function iso(ms) { return new Date(ms).toISOString().slice(0, 10); }
+function dms(d) { return Date.parse(d + "T00:00:00Z"); }
+var UP = function () { return bars(chain(100, [[288, 1]])); };
+var DOWN = function () { return bars(chain(500, [[288, -1]])); };
+var EMA_BEAR_ABOVE = function () { return bars(chain(100, [[258, 1], [30, -2]])); };
+var EMA_BULL_BELOW = function () { return bars(chain(500, [[258, -1], [30, 2]])); };
+var BULL_ROC_NEG = function () { return bars(chain(100, [[225, 1], [30, -2], [33, 0.6]])); };
+var SHORT_UP = function () { return bars(chain(100, [[128, 1]])); };
+function only(btc, eth, opt) { opt = opt || {}; var s = { "BTC-USD": btc }; if (eth !== undefined) s["ETH-USD"] = eth; return C.scan({ series: s, now: opt.now || NOW, ats: opt.ats }); }
+function rowOf(res, tk) { return res.rows.filter(function (r) { return r.ticker === tk; })[0]; }
+// the engine's own runs, on the same closes
+function runsOf(b, now) { return ST.indicatorsOf(ST.cleanSeries(b, now || NOW)).runs; }
+
+console.log("== the coins ==");
+t("VERSION sdtc-1 · two coins, fixed: BTC-USD (BTC) · ETH-USD (ETH)", C.VERSION === "sdtc-1" && JSON.stringify(C.COINS) === JSON.stringify([{ ticker: "BTC-USD", label: "BTC" }, { ticker: "ETH-USD", label: "ETH" }]), C.COINS);
+t("isCrypto: BTC-USD · ETH-USD · BTCUSD · ETHUSD · BTC · ETH — any case, spaces trimmed", ["BTC-USD", "eth-usd", " BTCUSD ", "ethusd", "btc", "ETH"].every(C.isCrypto));
+t("isCrypto: a stock / nothing / not text → false", !["AAPL", "BTCX", "ETHE", "", null, undefined, 5, {}, []].some(C.isCrypto));
+
+console.log("== one zone per coin (signal only: held or not) ==");
+var r;
+r = rowOf(only(UP()), "BTC-USD");
+t("rising: BUY (EMA 12 > 26 · above SMA 200 · ROC 63 > 0) · all three conditions true", r.zone === "BUY" && r.conds.ema === true && r.conds.sma === true && r.conds.roc === true, r);
+t("…the row carries its close, its date (the latest final bar), the label and the indicators", r.label === "BTC" && r.date === LAST && r.close === 388 && typeof r.ema12 === "number" && typeof r.sma200 === "number" && typeof r.roc63 === "number", r);
+r = rowOf(only(DOWN()), "BTC-USD");
+t("falling: SELL (Close <= SMA 200)", r.zone === "SELL" && r.conds.sma === false, r);
+r = rowOf(only(EMA_BULL_BELOW()), "BTC-USD");
+t("EMA bull but below SMA 200: SELL (SMA 200 comes first, as for a stock)", r.zone === "SELL" && r.conds.ema === true && r.conds.sma === false, r);
+r = rowOf(only(EMA_BEAR_ABOVE()), "BTC-USD");
+t("EMA 12 <= EMA 26 above SMA 200: REDUCE", r.zone === "REDUCE" && r.conds.ema === false && r.conds.sma === true, r);
+r = rowOf(only(BULL_ROC_NEG()), "BTC-USD");
+t("EMA bull above SMA 200, ROC 63 <= 0: HOLD (keep · no new entry)", r.zone === "HOLD" && r.conds.ema === true && r.conds.sma === true && r.conds.roc === false, r);
+r = rowOf(only(SHORT_UP()), "BTC-USD");
+t("128 bars: no SMA 200 → zone null, note no-sma200 · bars counted · SMA check null (never false)", r.zone === null && r.note === "no-sma200" && r.bars === 128 && r.conds.sma === null && r.sma200 === null, r);
+var both = only(UP());
+r = rowOf(both, "ETH-USD");
+t("ETH with no series → zone null, note no-data, close null (not 0) · both coins always listed, BTC first", both.rows.length === 2 && both.rows[0].ticker === "BTC-USD" && r.zone === null && r.note === "no-data" && r.close === null && r.date === null, both.rows);
+
+console.log("== the same runs as the engine (SELL / REDUCE / BUY) ==");
+[["BUY", UP, "entry"], ["SELL", DOWN, "sell"], ["SELL", EMA_BULL_BELOW, "sell"], ["REDUCE", EMA_BEAR_ABOVE, "reduce"]].forEach(function (c) {
+  var b = c[1](), row = rowOf(only(b), "BTC-USD"), run = runsOf(b)[c[2]];
+  t(c[0] + " (" + c[1].name + "): since and bars = the engine's " + c[2] + " run (" + (run ? run.since + " · " + run.bars : "none") + ")", !!run && row.since === run.since && row.runBars === run.bars, { row: [row.since, row.runBars], run: run });
+});
+r = rowOf(only(BULL_ROC_NEG()), "BTC-USD");
+t("HOLD has its own run: since = a real date in the series · runBars ≥ 1 · the bar before it is not HOLD",
+  typeof r.since === "string" && r.runBars >= 1 && rowOf(only(BULL_ROC_NEG().slice(0, -r.runBars), undefined, { now: NOW }), "BTC-USD").zone !== "HOLD", r);
+
+console.log("== the day of a signal, by date ==");
+// REDUCE begins on a bar inside the falling tail of EMA_BEAR_ABOVE: cut the series there and walk it forward a day at a time
+var full = EMA_BEAR_ABOVE(), since = rowOf(only(full), "BTC-USD").since, at = -1;
+full.forEach(function (b, i) { if (b.date === since) at = i; });
+function upTo(i) { return full.slice(0, i + 1); }
+function nowAfter(i) { return dms(full[i].date) + DAY + 3600e3; }
+var d1 = rowOf(only(upTo(at), undefined, { now: nowAfter(at) }), "BTC-USD"), d3 = rowOf(only(upTo(at + 2), undefined, { now: nowAfter(at + 2) }), "BTC-USD");
+t("the run's first bar: day 1 (" + since + ")", at > 0 && d1.zone === "REDUCE" && d1.since === since && d1.day === 1 && d1.runBars === 1, d1);
+t("two bars on: day 3", d3.zone === "REDUCE" && d3.since === since && d3.day === 3 && d3.runBars === 3, d3);
+var gap = upTo(at + 2).filter(function (b, i) { return i !== at + 1; });   // the middle day missing (Yahoo's empty 17 Dec)
+var dg = rowOf(only(gap, undefined, { now: nowAfter(at + 2) }), "BTC-USD");
+t("a day missing in between: still day 3 (counted by date) · 2 bars", dg.zone === "REDUCE" && dg.since === since && dg.day === 3 && dg.runBars === 2, dg);
+var long = rowOf(only(UP()), "BTC-USD");
+t("a long run: day = calendar days from since to the close, inclusive", long.day === (dms(long.date) - dms(long.since)) / DAY + 1, long);
+
+console.log("== alerts: days 1–3 · no money · end when day 4's close is final ==");
+function alertsAt(i, list) { return C.alertsOf(only(list || upTo(i), undefined, { now: nowAfter(i) })); }
+var a1 = alertsAt(at), a3 = alertsAt(at + 2), a4 = alertsAt(at + 3);
+t("day 1: one alert { ticker, kind, label, since, last, bars, expiresAt, cal } — nothing else (no grade · value · weight)",
+  a1.length === 1 && JSON.stringify(Object.keys(a1[0]).sort()) === JSON.stringify(["bars", "cal", "expiresAt", "kind", "label", "last", "since", "ticker"]), a1);
+t("…REDUCE · BTC-USD · BTC · since = last = day 1 · bars 1 · cal 7d", a1[0].kind === "REDUCE" && a1[0].ticker === "BTC-USD" && a1[0].label === "BTC" && a1[0].since === since && a1[0].last === since && a1[0].bars === 1 && a1[0].cal === "7d", a1[0]);
+t("…ends at 00:00 UTC four days after since (day 4's close final)", a1[0].expiresAt === dms(since) + 4 * DAY, [iso(a1[0].expiresAt), since]);
+t("day 3: still an alert, bars 3, the same end", a3.length === 1 && a3[0].bars === 3 && a3[0].expiresAt === a1[0].expiresAt, a3);
+t("day 4: no alert", a4.length === 0, a4);
+t("a day missing in between: day 3 by date, still an alert", alertsAt(at + 2, gap).length === 1 && alertsAt(at + 2, gap)[0].bars === 3);
+t("HOLD never alerts (whatever its run)", C.alertsOf(only(BULL_ROC_NEG())).length === 0);
+t("no signal (no SMA 200 / no data) never alerts", C.alertsOf(only(SHORT_UP(), [])).length === 0);
+var sellNew = (function () {
+  var b = DOWN(), s = rowOf(only(b), "BTC-USD");   // SELL from bar 199: a run far past day 3
+  return C.alertsOf(only(b)).length === 0 && s.day > 3;
+})();
+t("a SELL running for months: no alert (past its three days)", sellNew);
+t("alertsOf(nothing usable) → [] (no throw)", (function () { try { return C.alertsOf(null).length === 0 && C.alertsOf({}).length === 0 && C.alertsOf({ rows: [null, 5, { zone: "SELL" }] }).length === 0; } catch (e) { return false; } })());
+
+console.log("== the engine's alertDayOf counts a crypto alert by calendar days ==");
+// a crypto alert whose day 1 is Friday 11 Dec 2026 (its close final Saturday 00:00 UTC)
+var fri = { ticker: "BTC-USD", kind: "SELL", label: "BTC", since: "2026-12-11", last: "2026-12-11", bars: 1, expiresAt: dms("2026-12-11") + 4 * DAY, cal: "7d" };
+t("Sat 12 Dec 03:00 UTC → day 1", ST.alertDayOf(fri, Date.parse("2026-12-12T03:00:00Z")) === 1);
+t("Sun 13 Dec 01:00 UTC (Saturday's close final) → day 2 — a weekend day counts", ST.alertDayOf(fri, Date.parse("2026-12-13T01:00:00Z")) === 2);
+t("Mon 14 Dec 01:00 UTC → day 3", ST.alertDayOf(fri, Date.parse("2026-12-14T01:00:00Z")) === 3);
+t("Tue 15 Dec 00:00 UTC (day 4's close final) → over (null)", ST.alertDayOf(fri, Date.parse("2026-12-15T00:00:00Z")) === null);
+var friStock = { ticker: "META", kind: "SELL", grade: "A", since: "2026-12-11", last: "2026-12-11", bars: 1, expiresAt: dms("2026-12-16") + DAY, unconfirmed: false };
+t("a stock alert from the same Friday still counts weekdays: Mon 14 Dec 01:00 UTC → day 1 · Tue 15 Dec 01:00 → day 2",
+  ST.alertDayOf(friStock, Date.parse("2026-12-14T01:00:00Z")) === 1 && ST.alertDayOf(friStock, Date.parse("2026-12-15T01:00:00Z")) === 2);
+t("cal other than 7d is a stock alert (weekdays)", ST.alertDayOf({ ticker: "X", kind: "SELL", last: "2026-12-11", bars: 1, expiresAt: dms("2026-12-16") + DAY, cal: "x" }, Date.parse("2026-12-14T01:00:00Z")) === 1);
+
+console.log("== the date it should be: a close that has not come ==");
+// fetched 18 Dec 06:30 UTC: 17 Dec's close is final by then — a series ending 16 Dec is behind (Yahoo's empty 17 Dec)
+var fetched = Date.parse("2026-12-18T06:30:00Z");
+var behind = rowOf(only(bars(chain(100, [[288, 1]]), "2026-12-16"), undefined, { now: fetched, ats: { "BTC-USD": fetched } }), "BTC-USD");
+t("ending 16 Dec, fetched 18 Dec 06:30 UTC → expected 17 Dec · behind (stale true)", behind.date === "2026-12-16" && behind.expected === "2026-12-17" && behind.stale === true, behind);
+var onTime = rowOf(only(bars(chain(100, [[288, 1]]), "2026-12-17"), undefined, { now: fetched, ats: { "BTC-USD": fetched } }), "BTC-USD");
+t("ending 17 Dec → not behind", onTime.date === "2026-12-17" && onTime.stale === false, onTime);
+var todayBar = bars(chain(100, [[288, 1]]), "2026-12-18");
+var cut = rowOf(only(todayBar, undefined, { now: fetched, ats: { "BTC-USD": fetched } }), "BTC-USD");
+t("18 Dec's bar fetched 18 Dec 06:30 UTC is not final → dropped (latest 17 Dec)", cut.date === "2026-12-17" && cut.stale === false, cut);
+var perCoin = C.scan({ series: { "BTC-USD": bars(chain(100, [[288, 1]]), "2026-12-16"), "ETH-USD": bars(chain(100, [[288, 1]]), "2026-12-16") }, ats: { "BTC-USD": fetched, "ETH-USD": Date.parse("2026-12-17T06:30:00Z") }, now: fetched });
+t("each coin is judged against its own fetch time (ETH fetched 17 Dec: 16 Dec is on time)", rowOf(perCoin, "BTC-USD").stale === true && rowOf(perCoin, "ETH-USD").stale === false, perCoin.rows);
+t("asOf = the newest close of the two", perCoin.asOf === "2026-12-16", perCoin.asOf);
+
+console.log("== input that is not data ==");
+var junk = [{ date: "2026-12-10", close: null }, { date: "2026-12-11", close: "" }, { date: "2026-12-12", close: NaN }, { date: "2026-12-13", close: " " }, { date: "2026-12-14", close: [] }];
+var j = rowOf(only(junk), "BTC-USD");
+t("closes null / '' / NaN / ' ' / [] → no data (close null, never 0)", j.zone === null && j.note === "no-data" && j.close === null, j);
+t("scan(nothing) / scan({ series: null }) → both coins, no data, no throw", (function () {
+  try { var a = C.scan(), b = C.scan({ series: null }); return a.rows.length === 2 && b.rows.length === 2 && a.rows.every(function (x) { return x.zone === null && x.note === "no-data"; }) && a.asOf === null; } catch (e) { return false; }
+})());
+t("ats that are not times → the scan's now (no throw)", (function () { try { return rowOf(only(UP(), undefined, { ats: { "BTC-USD": "x" } }), "BTC-USD").zone === "BUY"; } catch (e) { return false; } })());
+
+console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
+process.exit(fail ? 1 : 0);

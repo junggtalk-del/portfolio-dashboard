@@ -381,13 +381,14 @@
   }
   // which of its ALERT_DAYS days an alert is on at `now` (ms): its own day at the scan, plus every later weekday whose
   // close is final by now · null once it is over (or for anything that is not an alert)
+  // An alert with cal "7d" (BTC / ETH — system-trading-crypto.js, 2026-12-18) trades every day: its days are calendar days.
   function alertDayOf(a, now) {
     if (!isObj(a) || typeof a.bars !== "number" || typeof a.last !== "string" || typeof a.expiresAt !== "number") return null;
     var t = nowOf(now);
     if (t >= a.expiresAt) return null;
-    var day = a.bars, d = a.last;
+    var day = a.bars, d = a.last, step = a.cal === "7d" ? function (x) { return isoDay(dayMs(x) + DAY_MS); } : nextWeekday;
     while (day < ALERT_DAYS) {
-      d = nextWeekday(d);
+      d = step(d);
       if (dayMs(d) + DAY_MS > t) break;
       day++;
     }

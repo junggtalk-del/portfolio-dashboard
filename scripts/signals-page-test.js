@@ -101,7 +101,9 @@ function load(o) {
     } };
   ctx.window = ctx;
   vm.createContext(ctx);
-  ["technical-indicators.js", "system-trading-engine.js", "foreign-sleeve.js", "system-trading-pm.js", "system-trading-store.js"].forEach(function (f) { vm.runInContext(read(f), ctx, { filename: f }); });
+  // 2026-12-18: o.crypto loads system-trading-crypto.js (BTC + ETH) as signals.html does — left out, the page is the
+  // stocks' page the older checks were written against (their request counts have no coin in them)
+  ["technical-indicators.js", "system-trading-engine.js"].concat(o.crypto ? ["system-trading-crypto.js"] : [], ["foreign-sleeve.js", "system-trading-pm.js", "system-trading-store.js"]).forEach(function (f) { vm.runInContext(read(f), ctx, { filename: f }); });
   var src = null;
   try { src = read("signals-page.js"); } catch (e) { src = null; }
   if (src) vm.runInContext(src, ctx, { filename: "signals-page.js" });
@@ -357,6 +359,56 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   t("undone on the computer → brought back on screen, the journal is read again and META's card is back",
     !!card(Y.root.innerHTML, "META") && !/SELL META ถือต่อ/.test(text(Y.root.innerHTML)) && JSON.parse(Y.store.sdtSkips_v1).items.length === 0, text(Y.root.innerHTML).slice(0, 400));
 
+  // ---- 2026-12-18 · BTC + ETH: Model 7C, signal only, daily bars every day ----
+  console.log("== BTC + ETH ==");
+  var CSELL = function () { return bars(chain(30000, [[287, 50], [1, -12000]])); };      // BTC falls through its SMA 200 on 14 Dec → SELL, day 1
+  var CHOLD = function () { return bars(chain(1000, [[225, 10], [30, -20], [33, 6]])); };  // ETH: EMA bull above SMA 200, ROC 63 < 0 → HOLD
+  function cworld(tk) { return tk === "BTC-USD" ? CSELL() : tk === "ETH-USD" ? CHOLD() : world(tk); }
+  function coinOf(h, tk) { var i = h.indexOf('data-coin="' + tk + '"'); return i < 0 ? "" : h.slice(h.lastIndexOf("<div", i), h.indexOf("</p></div>", i)); }
+  function cxSec(h) { var i = h.indexOf('<section class="sg-crypto'); return i < 0 ? "" : h.slice(i, h.indexOf("</section>", i)); }
+  var CA = load({ crypto: true, remote: COPY, series: cworld });
+  await CA.P.open(CA.root);
+  var ch = CA.root.innerHTML, cs = cxSec(ch);
+  t("with the crypto module: one scan = the copy's 6 tickers + BTC-USD + ETH-USD (8 requests)", CA.calls.length === 8 && CA.calls.indexOf("/api/ohlc?symbol=BTC-USD&days=420") >= 0 && CA.calls.indexOf("/api/ohlc?symbol=ETH-USD&days=420") >= 0, CA.calls);
+  t("a crypto section under the stocks' cards: คริปโต · signal only · no money · the close judged", cs !== "" && ch.indexOf("sg-list") < ch.indexOf('<section class="sg-crypto') &&
+    /คริปโต/.test(cs) && /สัญญาณอย่างเดียว ไม่คิดเงิน/.test(cs) && /นับแท่งทุกวัน/.test(cs) && /ราคาปิด 14 ธ\.ค\./.test(cs), cs.slice(0, 400));
+  var cb = coinOf(cs, "BTC-USD"), ce = coinOf(cs, "ETH-USD");
+  t("BTC: SELL · day 1 of 3 (dots) · held → ขายทั้งหมด, not held → รอ · its close · since 14 ธ.ค.",
+    /sg-cx sg-k-sell/.test(cb) && /<span class="sg-kind">SELL<\/span>/.test(cb) && /วันที่ 1\/3/.test(cb) && /●○○/.test(cb) && /<b class="sg-tk">BTC<\/b>/.test(cb) &&
+      /ถ้าถืออยู่: ขายทั้งหมด · ถ้ายังไม่ถือ: รอ/.test(text(cb)) && /\$32350\.00/.test(cb) && /ตั้งแต่ 14 ธ\.ค\./.test(cb), cb);
+  t("ETH: HOLD — keep, no new entry · no day count (HOLD is never an alert)", /sg-cx sg-k-hold/.test(ce) && /<span class="sg-kind">HOLD<\/span>/.test(ce) && /ถ้าถืออยู่: ถือต่อ · ถ้ายังไม่ถือ: ยังไม่เข้าใหม่/.test(text(ce)) && !/วันที่/.test(ce), ce);
+  t("no baht, no Grade in the section — a coin says คริปโต", !/฿|Grade/.test(cs) && /<span class="sg-grade">คริปโต<\/span>/.test(cb));
+  var ca = JSON.parse(CA.store.sdtAlerts_v1 || "null");
+  t("the coin's alert is kept for /home and the menu (cal 7d · BTC · cryptoFrom = the coins' scan) beside the stocks'",
+    !!ca && ca.items.some(function (a) { return a.ticker === "BTC-USD" && a.cal === "7d" && a.label === "BTC" && a.kind === "SELL"; }) && ca.items.some(function (a) { return a.ticker === "META"; }) &&
+      ca.cryptoFrom === CA.kept("sdt_scan_v1").crypto.scannedAt, ca);
+  // AI Portfolio Manager unreadable, nothing kept: the stocks are blocked (never judged on empty holdings) — the coins need no holdings
+  var CB2 = load({ crypto: true, remote: { v: 1, updatedAt: COPY.updatedAt, config: Object.assign({}, COPY.config, { source: "pm" }) }, pm: 500, series: cworld });
+  await CB2.P.open(CB2.root);
+  var cbh = CB2.root.innerHTML, cba = JSON.parse(CB2.store.sdtAlerts_v1 || "null");
+  t("AI Portfolio Manager unreadable: the red card for the stocks — and the crypto section still there, BTC SELL", /sg-block/.test(cbh) && /sg-k-sell/.test(coinOf(cxSec(cbh), "BTC-USD")), cbh.slice(0, 500));
+  t("…the coins' alert is kept; no stock alert is written from a list never judged", !!cba && cba.items.length === 1 && cba.items[0].ticker === "BTC-USD" && !cba.from, cba);
+  // final review I1: /home reads alertsInfo — the stocks were never judged here, so it must not say "scanned" (no "no new signal")
+  var cbi = CB2.S.alertsInfo(CB2.clock.now);
+  t("…alertsInfo after a coins-only write: scanned false · from 0 · cryptoFrom set · the coin item listed", cbi.scanned === false && cbi.from === 0 && cbi.cryptoFrom > 0 && cbi.items.length === 1, cbi);
+  // a scan kept from before the coins: the stocks need nothing (fetched after Monday's close was final) — only the two coins are fetched
+  var CK = load({ crypto: true, remote: COPY, series: cworld, big: { sdt_scan_v1: keptScan(null, AT_FRESH) } });
+  await CK.P.open(CK.root);
+  var ckept = CK.kept("sdt_scan_v1");
+  t("a kept scan with no coins in it: only BTC-USD and ETH-USD are fetched (2 requests) — the stocks are not fetched again",
+    same(CK.calls, ["/api/ohlc?symbol=BTC-USD&days=420", "/api/ohlc?symbol=ETH-USD&days=420"]), CK.calls);
+  t("…the coins are kept on that scan (its stocks untouched) · drawn", !!ckept.crypto && ckept.crypto.series["BTC-USD"].length > 200 && same(ckept.tickers, COPY_TK) && ckept.scanAt === AT_FRESH && /sg-k-sell/.test(coinOf(cxSec(CK.root.innerHTML), "BTC-USD")), ckept.tickers);
+  var CF = load({ crypto: true, remote: COPY, series: cworld, big: { sdt_scan_v1: ckept } });
+  await CF.P.open(CF.root);
+  t("…opened again the same day: nothing fetched — stocks and coins both fresh", CF.calls.length === 0 && /sg-k-sell/.test(coinOf(cxSec(CF.root.innerHTML), "BTC-USD")), CF.calls);
+  var CQ = load({ crypto: true, remote: COPY, series: function (tk) { return tk === "BTC-USD" ? CSELL() : tk === "ETH-USD" ? CHOLD() : UP(); } });
+  await CQ.P.open(CQ.root);
+  t("no stock signal but BTC's SELL is new: the calm card says it is the stocks that have none (not วันนี้ไม่มีสัญญาณ)",
+    /หุ้นวันนี้ไม่มีสัญญาณ — ถือตามเดิม/.test(CQ.root.innerHTML) && !/>วันนี้ไม่มีสัญญาณ/.test(CQ.root.innerHTML) && /sg-k-sell/.test(coinOf(cxSec(CQ.root.innerHTML), "BTC-USD")), text(CQ.root.innerHTML).slice(0, 400));
+  var CN = load({ crypto: true, remote: COPY, series: function (tk) { return tk === "BTC-USD" || tk === "ETH-USD" ? undefined : world(tk); } });
+  await CN.P.open(CN.root);
+  t("the coins could not be fetched (nothing kept): the section says so, with no tile", /ยังไม่มีราคา BTC \/ ETH/.test(cxSec(CN.root.innerHTML)) && !/data-coin/.test(CN.root.innerHTML), cxSec(CN.root.innerHTML));
+
   // ---- escaping ----
   var K = load();
   var evil = K.P.html({ list: [{ kind: "SELL", ticker: "<img>", grade: "<b>", day: 1, total: 3, since: "2026-12-14", close: 1, date: "2026-12-14", cur: 1, target: 0 }], scannedAt: NOW, asOf: LAST, watchedN: 1, heldN: 1, notes: [] });
@@ -365,13 +417,14 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   // ---- the html file and the route ----
   console.log("== signals.html · route ==");
   var html = read("signals.html");
-  var order = ["/api-auth.js?v=", "/big-cache.js?v=", "/technical-indicators.js?v=", "/system-trading-engine.js?v=", "/foreign-sleeve.js?v=", "/system-trading-pm.js?v=", "/system-trading-store.js?v=", "/signals-page.js?v="].map(function (s) { return html.indexOf(s); });
-  t("signals.html loads api-auth (the password) → big-cache → indicators → engine → foreign-sleeve → pm → store → page", order.every(function (v, i, a) { return v > 0 && (i === 0 || v > a[i - 1]); }), order);
+  var order = ["/api-auth.js?v=", "/big-cache.js?v=", "/technical-indicators.js?v=", "/system-trading-engine.js?v=", "/system-trading-crypto.js?v=", "/foreign-sleeve.js?v=", "/system-trading-pm.js?v=", "/system-trading-store.js?v=", "/signals-page.js?v="].map(function (s) { return html.indexOf(s); });
+  t("signals.html loads api-auth (the password) → big-cache → indicators → engine → system-trading-crypto (2026-12-18) → foreign-sleeve → pm → store → page", order.every(function (v, i, a) { return v > 0 && (i === 0 || v > a[i - 1]); }), order);
+  t("…signals-page.js carries the new tag (sg-5: BTC + ETH)", /\/signals-page\.js\?v=20261218-sg-5"/.test(html));
   t("…no menu shell, no privacy.js (nothing in baht to hide), no btc-value.js", html.indexOf("app-navigation.js") < 0 && html.indexOf("privacy.js") < 0 && html.indexOf("btc-value.js") < 0);
   t("…made for a phone: viewport, theme-color, add-to-home-screen meta, lang th, #sgRoot", /name="viewport" content="width=device-width, initial-scale=1/.test(html) && /name="theme-color"/.test(html) &&
     /name="apple-mobile-web-app-capable" content="yes"/.test(html) && /<html lang="th">/.test(html) && /id="sgRoot"/.test(html));
   var sdtHtml = read("system-daily-trading.html");
-  ["system-trading-engine.js", "system-trading-pm.js", "system-trading-store.js", "foreign-sleeve.js", "technical-indicators.js"].forEach(function (f) {
+  ["system-trading-engine.js", "system-trading-crypto.js", "system-trading-pm.js", "system-trading-store.js", "foreign-sleeve.js", "technical-indicators.js"].forEach(function (f) {
     var re = new RegExp("/" + f.replace(/\./g, "\\.") + "\\?v=([\\w-]+)"), a = re.exec(html), b = re.exec(sdtHtml);
     t("…" + f + " is the very copy System Daily Trading loads (same tag)", !!a && !!b && a[1] === b[1], [a && a[1], b && b[1]]);
   });

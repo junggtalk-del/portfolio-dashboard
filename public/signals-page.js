@@ -86,6 +86,8 @@
       else m.waiting = "กำลังเตรียมข้อมูล…";
       return m;
     }
+    // 2026-12-18: the coins need no holdings and no settings — worked out before anything about the stocks can stop
+    m.crypto = coinsOf(rec, now);
     var usePm = cfg.source === "pm";
     if (usePm && !(pm.state === "ok" && pm.view)) {
       if (pm.state === "error") m.block = { text: "อ่านหุ้นที่ถือจาก AI Portfolio Manager ไม่ได้ (" + (pm.error || "ไม่ทราบสาเหตุ") + ") — ยังบอกสัญญาณไม่ได้: ถ้าคิดโดยไม่รู้ว่าถืออะไร สัญญาณขาย / REDUCE จะหายไปหมด", retry: true };
@@ -120,6 +122,59 @@
     return m;
   }
 
+  // ---------------------------------------------------------------- BTC + ETH (2026-12-18 · system-trading-crypto.js)
+  // The user: "ต้องการให้มีสัญาณ model7C กับ BTCUSD กับ ETHUSD ด้วย" — picked: signal only (no %, no money) · the coin's
+  // own daily bars, every day. A section under the stocks: each coin's zone, what it means held and not held, its close,
+  // since when · day N of 3 (calendar days) while it is an alert. Not loaded (no module) → no section.
+  // → null (no module) · { rows: null } (no coins in the scan yet) · { asOf, rows: [{ ticker, label, zone, close, date,
+  //   since, day, total, stale, note }], failed: [labels] }
+  var COIN_DO = {
+    SELL: [["ถ้าถืออยู่", "ขายทั้งหมด"], ["ถ้ายังไม่ถือ", "รอ"]],
+    REDUCE: [["ถ้าถืออยู่", "ลดให้เหลือครึ่งหนึ่ง"], ["ถ้ายังไม่ถือ", "รอ"]],
+    BUY: [["ถ้ายังไม่ถือ", "ซื้อ"], ["ถ้าเคยลดไว้", "เติมกลับ"], ["ถ้าถือเต็มแล้ว", "ถือต่อ"]],
+    HOLD: [["ถ้าถืออยู่", "ถือต่อ"], ["ถ้ายังไม่ถือ", "ยังไม่เข้าใหม่"]]
+  };
+  var COIN_LABEL = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", HOLD: "HOLD" };
+  var COIN_CLASS = { SELL: "sell", REDUCE: "reduce", BUY: "buy", HOLD: "hold" };
+  function coinsOf(rec, now) {
+    var C = root.SystemTradingCrypto;
+    if (!C) return null;
+    var res = S().cryptoResult(rec);
+    if (!res) return { rows: null };
+    var E = ST(), live = {}, labelOf = {};
+    C.alertsOf(res).forEach(function (a) { var d = E.alertDayOf(a, now); if (d != null) live[a.ticker] = d; });
+    C.COINS.forEach(function (k) { labelOf[k.ticker] = k.label; });
+    return { asOf: res.asOf, total: E.ALERT_DAYS, failed: (rec.crypto.failed || []).map(function (tk) { return labelOf[tk] || tk; }),
+      rows: res.rows.map(function (r) {
+        return { ticker: r.ticker, label: r.label, zone: r.zone, close: r.close, date: r.date, since: r.since, day: live[r.ticker] || null, stale: r.stale, expected: r.expected, note: r.note, bars: r.bars };
+      }) };
+  }
+  function coinHtml(r, total) {
+    var cls = r.zone ? COIN_CLASS[r.zone] : "none";
+    var kind = r.zone ? COIN_LABEL[r.zone] : r.note === "no-sma200" ? "สัญญาณไม่ครบ" : "ไม่มีข้อมูล";
+    var day = r.day == null ? "" : '<span class="sg-days" aria-label="วันที่ ' + r.day + " จาก " + total + '">' + dots(r.day, total) + '</span><span class="sg-day">วันที่ ' + r.day + "/" + total + "</span>";
+    var what = r.zone ? COIN_DO[r.zone].map(function (d) { return d[0] + ": " + d[1]; }).join(" · ")
+      : r.note === "no-sma200" ? "มีราคาปิด " + r.bars + " วัน ยังไม่ถึง 200 วัน — ยังไม่ตัดสิน" : "ไม่มีข้อมูลราคา";
+    var meta = [];
+    if (r.close != null) meta.push("ราคาปิด " + usd(r.close) + (r.date ? " (" + dayText(r.date) + ")" : ""));
+    if (r.since) meta.push("ตั้งแต่ " + dayText(r.since));
+    if (r.stale && r.date) meta.push('<span class="sg-flag">ยังไม่มีราคาปิด ' + esc(dayText(r.expected)) + "</span>");
+    return '<div class="sg-cx sg-k-' + cls + '" data-coin="' + esc(r.ticker) + '">' +
+      '<p class="sg-sig-top"><span class="sg-kind">' + esc(kind) + "</span>" + day + "</p>" +
+      '<p class="sg-sig-name"><b class="sg-tk">' + esc(r.label) + '</b><span class="sg-grade">คริปโต</span></p>' +
+      '<p class="sg-what">' + esc(what) + "</p>" +
+      (meta.length ? '<p class="sg-meta">' + meta.map(function (x) { return x.charAt(0) === "<" ? x : esc(x); }).join(" · ") + "</p>" : "") + "</div>";
+  }
+  function coinAlive(c) { return !!c && Array.isArray(c.rows) && c.rows.some(function (r) { return r.day != null; }); }
+  function coinsHtml(c) {
+    if (!c) return "";
+    var head = '<h2 class="sg-cx-h">คริปโต · BTC · ETH</h2><p class="sg-cx-sub">สัญญาณอย่างเดียว ไม่คิดเงิน · นับแท่งทุกวัน' + (c.asOf ? " · ราคาปิด " + esc(dayText(c.asOf)) + " (UTC)" : "") + "</p>";
+    var body = !Array.isArray(c.rows) ? '<p class="sg-note sg-note-quiet">ยังไม่มีราคา BTC / ETH ในเครื่องนี้ — กดสแกนใหม่</p>'
+      : c.rows.map(function (r) { return coinHtml(r, c.total); }).join("") +
+        (c.failed && c.failed.length ? '<p class="sg-note sg-note-quiet">ดึงราคา ' + esc(c.failed.join(", ")) + " รอบนี้ไม่ได้ — ใช้ราคาที่จำไว้ (ถ้ามี)</p>" : "");
+    return '<section class="sg-crypto gc-card gc-neutral" aria-label="สัญญาณ Model 7C ของคริปโต">' + head + body + "</section>";
+  }
+
   // ---------------------------------------------------------------- drawing
   function whatOf(s) {
     if (s.kind === "SELL") return "ขายทั้งหมด" + (s.cur > 0 ? " · ถืออยู่ " + pct(s.cur) : "");
@@ -149,7 +204,8 @@
     var body;
     if (m.block) body = '<section class="sg-block gc-card gc-danger"><p>' + esc(m.block.text) + "</p>" + (m.block.retry ? '<button class="sg-retry" type="button" data-sg="retry">ลองใหม่</button>' : "") + "</section>";
     else if (!Array.isArray(m.list)) body = '<section class="sg-wait gc-card gc-neutral"><p>' + esc(m.waiting || "กำลังเตรียมข้อมูล…") + "</p></section>";
-    else if (!m.list.length) body = '<section class="sg-calm gc-card gc-neutral"><p class="sg-calm-big">' + (skipped.length ? "ไม่มีสัญญาณที่ยังต้องตัดสินใจ" : "วันนี้ไม่มีสัญญาณ — ถือตามเดิม") + "</p>" +
+    // a coin's alert is live under it (2026-12-18): the calm line is about the stocks
+    else if (!m.list.length) body = '<section class="sg-calm gc-card gc-neutral"><p class="sg-calm-big">' + (skipped.length ? "ไม่มีสัญญาณที่ยังต้องตัดสินใจ" : (coinAlive(m.crypto) ? "หุ้น" : "") + "วันนี้ไม่มีสัญญาณ — ถือตามเดิม") + "</p>" +
       '<p class="sg-calm-sub">ติดตาม ' + (m.watchedN || 0) + " ตัว · ถืออยู่ " + (m.heldN || 0) + " ตัว · แสดงเฉพาะสัญญาณใน 3 วันทำการแรก</p></section>";
     else body = '<section class="sg-list" aria-label="สัญญาณ ' + m.list.length + ' รายการ">' + m.list.map(cardHtml).join("") + "</section>";
     // the ones set aside (บันทึกว่าไม่ทำ on the full page) — quietly, under the cards
@@ -158,6 +214,7 @@
         return esc((LABEL[s.kind] || s.kind) + " " + s.ticker + " " + (SKIP_DOES[s.kind] || "") + (s.why ? " (" + s.why + ")" : ""));
       }).join(" · ") + " — เอากลับมาได้ที่หน้าเต็ม</p>";
     }
+    body += coinsHtml(m.crypto);   // 2026-12-18: BTC + ETH — under the stocks, whatever stopped them
     var foot = '<footer class="sg-foot"><a class="sg-link" href="/system-daily-trading">เปิดหน้าเต็ม →</a><a class="sg-link" href="/home">Home</a>' +
       "<p>ตามกฎ Model 7C ที่คุณตั้งไว้ · ราคาปิดของแท่งที่ปิดตลาดแล้ว · ไม่ใช่คำแนะนำการลงทุน</p></footer>";
     return top + notes + body + foot;
@@ -175,7 +232,10 @@
     return m;
   }
   // the alerts of what is on screen — only when it was judged (a list) from a scan
+  // 2026-12-18: the coins' alerts are kept whatever stops the stocks' (no settings, no holdings behind them — the same on
+  // every page), as their own part of the list
   function keepAlerts(m) {
+    if (state.rec && state.rec.crypto) { try { S().writeCryptoAlerts(state.rec); } catch (e) { /* not kept: the page still shows them */ } }
     if (!m || m.split || !Array.isArray(m.list) || !m.res || !state.rec) return;   // two sets: the full page's alerts stand
     try { S().writeAlerts(ST().alertsOf(m.res), state.rec.scannedAt); } catch (e) { /* not kept: the page still shows them */ }
   }
@@ -218,10 +278,27 @@
     state.scanError = null;
     draw();
     return S().fetchSeries(state.cfg.tickers.slice()).then(function (rec) {
-      if (rec.ok) { state.rec = rec; return keepsScan(rec) ? S().saveScan(rec) : null; }
+      // 2026-12-18: the coins (rec.crypto) ride along — a scan not kept whole still puts them on the scan kept
+      if (rec.ok) { state.rec = rec; return keepsScan(rec) ? S().saveScan(rec) : rec.crypto ? S().keepCrypto(rec.crypto) : null; }
       state.scanError = "ดึงราคาไม่ได้";
+      if (rec.crypto) { if (state.rec) state.rec.crypto = rec.crypto; return S().keepCrypto(rec.crypto); }
       return null;
     }, function () { state.scanError = "ดึงราคาไม่ได้"; }).then(function () { state.scanning = false; draw(); });
+  }
+  // 2026-12-18: the stocks need nothing but the coins do (a weekend, a Monday morning: a coin's close is final every day)
+  // → the two coins alone, put on the scan kept · nothing came → as it was
+  function scanCoins() {
+    return S().fetchCrypto().then(function (part) {
+      if (!part) return null;
+      if (state.rec) state.rec.crypto = part;
+      return S().keepCrypto(part);
+    }).then(null, function () { return null; }).then(draw);
+  }
+  function freshen() {
+    var now = Date.now();
+    if (S().needsScan(state.rec, state.cfg.tickers, now)) return scan();
+    if (S().cryptoNeedsScan(state.rec, now)) return scanCoins();
+    return null;
   }
   // "สแกนใหม่" / "ลองใหม่": AI Portfolio Manager read again and every price fetched again — one at a time
   function scanNow() {
@@ -236,7 +313,7 @@
     if (!rootEl || !state.opened || state.busy) return null;
     draw();
     state.busy = Promise.all([readCopy(), readSkips()]).then(function () {
-      if (!S().needsScan(state.rec, state.cfg.tickers, Date.now())) return null;
+      if (!S().needsScan(state.rec, state.cfg.tickers, Date.now())) return S().cryptoNeedsScan(state.rec, Date.now()) ? scanCoins() : null;
       return Promise.all([scan(), readPm()]);
     }).then(finish, finish).then(function () { state.busy = null; });
     return state.busy;
@@ -268,10 +345,7 @@
       if (got[1] && state.pm.state !== "ok") state.pm = { state: "ok", view: got[1].view, at: got[1].at, error: state.pm.state === "error" ? state.pm.error : null, kept: true };
       draw();
     });
-    state.busy = state.opened = Promise.all([restore, copy]).then(function () {
-      if (S().needsScan(state.rec, state.cfg.tickers, Date.now())) return scan();
-      return null;
-    }).then(function () { return Promise.all([pmRead, skipsRead]); }).then(finish, finish).then(function () { state.busy = null; });
+    state.busy = state.opened = Promise.all([restore, copy]).then(freshen).then(function () { return Promise.all([pmRead, skipsRead]); }).then(finish, finish).then(function () { state.busy = null; });
     return state.opened;
   }
 

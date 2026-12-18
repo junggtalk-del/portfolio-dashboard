@@ -46,7 +46,9 @@ function wbars(closes, last) {
 var DOWN = function () { return wbars(chain(500, [[288, -1]]), FRI); };
 var JUMP1 = function () { return wbars(chain(500, [[286, -1], [1, 150]]), FRI); };     // meets all three on Friday's close only → BUY, day 1
 var DROP2 = function () { return wbars(chain(100, [[286, 1], [2, -110]]), FRI); };     // under SMA 200 on Thu + Fri → SELL, day 2
-function demo(tk) { return tk === "SHOP" ? JUMP1() : tk === "META" ? DROP2() : tk === "CBRS" ? undefined : DOWN(); }
+function dbars(closes, last) { var end = Date.parse(last + "T00:00:00Z"); return closes.map(function (c, i) { return { date: new Date(end - (closes.length - 1 - i) * 864e5).toISOString().slice(0, 10), close: c }; }); }
+var CDOWN = function () { return dbars(chain(60000, [[420, -50]]), FRI); };
+function demo(tk) { return tk === "BTC-USD" || tk === "ETH-USD" ? CDOWN() : tk === "SHOP" ? JUMP1() : tk === "META" ? DROP2() : tk === "CBRS" ? undefined : DOWN(); }
 // AI Portfolio Manager: META held · cash entered on that page
 var PM_ROWS = [{ canonicalSymbol: "META", isHolding: true, marketValue: 1000000, assetName: "Meta", assetType: "stock" }, { canonicalSymbol: "QQQM", isHolding: true, marketValue: 3000000, assetType: "etf" }];
 var PM_DOC = { data: { currentQuarter: "2026-Q4", quarters: { "2026-Q4": { assets: [{ type: "foreign-stock", manualValue: 5000000 }] } }, foreignSleeve: { cash: 1000000 } } };
@@ -103,10 +105,10 @@ function env(o) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  ["technical-indicators.js", "system-trading-engine.js", "foreign-sleeve.js", "system-trading-pm.js", "system-trading-store.js"].forEach(function (f) { vm.runInContext(read(f), ctx, { filename: f }); });
+  ["technical-indicators.js", "system-trading-engine.js"].concat(o.noCrypto ? [] : ["system-trading-crypto.js"]).concat(["foreign-sleeve.js", "system-trading-pm.js", "system-trading-store.js"]).forEach(function (f) { vm.runInContext(read(f), ctx, { filename: f }); });
   // fire(type) → what each window listener of that type returned (the store's are promises)
   function fire(type) { return (listeners[type] || []).map(function (fn) { return fn({ type: type }); }); }
-  return { ctx: ctx, S: ctx.SystemTradingStore, ST: ctx.SystemTrading, store: store, big: big, events: events, calls: calls, jrCalls: jrCalls, pmCalls: pmCalls, pmOpts: pmOpts, fxCalls: fxCalls, fxOpts: fxOpts, clock: clock, fire: fire, listeners: listeners };
+  return { ctx: ctx, S: ctx.SystemTradingStore, ST: ctx.SystemTrading, C: ctx.SystemTradingCrypto, store: store, big: big, events: events, calls: calls, jrCalls: jrCalls, pmCalls: pmCalls, pmOpts: pmOpts, fxCalls: fxCalls, fxOpts: fxOpts, clock: clock, fire: fire, listeners: listeners };
 }
 function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
 
@@ -173,7 +175,7 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   var pending = Ef.S.fetchSeries(ALL);
   var inFlight = Ef.calls.length;
   var rec = await pending;
-  t("19 requests, 5 in flight at once · /api/ohlc?symbol=…&days=420", inFlight === 5 && Ef.calls.length === 19 && Ef.calls[0] === "/api/ohlc?symbol=SPCX&days=420", [inFlight, Ef.calls[0]]);
+  t("19 requests + BTC-USD and ETH-USD last (21), 5 in flight at once · /api/ohlc?symbol=…&days=420", inFlight === 5 && Ef.calls.length === 21 && Ef.calls[0] === "/api/ohlc?symbol=SPCX&days=420" && Ef.calls[19] === "/api/ohlc?symbol=BTC-USD&days=420" && Ef.calls[20] === "/api/ohlc?symbol=ETH-USD&days=420", [inFlight, Ef.calls[0], Ef.calls.length]);
   t("the record: series cleaned on arrival · failed = CBRS · scanAt = when the server fetched · ok", rec.ok === true && JSON.stringify(rec.failed) === JSON.stringify(["CBRS"]) && rec.series.SHOP.length === 287 && rec.series.SHOP[286][0] === FRI && rec.scanAt === Date.parse(SAT_ISO) && rec.cached === false && rec.v === 1 && JSON.stringify(rec.tickers) === JSON.stringify(ALL), { failed: rec.failed, scanAt: rec.scanAt });
   t("…scannedAt = this computer's clock at the end", rec.scannedAt === Date.parse(SAT_ISO));
   var Eg = env({ series: function () { return undefined; } });
@@ -215,7 +217,7 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   console.log("== Load Latest Data from another page: the background scan ==");
   var Eq = env({ pm: { holdings: PM_ROWS, portfolio: PM_DOC } });
   var res = await Eq.S.backgroundScan();
-  t("prices (19), AI Portfolio Manager (2 GETs) and the rate (1) are fetched", Eq.calls.length === 19 && Eq.pmCalls.length === 2 && Eq.fxCalls.length === 1, [Eq.calls.length, Eq.pmCalls.length, Eq.fxCalls.length]);
+  t("prices (19 + BTC + ETH), AI Portfolio Manager (2 GETs) and the rate (1) are fetched", Eq.calls.length === 21 && Eq.pmCalls.length === 2 && Eq.fxCalls.length === 1, [Eq.calls.length, Eq.pmCalls.length, Eq.fxCalls.length]);
   t("the scan and the read are kept for the next visit", !!Eq.big.sdt_scan_v1 && Eq.big.sdt_scan_v1.series.SHOP.length === 287 && !!Eq.big.sdt_pm_v1 && Eq.big.sdt_pm_v1.view.base === "pm");
   var al = alertsIn(Eq);
   t("the alerts are worked out the way the page does: META held in PM and under SMA 200 two days → SELL · SHOP meets all three on Friday → BUY",
@@ -231,11 +233,11 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   t("AI Portfolio Manager unreadable → its last good read is used (META still held → SELL) and kept as it was", JSON.stringify(alertsIn(Es).items.map(function (a) { return a.ticker; }).sort()) === JSON.stringify(["META", "SHOP"]) && Es.big.sdt_pm_v1.at === got.at, alertsIn(Es));
   var Et = env({ local: { sdtConfig_v2: { source: "manual", holdings: [], tickers: ["SHOP", "META"] } } });
   await Et.S.backgroundScan();
-  t("typed by hand → AI Portfolio Manager is not asked · only the tickers watched are fetched (2)", Et.pmCalls.length === 0 && Et.calls.length === 2 && JSON.stringify(alertsIn(Et).items.map(function (a) { return a.ticker; })) === JSON.stringify(["SHOP"]), [Et.pmCalls.length, Et.calls]);
+  t("typed by hand → AI Portfolio Manager is not asked · only the tickers watched are fetched (2 + BTC + ETH)", Et.pmCalls.length === 0 && Et.calls.length === 4 && JSON.stringify(alertsIn(Et).items.map(function (a) { return a.ticker; })) === JSON.stringify(["SHOP"]), [Et.pmCalls.length, Et.calls]);
 
   // ---- independent review, round six
   var PREV = { v: 1, items: [{ ticker: "META", kind: "SELL", grade: "A", since: "2026-12-10", last: "2026-12-11", bars: 2, expiresAt: Date.parse(SAT_ISO) + 3 * 864e5, unconfirmed: false }], from: 1 };
-  var Ev = env({ pm: 503, local: { sdtAlerts_v1: PREV, sdtConfig_v2: { source: "pm", holdings: ["SHOP"], weights: {} } } });
+  var Ev = env({ noCrypto: true, pm: 503, local: { sdtAlerts_v1: PREV, sdtConfig_v2: { source: "pm", holdings: ["SHOP"], weights: {} } } });
   var rv = await Ev.S.backgroundScan();
   t("review: AI Portfolio Manager unreadable and no read kept → no alerts are worked out from the hand-typed holdings: the list kept stays, no event · the scan is still kept",
     rv === null && JSON.stringify(alertsIn(Ev).items.map(function (a) { return a.ticker; })) === JSON.stringify(["META"]) && Ev.events.indexOf("sdt-alerts-changed") < 0 && !!Ev.big.sdt_scan_v1 && Ev.calls.length === 19, [rv && rv.rows && rv.rows.length, alertsIn(Ev)]);
@@ -288,7 +290,7 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   t("a page scan registered → it runs instead (nothing fetched here)", hooked === 1 && fromPage === "page" && Eu.calls.length === 0);
   Eu.S.setPageScan(null);
   await Eu.S.onDataLoaded();
-  t("none registered → the background scan", Eu.calls.length === 19);
+  t("none registered → the background scan", Eu.calls.length === 21);
 
   // ---- 2026-12-18 · the user: "ให้เพิ่ม บันทึกว่าไม่ทำ ด้วย เผื่ออยากจะถือ หรือ อยากจะไม่ทำตามกฎ" — picked (ก): the card
   // steps aside and its alert on /home and the menu goes, until the signal changes. A skip is a Decision Journal entry
@@ -395,6 +397,117 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   t("keepSkipsOf: META's skip deleted in the journal (a tombstone) → out of the list · SHOP stays · LLY still waiting in this browser's queue stays · says it changed",
     kd === true && same(Ed.S.readSkips().map(function (s) { return s.ticker + ":" + s.pending; }), ["SHOP:false", "LLY:true"]), Ed.S.readSkips());
   t("…not a list → nothing written (the list stays)", Ed.S.keepSkipsOf(null) === false && Ed.S.keepSkipsOf("x") === false && Ed.S.readSkips().length === 2);
+
+  // ---- 2026-12-18 · the user: "ต้องการให้มีสัญญาณ model7C กับ BTCUSD กับ ETHUSD ด้วย" — picked: signal only (no money) ·
+  // daily bars every day. The coins are a part of the scan of their own (never a row of the stock list), their alerts a
+  // part of sdtAlerts_v1 of their own (cal "7d", cryptoFrom) — a writer that knows nothing of them keeps them.
+  console.log("== 2026-12-18: BTC + ETH — signal only, a part of the scan of their own ==");
+  var CSELL2 = function () { return dbars(chain(100, [[418, 1], [2, -150]]), FRI); };   // under SMA 200 on Thu + Fri → SELL, day 2
+  function coins(btc, eth) { return function (tk) { return tk === "BTC-USD" ? btc : tk === "ETH-USD" ? eth : demo(tk); }; }
+  var sat = Date.parse(SAT_ISO);
+  var Cc = env(), Sc = Cc.S;
+  t("cleanTickers: a coin stored in the stock list (an old config · the server's copy) is dropped — BTC-USD · btcusd · ETH · eth-usd",
+    same(Sc.cleanConfig({ tickers: ["META", "BTC-USD", "btcusd", "ETH", "eth-usd", "PLTR"] }).tickers, ["META", "PLTR"]), Sc.cleanConfig({ tickers: ["META", "BTC-USD", "btcusd", "ETH", "eth-usd", "PLTR"] }).tickers);
+  t("…a list of coins only → the 19", Sc.cleanConfig({ tickers: ["BTC-USD", "ETH-USD"] }).tickers.length === 19);
+  t("TickerOps.add a coin → refused (why: crypto) — it has a card of its own", ["btc-usd", "ETH", "ethusd", " BTC "].every(function (x) { var c = Sc.cleanConfig(null), r = Sc.TickerOps.add(c, x, 0); return r.ok === false && r.why === "crypto" && c.tickers.length === 19; }));
+  t("…without the crypto module on the page the coins are still turned away", (function () { var Sn = env({ noCrypto: true }).S, c = Sn.cleanConfig(null); return Sn.TickerOps.add(c, "BTC-USD", 0).why === "crypto" && same(Sn.cleanConfig({ tickers: ["META", "ETH-USD"] }).tickers, ["META"]); })());
+
+  var Cf = env({ series: coins(CSELL2(), CDOWN()) });
+  var rc = await Cf.S.fetchSeries(ALL);
+  t("fetchSeries: the coins are a part of their own — not in the stocks' tickers · series · failed", same(rc.tickers, ALL) && !("BTC-USD" in rc.series) && !("ETH-USD" in rc.series) && same(rc.failed, ["CBRS"]), rc.failed);
+  t("…rec.crypto = { v 1, series cleaned on arrival (Friday's bar final), ats (the server's fetch time), failed [], scannedAt }",
+    !!rc.crypto && rc.crypto.v === 1 && rc.crypto.series["BTC-USD"].length === 420 && rc.crypto.series["BTC-USD"][419][0] === FRI && rc.crypto.ats["BTC-USD"] === sat && rc.crypto.ats["ETH-USD"] === sat && same(rc.crypto.failed, []) && rc.crypto.scannedAt === sat, rc.crypto && { failed: rc.crypto.failed, ats: rc.crypto.ats });
+  var rg = await env({ series: coins(undefined, undefined) }).S.fetchSeries(["META"]);
+  // final review I2: what is remembered is the attempt (tried), not only what came — a coin that keeps failing is not
+  // asked for again on every visit
+  t("coins that bring nothing, nothing kept → a part with no series, both failed, the attempt kept (tried) · no result to draw · the stocks' scan is not touched (ok)",
+    rg.ok === true && !!rg.crypto && same(Object.keys(rg.crypto.series), []) && same(rg.crypto.failed, ["BTC-USD", "ETH-USD"]) && rg.crypto.tried["BTC-USD"] === sat && rg.crypto.tried["ETH-USD"] === sat &&
+      rg.crypto.scannedAt === 0 && same(rg.failed, []) && env().S.cryptoResult(rg) === null && env().S.cryptoNeedsScan(rg, sat) === false, rg.crypto);
+  var KEPT = { v: 1, series: { META: [["2026-12-10", 1]] }, failed: [], cached: false, scanAt: 1, scannedAt: 1, tickers: ["META"],
+    crypto: { v: 1, series: { "BTC-USD": [["2026-12-09", 50000]], "ETH-USD": [["2026-12-09", 3000]] }, ats: { "BTC-USD": 111, "ETH-USD": 111 }, failed: [], scannedAt: 111 } };
+  var rh = await env({ series: coins(undefined, CDOWN()), big: { sdt_scan_v1: KEPT } }).S.fetchSeries(["META"]);
+  t("BTC brings nothing, ETH does → BTC keeps what was fetched before (and when) · ETH the new · failed [BTC-USD] · scannedAt now",
+    rh.crypto.series["BTC-USD"][0][1] === 50000 && rh.crypto.ats["BTC-USD"] === 111 && rh.crypto.series["ETH-USD"].length === 420 && rh.crypto.ats["ETH-USD"] === sat && same(rh.crypto.failed, ["BTC-USD"]) && rh.crypto.scannedAt === sat, rh.crypto);
+  var ri = await env({ series: coins(undefined, undefined), big: { sdt_scan_v1: KEPT } }).S.fetchSeries(["META"]);
+  t("neither brings anything → the part kept stays as it was (its scannedAt: its alerts are no newer) · both named failed",
+    ri.crypto.scannedAt === 111 && ri.crypto.series["BTC-USD"][0][1] === 50000 && same(ri.crypto.failed, ["BTC-USD", "ETH-USD"]), ri.crypto);
+  t("…the server's backup copy for a coin → crypto.cached true", (await env({ cached: true }).S.fetchSeries(["META"])).crypto.cached === true);
+
+  await Cf.S.saveScan(rc);
+  var lc = await Cf.S.loadScan();
+  t("saveScan / loadScan keep the coins' part", !!lc.crypto && lc.crypto.series["BTC-USD"].length === 420 && lc.crypto.scannedAt === rc.crypto.scannedAt && lc.crypto.ats["ETH-USD"] === sat && same(lc.crypto.failed, []));
+  t("…a scan kept from before (no coins) → crypto null · a coins' part of the wrong shape → null, the stocks' part still read",
+    (await env({ big: { sdt_scan_v1: OLD } }).S.loadScan()).crypto === null &&
+      await (async function () { var r = await env({ big: { sdt_scan_v1: Object.assign({}, OLD, { crypto: { series: "x", scannedAt: 5 } }) } }).S.loadScan(); return r.crypto === null && !!r.series.META; })());
+
+  t("cryptoNeedsScan: no scan · a scan with no coins' part → true", Sc.cryptoNeedsScan(null, sat) === true && Sc.cryptoNeedsScan(OLD, sat) === true);
+  t("…both fetched by the server today → false (Saturday 05:00 · and 23:59 UTC)", Sc.cryptoNeedsScan(rc, sat) === false && Sc.cryptoNeedsScan(rc, Date.parse("2026-12-12T23:59:00Z")) === false);
+  t("…Sunday 00:00 UTC (Saturday's close is final) → true — a 24-hour market has a close every day", Sc.cryptoNeedsScan(rc, Date.parse("2026-12-13T00:00:00Z")) === true);
+  t("…while the stocks' needsScan stays false all weekend (no new stock close)", Sc.needsScan(rc, ALL, Date.parse("2026-12-13T05:00:00Z")) === false && Sc.needsScan(rc, ALL, Date.parse("2026-12-14T23:00:00Z")) === false);
+  t("…one coin that failed today (its series from earlier · tried today) → false — asked again once the next close is final, not on every visit",
+    rh.crypto.tried["BTC-USD"] === sat && Sc.cryptoNeedsScan(rh, sat) === false && Sc.cryptoNeedsScan(rh, Date.parse("2026-12-13T00:00:00Z")) === true, rh.crypto.tried);
+  var rcb = await env({ cached: true, fetchedAt: "2026-12-11T09:00:00.000Z" }).S.fetchSeries(["META"]);
+  t("…the server answering from its backup (yesterday's fetch time) → the coins' bars judged at that time · not asked again today",
+    rcb.crypto.ats["BTC-USD"] === Date.parse("2026-12-11T09:00:00.000Z") && rcb.crypto.tried["BTC-USD"] === sat && Sc.cryptoNeedsScan(rcb, sat) === false, rcb.crypto.ats);
+  t("…a part kept before the attempt was remembered (no tried) → judged by the server's fetch time, as before", Sc.cryptoNeedsScan(KEPT, sat) === true);
+  t("…no crypto module on the page → false (nothing it could fetch)", env({ noCrypto: true }).S.cryptoNeedsScan(null, sat) === false);
+
+  var Cj = env({ series: coins(CSELL2(), CDOWN()), big: { sdt_scan_v1: OLD } });
+  var cj = await Cj.S.fetchCrypto();
+  t("fetchCrypto: the two coins only (2 requests) → the coins' part", Cj.calls.length === 2 && /symbol=BTC-USD&/.test(Cj.calls[0]) && /symbol=ETH-USD&/.test(Cj.calls[1]) && cj.series["BTC-USD"].length === 420 && cj.scannedAt === sat, Cj.calls);
+  var kj = await Cj.S.keepCrypto(cj);
+  t("keepCrypto: put on the scan kept (its stocks untouched) and saved", !!kj && kj.crypto.scannedAt === cj.scannedAt && Cj.big.sdt_scan_v1.crypto.scannedAt === cj.scannedAt && Cj.big.sdt_scan_v1.scannedAt === OLD.scannedAt && same(Cj.big.sdt_scan_v1.series, OLD.series));
+  t("…no scan kept → nothing saved (null) · no part → null", (await env().S.keepCrypto(cj)) === null && (await Cj.S.keepCrypto(null)) === null);
+
+  var cr = Cf.S.cryptoResult(rc);
+  t("cryptoResult: the crypto module's scan of the part kept (BTC SELL day 2 · ETH SELL for months)", !!cr && cr.rows[0].ticker === "BTC-USD" && cr.rows[0].zone === "SELL" && cr.rows[0].day === 2 && cr.rows[1].zone === "SELL" && cr.rows[1].day > 3, cr && cr.rows.map(function (x) { return [x.ticker, x.zone, x.day]; }));
+  t("…no part → null", Cf.S.cryptoResult(OLD) === null && Cf.S.cryptoResult(null) === null && env({ noCrypto: true }).S.cryptoResult(rc) === null);
+
+  var Cw = env(), Sw = Cw.S;
+  var BTCA = { ticker: "BTC-USD", kind: "SELL", label: "BTC", since: "2026-12-10", last: FRI, bars: 2, expiresAt: Date.parse("2026-12-14T00:00:00Z"), cal: "7d" };
+  Sw.writeAlerts(PREV.items, 200);
+  var ev1 = Cw.events.length;
+  t("writeAlerts(null, 0, { items, from }) → the coins' part kept beside the stocks' (from stays 200 · cryptoFrom 300) · said once",
+    Sw.writeAlerts(null, 0, { items: [BTCA], from: 300 }) === true && same(alertsIn(Cw).items.map(function (a) { return a.ticker; }), ["META", "BTC-USD"]) && alertsIn(Cw).from === 200 && alertsIn(Cw).cryptoFrom === 300 && Cw.events.length === ev1 + 1, alertsIn(Cw));
+  t("…a coin's alert is kept as { ticker, kind, label, since, last, bars, expiresAt, cal } · a stock's keeps its 8 keys",
+    same(Object.keys(alertsIn(Cw).items[1]).sort(), ["bars", "cal", "expiresAt", "kind", "label", "last", "since", "ticker"]) && same(Object.keys(alertsIn(Cw).items[0]), ["ticker", "kind", "grade", "since", "last", "bars", "expiresAt", "unconfirmed"]), alertsIn(Cw).items);
+  t("a stocks' write that says nothing of the coins keeps them (the page's redraw · onRevalued · /home's background scan)",
+    Sw.writeAlerts([], 250) === true && same(alertsIn(Cw).items.map(function (a) { return a.ticker; }), ["BTC-USD"]) && alertsIn(Cw).from === 250 && alertsIn(Cw).cryptoFrom === 300, alertsIn(Cw));
+  t("…the coins' part from an OLDER scan does not replace it → false", Sw.writeAlerts(null, 0, { items: [], from: 299 }) === false && alertsIn(Cw).items.length === 1);
+  t("…an older stocks' part with a newer coins' part: only the coins' part changes", Sw.writeAlerts(PREV.items, 100, { items: [], from: 400 }) === true && alertsIn(Cw).items.length === 0 && alertsIn(Cw).from === 250 && alertsIn(Cw).cryptoFrom === 400, alertsIn(Cw));
+  t("…a crypto alert handed in as the stocks' part, and a stock alert as the coins', are each turned away", (function () { Sw.writeAlerts([BTCA], 500, { items: [PREV.items[0]], from: 500 }); return alertsIn(Cw).items.length === 0; })(), alertsIn(Cw));
+  Sw.writeAlerts(PREV.items, 600, { items: [BTCA], from: 600 });
+  t("readAlerts / alertsInfo count the coins with the stocks (the menu badge · /home · the banner)", Sw.readAlerts(sat).length === 2 && Sw.alertsInfo(sat).items.length === 2);
+  t("…a coin's alert ends when its day 4 close is final (Mon 14 Dec 00:00 UTC) — on Sunday it is still there",
+    Sw.readAlerts(Date.parse("2026-12-13T12:00:00Z")).some(function (a) { return a.ticker === "BTC-USD"; }) && !Sw.readAlerts(Date.parse("2026-12-14T00:00:00Z")).some(function (a) { return a.ticker === "BTC-USD"; }));
+  Sw.writeSkips([{ id: "e_x", ticker: "BTC-USD", kind: "SELL", since: "2026-12-10", date: FRI }]);
+  t("…a skip never covers a coin's alert (no บันทึกว่าไม่ทำ for the coins)", Sw.readAlerts(sat).some(function (a) { return a.ticker === "BTC-USD"; }) && Sw.alertsInfo(sat).items.length === 2 && Sw.isSkipped(BTCA, Sw.readSkips()) === false);
+  // final review I1: /home says "no new signal" only for stocks that were judged — the coins' scan does not stand in for theirs
+  var Ck = env({ local: { sdtAlerts_v1: { v: 1, items: [BTCA], from: 0, cryptoFrom: 700 } } });
+  t("alertsInfo: only the coins scanned so far → scanned false (the stocks never were) · from 0 · cryptoFrom 700 · the coin's alert listed",
+    Ck.S.alertsInfo(sat).scanned === false && Ck.S.alertsInfo(sat).from === 0 && Ck.S.alertsInfo(sat).cryptoFrom === 700 && Ck.S.alertsInfo(sat).items.length === 1, Ck.S.alertsInfo(sat));
+  var Ck2 = env({ local: { sdtAlerts_v1: { v: 1, items: [], from: 200, cryptoFrom: 900 } } });
+  t("…stocks judged at 200, coins at 900 → from = the stocks' 200 (how old the stocks' list is) · cryptoFrom 900", Ck2.S.alertsInfo(sat).scanned === true && Ck2.S.alertsInfo(sat).from === 200 && Ck2.S.alertsInfo(sat).cryptoFrom === 900, Ck2.S.alertsInfo(sat));
+
+  var Cb = env({ series: coins(CSELL2(), CDOWN()), pm: { holdings: PM_ROWS, portfolio: PM_DOC } });
+  await Cb.S.backgroundScan();
+  var ab = alertsIn(Cb);
+  t("backgroundScan: the coins' alerts are written with the stocks' (BTC SELL day 2 · cal 7d) · cryptoFrom = the part's scannedAt · the part is kept",
+    same(ab.items.map(function (a) { return a.ticker + ":" + a.kind + ":" + a.bars + ":" + (a.cal || ""); }).sort(), ["BTC-USD:SELL:2:7d", "META:SELL:2:", "SHOP:BUY:1:"]) && !!Cb.big.sdt_scan_v1.crypto && ab.cryptoFrom === Cb.big.sdt_scan_v1.crypto.scannedAt, ab);
+  var Cv = env({ series: coins(CSELL2(), CDOWN()), pm: 503, local: { sdtAlerts_v1: PREV, sdtConfig_v2: { source: "pm", holdings: ["SHOP"], weights: {} } } });
+  await Cv.S.backgroundScan();
+  t("…AI Portfolio Manager unreadable (no read kept): the stocks' list kept stays · the coins' alerts are written anyway (they need no holdings)",
+    same(alertsIn(Cv).items.map(function (a) { return a.ticker; }), ["META", "BTC-USD"]) && alertsIn(Cv).from === 1, alertsIn(Cv));
+  var Cx = env({ series: function (tk) { return tk === "BTC-USD" ? CSELL2() : tk === "ETH-USD" ? CDOWN() : undefined; }, pm: { holdings: PM_ROWS, portfolio: PM_DOC }, big: { sdt_scan_v1: OLD } });
+  await Cx.S.backgroundScan();
+  t("…no stock price at all but the coins came: the stocks' scan kept stays · the coins' part is put on it and kept · their alert written",
+    Cx.big.sdt_scan_v1.scannedAt === OLD.scannedAt && !!Cx.big.sdt_scan_v1.crypto && Cx.big.sdt_scan_v1.crypto.series["BTC-USD"].length === 420 && alertsIn(Cx).items.some(function (a) { return a.ticker === "BTC-USD"; }), alertsIn(Cx));
+  var pmC = { holdings: PM_ROWS, portfolio: PM_DOC };
+  var Co = env({ series: coins(CSELL2(), CDOWN()), pm: function () { return pmC; } });
+  await Co.S.backgroundScan();
+  pmC = { holdings: [{ canonicalSymbol: "QQQM", isHolding: true, marketValue: 3000000, assetType: "etf" }], portfolio: PM_DOC };
+  await Promise.all(Co.fire("holdings-revalued"));
+  t("holdings-revalued (the stocks' alerts worked out again) leaves the coins' alerts as they were", same(alertsIn(Co).items.map(function (a) { return a.ticker; }), ["SHOP", "BTC-USD"]), alertsIn(Co));
 
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);

@@ -234,6 +234,9 @@ function page(o) {
   vm.createContext(ctx);
   vm.runInContext(read("technical-indicators.js"), ctx, { filename: "technical-indicators.js" });
   vm.runInContext(read("system-trading-engine.js"), ctx, { filename: "system-trading-engine.js" });
+  // 2026-12-18: BTC + ETH (system-trading-crypto.js) — o.crypto loads it as system-daily-trading.html does. Left out, the
+  // page is the stocks' page these older checks were written against (their request counts: 19 a scan, not 21).
+  if (o.crypto) vm.runInContext(read("system-trading-crypto.js"), ctx, { filename: "system-trading-crypto.js" });
   vm.runInContext(read("foreign-sleeve.js"), ctx, { filename: "foreign-sleeve.js" });
   vm.runInContext(read("system-trading-pm.js"), ctx, { filename: "system-trading-pm.js" });
   vm.runInContext(read("system-trading-store.js"), ctx, { filename: "system-trading-store.js" });
@@ -2305,22 +2308,22 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
 
   console.log("== html · menu · route ==");
   var html = read("system-daily-trading.html");
-  var iT = html.indexOf("/technical-indicators.js?v="), iE = html.indexOf("/system-trading-engine.js?v="), iF = html.indexOf("/foreign-sleeve.js?v="), iM = html.indexOf("/system-trading-pm.js?v="), iS = html.indexOf("/system-trading-store.js?v="), iP = html.indexOf("/system-daily-trading-page.js?v="), iN = html.indexOf("/app-navigation.js?v=");
+  var iT = html.indexOf("/technical-indicators.js?v="), iE = html.indexOf("/system-trading-engine.js?v="), iF = html.indexOf("/foreign-sleeve.js?v="), iC = html.indexOf("/system-trading-crypto.js?v="), iM = html.indexOf("/system-trading-pm.js?v="), iS = html.indexOf("/system-trading-store.js?v="), iP = html.indexOf("/system-daily-trading-page.js?v="), iN = html.indexOf("/app-navigation.js?v=");
   var iB = html.indexOf("/big-cache.js?v=");
-  t("system-daily-trading.html loads technical-indicators → engine → foreign-sleeve → system-trading-pm → system-trading-store (round six) → page → shell, big-cache.js before them (what is kept between visits), and has #sdtRoot",
-    iB > 0 && iT > iB && iE > iT && iF > iE && iM > iF && iS > iM && iP > iS && iN > iP && /id="sdtRoot"/.test(html), [iB, iT, iE, iF, iM, iS, iP, iN]);
+  t("system-daily-trading.html loads technical-indicators → engine → system-trading-crypto (2026-12-18) → foreign-sleeve → system-trading-pm → system-trading-store (round six) → page → shell, big-cache.js before them (what is kept between visits), and has #sdtRoot",
+    iB > 0 && iT > iB && iE > iT && iC > iE && iF > iC && iM > iF && iS > iM && iP > iS && iN > iP && /id="sdtRoot"/.test(html), [iB, iT, iE, iC, iF, iM, iS, iP, iN]);
   t("…with glass-cards.css and its own stylesheet", /\/glass-cards\.css\?v=/.test(html) && /\/system-daily-trading\.css\?v=/.test(html) && /<title>System Daily Trading/.test(html));
   t("…api-auth.js is there (it puts the password on the two requests to AI Portfolio Manager) · foreign-sleeve.js is the very copy the PM page loads (same version tag)",
     /\/api-auth\.js\?v=/.test(html) && (function () { var a = /foreign-sleeve\.js\?v=([\w-]+)/.exec(html), b = /foreign-sleeve\.js\?v=([\w-]+)/.exec(read("portfolio-manager.html")); return !!a && !!b && a[1] === b[1]; })());
-  var tags = [/system-daily-trading\.css\?v=([\w-]+)/, /system-trading-engine\.js\?v=([\w-]+)/, /system-trading-pm\.js\?v=([\w-]+)/, /system-trading-store\.js\?v=([\w-]+)/, /system-daily-trading-page\.js\?v=([\w-]+)/].map(function (re) { var m = re.exec(html); return m ? m[1] : null; });
-  t("…the page's five files carry one version tag, and it ends with the engine's version (" + ST.VERSION + ") — a browser never mixes old and new", tags[0] != null && tags.every(function (x) { return x === tags[0]; }) && tags[0].slice(-ST.VERSION.length) === ST.VERSION, tags);
+  var tags = [/system-daily-trading\.css\?v=([\w-]+)/, /system-trading-engine\.js\?v=([\w-]+)/, /system-trading-crypto\.js\?v=([\w-]+)/, /system-trading-pm\.js\?v=([\w-]+)/, /system-trading-store\.js\?v=([\w-]+)/, /system-daily-trading-page\.js\?v=([\w-]+)/].map(function (re) { var m = re.exec(html); return m ? m[1] : null; });
+  t("…the page's six files (2026-12-18: + system-trading-crypto.js) carry one version tag, and it ends with the engine's version (" + ST.VERSION + ") — a browser never mixes old and new", tags[0] != null && tags.every(function (x) { return x === tags[0]; }) && tags[0].slice(-ST.VERSION.length) === ST.VERSION, tags);
   // round six: Load Latest Data on another page loads these same files from the menu — a stale tag there = an old engine scanning
   var navSrc = read("app-navigation.js"), sdtList = /const SDT_SCRIPTS = \[([\s\S]*?)\];/.exec(navSrc);
   var navPairs = sdtList ? (sdtList[1].match(/\["\w+", "[^"]+"\]/g) || []).map(function (s) { return JSON.parse(s); }) : [];
   t("the menu's lazy copy (SDT_SCRIPTS in app-navigation.js) loads the very files this page loads, same order, same version tags",
-    navPairs.length === 5 && navPairs.every(function (p) { return html.indexOf('src="' + p[1] + '"') > 0; }) &&
+    navPairs.length === 6 && navPairs.every(function (p) { return html.indexOf('src="' + p[1] + '"') > 0; }) &&
       navPairs.map(function (p) { return html.indexOf('src="' + p[1] + '"'); }).every(function (v, i, a) { return i === 0 || v > a[i - 1]; }) &&
-      navPairs.map(function (p) { return p[0]; }).join("|") === "AITechnicalIndicators|SystemTrading|ForeignSleeve|SystemTradingPM|SystemTradingStore",
+      navPairs.map(function (p) { return p[0]; }).join("|") === "AITechnicalIndicators|SystemTrading|SystemTradingCrypto|ForeignSleeve|SystemTradingPM|SystemTradingStore",
     navPairs);
   var iDJ = html.indexOf("/decision-journal-engine.js?v="), iL = html.indexOf("/system-trading-ledger.js?v="), iTT = html.indexOf("/system-daily-trading-trades.js?v=");
   t("round seven: decision-journal-engine → system-trading-ledger → system-daily-trading-trades load after the store and before the page · the journal engine is the very copy Decision Journal's page loads · the menu's background scan does not load them",
@@ -2339,8 +2342,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("vercel.json: /system-daily-trading → /system-daily-trading.html, before the SPA catch-all (which stays last)",
     (vj.rewrites || []).some(function (r) { return r.source === "/system-daily-trading" && r.destination === "/system-daily-trading.html"; }) && rw.indexOf("/system-daily-trading") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-4));
   var htmls = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); });
-  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44)"/.test(read(f)); });
-  t("every page loads the new menu (no nav-39 … nav-44 left · 2026-12-18 nav-45: the badge leaves out บันทึกว่าไม่ทำ)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261218-nav-45") >= 0; }), old);
+  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45)"/.test(read(f)); });
+  t("every page loads the new menu (no nav-39 … nav-45 left · 2026-12-18 nav-46: the background scan loads system-trading-crypto.js — BTC + ETH)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261218-nav-46") >= 0; }), old);
   var css = read("system-daily-trading.css");
   // is there a rule that names exactly this selector (alone or in a list) and whose declarations match?
   function ruleWith(sheet, sel, re) {
@@ -2685,6 +2688,126 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   // every other pressed toggle of this page (the holdings ✓ PLTR, the source, the table filter)
   t("stylesheet: the reason picked fills like the page's other pressed toggles (--sdt-on-bg / --sdt-on-ink)",
     ruleWith(css, '.sdt-skf-why[aria-pressed="true"]', /background:\s*var\(--sdt-on-bg\)/) && ruleWith(css, '.sdt-skf-why[aria-pressed="true"]', /color:\s*var\(--sdt-on-ink\)/));
+
+  // ---- 2026-12-18 · the user: "ต้องการให้มีสัญาณ model7C กับ BTCUSD กับ ETHUSD ด้วย แต่เนื่อยงจากไม่ใช่หุ้น" — picked:
+  // signal only (no %, no money, no size) · daily bars every day. A card of its own under the signals block; its alerts
+  // join the banner (and the menu, /home) on calendar days.
+  console.log("== 2026-12-18: BTC + ETH — Model 7C, signal only ==");
+  var CX_SELL1 = function () { return bars(chain(30000, [[287, 50], [1, -12000]])); };      // falls through its SMA 200 on 14 Dec's close → SELL, day 1
+  var CX_HOLD = function () { return bars(chain(1000, [[225, 10], [30, -20], [33, 6]])); };  // EMA bull above SMA 200, ROC 63 < 0 → HOLD
+  function cxSeries(tk) { return tk === "BTC-USD" ? CX_SELL1() : tk === "ETH-USD" ? CX_HOLD() : demoSeries(tk); }
+  var CXCFG = { source: "manual", capitalThb: 10000, holdings: ["META", "PLTR"] };
+  function cxOf(root) { var h = resultsOf(root), i = h.indexOf('<section id="sdtCrypto"'); return i < 0 ? "" : h.slice(i, h.indexOf("</section>", i) + 10); }
+  function coinOf(html, tk) { var i = html.indexOf('data-coin="' + tk + '"'); return i < 0 ? "" : html.slice(html.lastIndexOf("<div", i), html.indexOf("</div>", i)); }
+  function cxAlert(root, tk) { var a = root.querySelector("#sdtAlert").innerHTML, i = a.indexOf('data-alert="' + tk + '"'); return i < 0 ? "" : a.slice(a.lastIndexOf("<a", i), a.indexOf("</a>", i)); }
+  var CX = page({ crypto: true, series: cxSeries, storedV2: CXCFG }), rcx = new Root();
+  CX.doc.rootEl = rcx;
+  await CX.P.load(rcx);
+  var NX = page({ series: demoSeries, storedV2: CXCFG }), rnx = new Root();
+  NX.doc.rootEl = rnx;
+  await NX.P.load(rnx);
+  var cxh = cxOf(rcx);
+  t("with the crypto module (as the page loads it): one scan = the 19 stocks + BTC-USD + ETH-USD, the coins last (21 requests)",
+    CX.calls.length === 21 && CX.calls[19] === "/api/ohlc?symbol=BTC-USD&days=420" && CX.calls[20] === "/api/ohlc?symbol=ETH-USD&days=420", CX.calls.slice(-3));
+  t("…the stocks' part is the very page without the coins — signals, cards, board and table unchanged; the crypto card is the only addition",
+    cxh !== "" && resultsOf(rcx).replace(cxh, "") === resultsOf(rnx), [resultsOf(rcx).length, cxh.length, resultsOf(rnx).length]);
+  t("the crypto card sits right under the signals block, before the summary cards: <section id=\"sdtCrypto\">",
+    /<section id="sdtCrypto" class="gc-card gc-neutral sdt-card sdt-crypto" aria-label="สัญญาณ Model 7C ของคริปโต">/.test(cxh) &&
+      resultsOf(rcx).indexOf("sdt-signals") < resultsOf(rcx).indexOf('id="sdtCrypto"') && resultsOf(rcx).indexOf('id="sdtCrypto"') < resultsOf(rcx).indexOf('class="sdt-summary"'), cxh.slice(0, 300));
+  t("…its head: คริปโต · Model 7C — signal only, no money, bars every day — and the close it judged (14 ธ.ค. 2569)",
+    /คริปโต · Model 7C/.test(cxh) && /สัญญาณอย่างเดียว ไม่คิดเงิน/.test(cxh) && /นับแท่งทุกวัน/.test(cxh) && /จากราคาปิด 14 ธ\.ค\. 2569/.test(cxh), cxh.slice(0, 500));
+  var btc = coinOf(cxh, "BTC-USD"), eth = coinOf(cxh, "ETH-USD");
+  t("BTC: SELL · its close · new, day 1 of 3 · what it means held (ขายทั้งหมด) and not held (รอ) · why · the three checks",
+    /class="sdt-cx sdt-cx-sell" id="sdtCx-BTC-USD" data-coin="BTC-USD"/.test(btc) && /<b class="sdt-cx-tk">BTC<\/b>/.test(btc) && /\$32,350\.00/.test(btc) && /sdt-badge sdt-b-sell">SELL</.test(btc) &&
+      /ใหม่ · วันที่ 1 จาก 3/.test(btc) && /ถ้าถืออยู่: <b>ขายทั้งหมด<\/b>/.test(btc) && /ถ้ายังไม่ถือ: <b>รอ<\/b>/.test(btc) && /Close ≤ SMA 200/.test(btc) && /sdt-ck sdt-ck-n">SMA 200 ✗/.test(btc) && /ตั้งแต่ราคาปิด 14 ธ\.ค\./.test(btc), btc);
+  t("ETH: HOLD — keep (ถือต่อ), no new entry (ยังไม่เข้าใหม่) · no day chip (HOLD never alerts) · since its first day",
+    /class="sdt-cx sdt-cx-hold"/.test(eth) && /sdt-badge sdt-b-hold">HOLD</.test(eth) && /ถ้าถืออยู่: <b>ถือต่อ<\/b>/.test(eth) && /ถ้ายังไม่ถือ: <b>ยังไม่เข้าใหม่<\/b>/.test(eth) && eth.indexOf("วันที่") < 0 && /ตั้งแต่ราคาปิด \d+ /.test(eth) && /ROC 63 วัน ≤ 0/.test(eth), eth);
+  t("no baht, no amount, no share count in it — nothing for Privacy Lock to hide (the same card under the lock)",
+    !/฿|XXX|จำนวน/.test(cxh) && (function () { CX.lock.on = true; CX.fire("portfolio-privacy-changed"); var l = cxOf(rcx); CX.lock.on = false; CX.fire("portfolio-privacy-changed"); return l === cxh; })());
+  var cxi = cxAlert(rcx, "BTC-USD"), cxa = rcx.querySelector("#sdtAlert").innerHTML;
+  t("the banner at the top carries BTC: SELL · BTC · คริปโต (no Grade) · วันที่ 1 จาก 3 · links to its tile in the crypto card",
+    cxi !== "" && /href="#sdtCx-BTC-USD"/.test(cxi) && /sdt-badge sdt-b-sell">SELL</.test(cxi) && /<b class="sdt-alert-tk">BTC<\/b>/.test(cxi) && /<span class="sdt-alert-g">คริปโต<\/span>/.test(cxi) && cxi.indexOf("Grade") < 0 && /วันที่ 1 จาก 3/.test(cxi) && /เงื่อนไขครบตั้งแต่ราคาปิด 14 ธ\.ค\./.test(cxi), cxa.slice(0, 700));
+  t("…its line says the coins' days are calendar days (no amount to tap through to)", /คริปโต 3 วันแรก \(นับทุกวัน\)/.test(cxa), cxa.slice(0, 700));
+  var kcx = JSON.parse(CX.store.sdtAlerts_v1);
+  t("kept for the menu and /home: the coins' part (cal 7d · label BTC · day 1 · ends 18 Dec 00:00 UTC · cryptoFrom = this scan) beside the stocks'",
+    kcx.items.some(function (a) { return a.ticker === "BTC-USD" && a.cal === "7d" && a.label === "BTC" && a.bars === 1 && a.expiresAt === Date.parse("2026-12-18T00:00:00Z") && !("grade" in a); }) &&
+      kcx.cryptoFrom === CX.kept("sdt_scan_v1").crypto.scannedAt, kcx);
+  t("the scan kept holds the coins' part (sdt_scan_v1.crypto) — the stocks' tickers do not list them",
+    !!CX.kept("sdt_scan_v1").crypto && CX.kept("sdt_scan_v1").crypto.series["BTC-USD"].length === 288 && CX.kept("sdt_scan_v1").tickers.indexOf("BTC-USD") < 0);
+  CX.clock.now = "2026-12-16T03:00:00.000Z"; CX.fire("portfolio-privacy-changed");
+  t("a day later: BTC on day 2 of 3, in its tile and the banner — nothing fetched", /ใหม่ · วันที่ 2 จาก 3/.test(coinOf(cxOf(rcx), "BTC-USD")) && /วันที่ 2 จาก 3/.test(cxAlert(rcx, "BTC-USD")) && CX.calls.length === 21);
+  CX.clock.now = "2026-12-18T00:00:00.000Z"; CX.fire("portfolio-privacy-changed");
+  t("once day 4's close is final (18 Dec 00:00 UTC): out of the banner, no day chip — the tile stays SELL since 14 ธ.ค.",
+    cxAlert(rcx, "BTC-USD") === "" && coinOf(cxOf(rcx), "BTC-USD").indexOf("วันที่") < 0 && /sdt-b-sell">SELL</.test(coinOf(cxOf(rcx), "BTC-USD")) && /ตั้งแต่ราคาปิด 14 ธ\.ค\./.test(coinOf(cxOf(rcx), "BTC-USD")), coinOf(cxOf(rcx), "BTC-USD"));
+  CX.clock.now = NOW_ISO; CX.fire("portfolio-privacy-changed");
+
+  var WK = page({ crypto: true, series: function (tk) { return tk === "BTC-USD" ? bars(chain(30000, [[287, 50], [1, -12000]]), "2026-12-18") : tk === "ETH-USD" ? CX_HOLD() : DOWN(); }, storedV2: CXCFG, now: "2026-12-19T03:00:00.000Z" }), rwk = new Root();
+  WK.doc.rootEl = rwk;
+  await WK.P.load(rwk);
+  function wkDay() { var m = /วันที่ (\d) จาก 3/.exec(coinOf(cxOf(rwk), "BTC-USD")); return m ? +m[1] : null; }
+  var wd = [wkDay()];
+  ["2026-12-20T03:00:00.000Z", "2026-12-21T03:00:00.000Z", "2026-12-22T00:00:00.000Z"].forEach(function (when) { WK.clock.now = when; WK.fire("portfolio-privacy-changed"); wd.push(wkDay()); });
+  t("a coin counts the weekend: SELL on Friday 18 Dec's close → Sat day 1 · Sun day 2 · Mon day 3 · Tue 00:00 UTC over", same(wd, [1, 2, 3, null]), wd);
+
+  var PW = page({ crypto: true, series: cxSeries, pm: function () { return new Promise(function () {}); } }), rpw = new Root();
+  PW.doc.rootEl = rpw;
+  PW.P.load(rpw);   // AI Portfolio Manager never answers — the prices do
+  await flushQ();
+  t("AI Portfolio Manager not answered yet: the stocks wait (กำลังอ่านหุ้นที่ถือ…) — the crypto card does not (it needs no holdings)",
+    /กำลังอ่านหุ้นที่ถือจาก AI Portfolio Manager…/.test(resultsOf(rpw)) && /sdt-cx-sell/.test(cxOf(rpw)), resultsOf(rpw).slice(0, 400));
+  var ER = page({ crypto: true, series: function (tk) { return tk === "BTC-USD" ? CX_SELL1() : tk === "ETH-USD" ? CX_HOLD() : undefined; }, storedV2: CXCFG }), rer = new Root();
+  ER.doc.rootEl = rer;
+  await ER.P.load(rer);
+  t("no stock price at all: the error card — and the crypto card under it, the coins having come", /sdt-err/.test(resultsOf(rer)) && /sdt-cx-sell/.test(cxOf(rer)), resultsOf(rer).slice(0, 400));
+
+  var OK0 = page({ crypto: true, series: cxSeries, storedV2: CXCFG, big: { sdt_scan_v1: KEPT_SCAN } }), rok = new Root();
+  OK0.doc.rootEl = rok;
+  await OK0.P.open(rok);
+  t("opened with a scan kept from before the coins (no crypto part): the card says so and how to get them — nothing fetched",
+    OK0.calls.length === 0 && /sdt-cx-empty/.test(cxOf(rok)) && /ผลสแกนที่จำไว้ยังไม่มี BTC \/ ETH/.test(cxOf(rok)) && /<button type="button" class="gc-btn sdt-retry">Refresh \/ Scan Signals<\/button>/.test(cxOf(rok)), cxOf(rok));
+  rok.querySelectorAll(".sdt-retry")[0].fire("click");
+  await OK0.P.load(rok);
+  t("…its button scans: 21 requests, the card filled", OK0.calls.length === 21 && /sdt-cx-sell/.test(cxOf(rok)) && /sdt-cx-hold/.test(cxOf(rok)), OK0.calls.length);
+  var OK1 = page({ crypto: true, series: cxSeries, storedV2: CXCFG, big: { sdt_scan_v1: CX.kept("sdt_scan_v1") } }), rok1 = new Root();
+  OK1.doc.rootEl = rok1;
+  await OK1.P.open(rok1);
+  t("…a scan kept with the coins: the card is drawn at once from it — nothing fetched", OK1.calls.length === 0 && /sdt-cx-sell/.test(cxOf(rok1)) && /sdt-cx-hold/.test(cxOf(rok1)));
+
+  var SB = page({ crypto: true, series: function (tk) { return tk === "BTC-USD" ? bars(chain(30000, [[288, 50]]), "2026-12-13") : tk === "ETH-USD" ? undefined : demoSeries(tk); }, storedV2: CXCFG }), rsb = new Root();
+  SB.doc.rootEl = rsb;
+  await SB.P.load(rsb);
+  t("a coin whose latest close is behind (13 Dec, fetched 15 Dec 03:00 UTC when 14 Dec's is final): said on its tile",
+    /ยังไม่มีราคาปิด 14 ธ\.ค\. จากแหล่งข้อมูล — ใช้ราคาปิด 13 ธ\.ค\./.test(coinOf(cxOf(rsb), "BTC-USD")), coinOf(cxOf(rsb), "BTC-USD"));
+  t("a coin that brought nothing (ETH, nothing kept): its tile says no price data · the card names it", /ไม่มีข้อมูลราคา/.test(coinOf(cxOf(rsb), "ETH-USD")) && /ดึงราคา ETH รอบนี้ไม่ได้/.test(cxOf(rsb)), cxOf(rsb));
+  // final review I2 follow-up: both coins failed and nothing kept — the part now records the attempt (tried), so the card
+  // says the fetch failed this time, not that the kept scan predates the coins
+  var BF = page({ crypto: true, series: function (tk) { return tk === "BTC-USD" || tk === "ETH-USD" ? undefined : demoSeries(tk); }, storedV2: CXCFG }), rbf = new Root();
+  BF.doc.rootEl = rbf;
+  await BF.P.load(rbf);
+  t("both coins failed, nothing kept: the empty card says BTC / ETH could not be fetched this time (not 'kept scan has none') · retry button",
+    /sdt-cx-empty/.test(cxOf(rbf)) && /ดึงราคา BTC \/ ETH รอบนี้ไม่ได้/.test(cxOf(rbf)) && !/ผลสแกนที่จำไว้ยังไม่มี/.test(cxOf(rbf)) && /sdt-retry/.test(cxOf(rbf)), cxOf(rbf));
+
+  var nf = rcx.querySelector("#sdtNewTicker");
+  nf.value = "btc-usd"; rcx.querySelector(".sdt-t-add").fire("click");
+  var am = rcx.querySelector("#sdtTkMsg");
+  t("the stock editor turns a coin away with the reason · nothing saved", !!am && am.textContent === "BTC-USD เป็นคริปโต — สัญญาณอยู่ในการ์ดคริปโตแล้ว ไม่ติดตามเป็นหุ้น" && (CX.saved().tickers || []).indexOf("BTC-USD") < 0, am && am.textContent);
+
+  // another tab (or /signals) fetched the coins later: its newer cryptoFrom → this tab takes the coins' part kept
+  var later = JSON.parse(JSON.stringify(CX.kept("sdt_scan_v1")));
+  later.crypto.scannedAt += 3600e3; later.crypto.series["ETH-USD"] = later.crypto.series["BTC-USD"];
+  CX.big.sdt_scan_v1 = JSON.stringify(later);
+  var alNow = JSON.parse(CX.store.sdtAlerts_v1);
+  alNow.cryptoFrom = later.crypto.scannedAt;
+  CX.store.sdtAlerts_v1 = JSON.stringify(alNow);
+  CX.fireWin("storage", { key: "sdtAlerts_v1", newValue: CX.store.sdtAlerts_v1 });
+  await flushQ();
+  t("another tab kept newer coins (cryptoFrom newer): this tab takes them up — ETH now SELL like BTC · nothing fetched", /sdt-cx-sell/.test(coinOf(cxOf(rcx), "ETH-USD")) && CX.calls.length === 21, coinOf(cxOf(rcx), "ETH-USD"));
+
+  t("the rules card: a paragraph for the coins — the same conditions on the coin's daily bars, every day · signal only · 3 calendar days",
+    /<li><b>คริปโต \(BTC · ETH\):<\/b>/.test(rcx.innerHTML) && /สัญญาณอย่างเดียว/.test(rcx.innerHTML.slice(rcx.innerHTML.indexOf("คริปโต (BTC · ETH)"))) && /วันปฏิทิน/.test(rcx.innerHTML));
+  t("…no phrase the site bans (EMA12/26 · SMA200 · กฎ 1–3) on the page or in the card", !/EMA12\/26 · SMA200/.test(rcx.innerHTML + cxh) && !/กฎ [123]/.test(rcx.innerHTML + cxh));
+  t("stylesheet: the crypto card's tiles laid out side by side, coloured by zone (sell · reduce · buy · hold)",
+    ruleWith(css, ".sdt-cx-list", /display:\s*(grid|flex)/) && ruleWith(css, ".sdt-cx-sell", /--sdt-sell/) && ruleWith(css, ".sdt-cx-reduce", /--sdt-reduce/) && ruleWith(css, ".sdt-cx-buy", /--sdt-buy/) && ruleWith(css, ".sdt-cx-hold", /--sdt-hold/));
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(function (e) { console.log("  FAIL  test threw — " + (e && e.stack || e)); process.exit(1); });

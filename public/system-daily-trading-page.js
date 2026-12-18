@@ -106,7 +106,8 @@
     format: "ใส่ ticker หุ้นสหรัฐ เช่น CRWD หรือ BRK-B (ตัวอักษรภาษาอังกฤษ ตัวเลข และขีด ไม่เกิน 10 ตัว ขึ้นต้นด้วยตัวอักษร)",
     cash: "SGOV นับเป็นเงินสดของระบบ (Cash / SGOV) จึงไม่ติดตามเป็นหุ้น",
     already: "ติดตามอยู่แล้ว",
-    full: "ติดตามได้สูงสุด " + S.MAX_TICKERS + " ตัว — เลิกติดตามตัวอื่นก่อน"
+    full: "ติดตามได้สูงสุด " + S.MAX_TICKERS + " ตัว — เลิกติดตามตัวอื่นก่อน",
+    crypto: "เป็นคริปโต — สัญญาณอยู่ในการ์ดคริปโตแล้ว ไม่ติดตามเป็นหุ้น"
   };
   // series = closes kept from the last scan (cleaned when they arrived) · scanAt = the moment that scan's bars were judged
   //   at (the `now` of every redraw) · scannedAt = when it ran (ms) · restoring = the kept scan is being read back
@@ -115,7 +116,8 @@
   // fx = the USD/THB rate the share counts use: { thb, date } · null = none could be had
   var state = { cfg: null, series: {}, failed: [], cached: false, loaded: false, loading: false, done: null, error: false, filter: "ALL", capitalInvalid: false,
     scannedAt: null, scanAt: null, restoring: false, opened: null, editorOpen: false, resetArmed: false,
-    pm: { state: "idle", view: null, at: null, error: null }, fx: null, lastRes: null, sync: null };
+    pm: { state: "idle", view: null, at: null, error: null }, fx: null, lastRes: null, sync: null, crypto: null };
+  // crypto (2026-12-18) = the coins' part of the scan on screen (system-trading-store.js: rec.crypto) · null = none yet
   // sync (2026-12-18) = the "two sets of settings" card: null = nothing to say · { conflict (system-trading-store.js
   //   conflictOf), busy: null | "push" | "adopt", msg } · { done: text } once the user picked a set
 
@@ -669,7 +671,8 @@
         "<td></td><td></td><td></td><td></td><td></td>" +
         '<td class="gc-cell-num">' + weight(tt.cashPct) + '</td><td class="gc-cell-num">' + baht(tt.cashValue, lock) + "</td></tr>";
     }
-    return signalsHtml(res, lock, pm, sigMoney, view.alerts, !!view.log, view.skips, view.unskipArmed) + '<section class="sdt-summary">' +
+    // view.crypto (2026-12-18) = the coins' card, drawn already (cryptoCardHtml) — right under the signals
+    return signalsHtml(res, lock, pm, sigMoney, view.alerts, !!view.log, view.skips, view.unskipArmed) + (view.crypto || "") + '<section class="sdt-summary">' +
       sumCard("Total Invested in Stocks", "invested", fig, lock) + sumCard("Cash / SGOV Reserve", "cash", fig, lock) +
       '<article class="gc-card gc-neutral gc-tile sdt-sum"><span class="sdt-sum-t">สัญญาณวันนี้</span><div class="sdt-counts">' +
       COUNTS.map(function (a) { return '<div class="sdt-count sdt-c-' + a.toLowerCase() + '"><span>' + a + '</span><b class="gc-num gc-num-s" data-count="' + a + '">' + c[a] + "</b></div>"; }).join("") +
@@ -728,9 +731,13 @@
   // list = the alerts running now, each with its `day`. Each links to its tile in the signals block.
   // rows = the scan's rows when there is a scan to judge from: with no alert, the calm card above · left out (no scan
   // yet, or still opening) = nothing — "no new signal" would be a guess
+  // 2026-12-18: a coin's alert (cal "7d") names the coin (BTC), says คริปโต where a stock says its grade, and links to its
+  // tile in the crypto card — its days are calendar days
   function alertHtml(list, rows) {
     if (!Array.isArray(list) || !list.length) return Array.isArray(rows) ? alertEmptyHtml(rows) : "";
+    var coins = list.some(isCoinAlert), stocks = list.some(function (a) { return !isCoinAlert(a); });
     var items = list.map(function (a) {
+      if (isCoinAlert(a)) return coinAlertHtml(a);
       return '<a class="sdt-alert-item sdt-al-' + a.kind.toLowerCase() + '" href="#sdtSig-' + a.ticker + '" data-alert="' + a.ticker + '">' +
         '<span class="sdt-badge sdt-b-' + ALERT_BADGE[a.kind] + '">' + ALERT_LABEL[a.kind] + '</span><b class="sdt-alert-tk">' + a.ticker + "</b>" +
         '<span class="sdt-alert-g">Grade ' + esc(a.grade) + "</span>" +
@@ -740,8 +747,101 @@
     }).join("");
     return '<section class="gc-card gc-neutral sdt-card sdt-alert" aria-label="สัญญาณใหม่ที่ต้องลงมือ"><div class="sdt-alert-head"><span class="sdt-alert-dot" aria-hidden="true"></span>' +
       '<h2 class="sdt-alert-h">สัญญาณใหม่ที่ต้องลงมือ <b>' + list.length + "</b></h2>" +
-      '<span class="sdt-alert-sub">ขึ้นค้างไว้ ' + ST.ALERT_DAYS + " วันทำการแรกของสัญญาณ · แตะเพื่อดูว่าต้องซื้อขายเท่าไร</span></div>" +
+      '<span class="sdt-alert-sub">' + (stocks ? "ขึ้นค้างไว้ " + ST.ALERT_DAYS + " วันทำการแรกของสัญญาณ" + (coins ? " · " + COIN_DAYS : "") + " · แตะเพื่อดูว่าต้องซื้อขายเท่าไร"
+        : "ขึ้นค้างไว้ " + COIN_DAYS + " · แตะเพื่อดูสัญญาณในการ์ดคริปโต") + "</span></div>" +
       '<div class="sdt-alert-list">' + items + "</div></section>";
+  }
+  function isCoinAlert(a) { return !!a && a.cal === "7d"; }
+  var COIN_DAYS = "คริปโต " + ST.ALERT_DAYS + " วันแรก (นับทุกวัน)";
+  function coinAlertHtml(a) {
+    var name = typeof a.label === "string" && a.label ? a.label : a.ticker;
+    return '<a class="sdt-alert-item sdt-al-' + a.kind.toLowerCase() + ' sdt-al-coin" href="#sdtCx-' + esc(a.ticker) + '" data-alert="' + esc(a.ticker) + '">' +
+      '<span class="sdt-badge sdt-b-' + ALERT_BADGE[a.kind] + '">' + ALERT_LABEL[a.kind] + '</span><b class="sdt-alert-tk">' + esc(name) + "</b>" +
+      '<span class="sdt-alert-g">คริปโต</span>' +
+      '<span class="sdt-alert-day">วันที่ ' + a.day + " จาก " + ST.ALERT_DAYS + "</span>" +
+      (typeof a.since === "string" && a.since.length >= 10 ? '<span class="sdt-alert-since">เงื่อนไขครบตั้งแต่ราคาปิด ' + thShort(a.since) + "</span>" : "") + "</a>";
+  }
+
+  // ---------------------------------------------------------------- BTC + ETH (2026-12-18 · system-trading-crypto.js)
+  // The user: "ต้องการให้มีสัญาณ model7C กับ BTCUSD กับ ETHUSD ด้วย แต่เนื่อยงจากไม่ใช่หุ้น" — picked: signal only (no %, no
+  // money, nothing taken from the stocks' cash) · the coin's own daily bars, every day. A card of its own right under the
+  // signals block: one tile per coin with its zone, what that zone means held and not held, why, and the three checks.
+  // It needs no holdings, so it shows while AI Portfolio Manager is still being read, and under the error card.
+  // Nothing in it is the user's money: Privacy Lock has nothing to hide here.
+  var CX = window.SystemTradingCrypto || null;
+  var CX_DO = {
+    SELL: [["ถ้าถืออยู่", "ขายทั้งหมด"], ["ถ้ายังไม่ถือ", "รอ"]],
+    REDUCE: [["ถ้าถืออยู่", "ลดให้เหลือครึ่งหนึ่ง"], ["ถ้ายังไม่ถือ", "รอ"]],
+    BUY: [["ถ้ายังไม่ถือ", "ซื้อ"], ["ถ้าเคยลดไว้", "เติมกลับ"], ["ถ้าถือเต็มแล้ว", "ถือต่อ"]],
+    HOLD: [["ถ้าถืออยู่", "ถือต่อ"], ["ถ้ายังไม่ถือ", "ยังไม่เข้าใหม่"]]
+  };
+  var CX_WHY = {
+    SELL: "Close ≤ SMA 200",
+    REDUCE: "EMA 12 ≤ EMA 26 · Close ยังเหนือ SMA 200",
+    BUY: "EMA 12 &gt; EMA 26 · Close &gt; SMA 200 · ROC 63 วัน &gt; 0",
+    HOLD: "EMA 12 &gt; EMA 26 · Close &gt; SMA 200 · แต่ ROC 63 วัน ≤ 0"
+  };
+  var CX_BADGE = { SELL: "sell", REDUCE: "reduce", BUY: "buy", HOLD: "hold" };
+  function cryptoAt() { return state.crypto && typeof state.crypto.scannedAt === "number" ? state.crypto.scannedAt : 0; }
+  // the coins' scan of the part on screen → { asOf, rows } · null: none (no module, or no part yet)
+  function cryptoRes() { return CX && state.crypto ? S.cryptoResult({ crypto: state.crypto }) : null; }
+  // a day the card names: "14 ธ.ค." in the close's year, with the year when it is another one
+  function cxDay(d, ref) { return typeof ref === "string" && d.slice(0, 4) === ref.slice(0, 4) ? thShort(d) : thLong(d); }
+  function coinTileHtml(r, alert) {
+    var zone = r.zone, cls = zone ? zone.toLowerCase() : "none", head, body = "";
+    head = '<b class="sdt-cx-tk">' + esc(r.label) + "</b>" + (r.close != null ? '<span class="sdt-cx-px">' + price(r.close) + "</span>" : "");
+    if (zone) {
+      head += '<span class="sdt-badge sdt-b-' + CX_BADGE[zone] + '">' + (zone === "REDUCE" ? LABEL.REDUCE : zone) + "</span>" +
+        (alert ? '<span class="sdt-cx-new">ใหม่ · วันที่ ' + alert.day + " จาก " + ST.ALERT_DAYS + "</span>" : "");
+      body = '<span class="sdt-cx-do">' + CX_DO[zone].map(function (d) { return "<span>" + d[0] + ": <b>" + d[1] + "</b></span>"; }).join("") + "</span>" +
+        '<span class="sdt-cx-why">' + CX_WHY[zone] + " · ตั้งแต่ราคาปิด " + cxDay(r.since, r.date) + "</span>" +
+        checksHtml({ checks: r.conds }) +
+        '<span class="sdt-cx-num">SMA 200 ' + price(r.sma200) + " (" + signed(r.vsSma200Pct) + ") · ROC 63 วัน " + signed(r.roc63) + "</span>";
+    } else if (r.note === "no-sma200") {
+      head += '<span class="sdt-badge sdt-b-watch">' + UNJUDGED + "</span>";
+      body = '<span class="sdt-cx-why">มีราคาปิด ' + r.bars + " วัน ยังไม่ถึง 200 วัน — ยังไม่มี SMA 200 จึงยังไม่ตัดสิน</span>" + checksHtml({ checks: r.conds });
+    } else {
+      head += '<span class="sdt-badge sdt-b-watch">ไม่มีข้อมูล</span>';
+      body = '<span class="sdt-cx-why">ไม่มีข้อมูลราคา — กด ' + SCAN_LABEL + " เพื่อลองใหม่</span>";
+    }
+    if (r.stale && r.date) body += '<span class="sdt-cx-stale">ยังไม่มีราคาปิด ' + thShort(r.expected) + " จากแหล่งข้อมูล — ใช้ราคาปิด " + thShort(r.date) + "</span>";
+    return '<div class="sdt-cx sdt-cx-' + cls + '" id="sdtCx-' + esc(r.ticker) + '" data-coin="' + esc(r.ticker) + '"><span class="sdt-cx-head">' + head + "</span>" + body + "</div>";
+  }
+  var CX_OPEN = '<section id="sdtCrypto" class="gc-card gc-neutral sdt-card sdt-crypto" aria-label="สัญญาณ Model 7C ของคริปโต">';
+  var CX_SUB = "สัญญาณอย่างเดียว ไม่คิดเงิน · นับแท่งทุกวัน (รวมเสาร์–อาทิตย์)";
+  // res = cryptoRes() · live = the coins' alerts running now (with their day) · null res = a scan kept from before the
+  // coins: the card says so and how to get them (opening the page fetches nothing)
+  function cryptoCardHtml(res, live) {
+    if (!CX) return "";
+    if (!res) {
+      // a part with no prices = the coins were tried and none came (nothing kept from before) · no part = a scan kept from before the coins
+      var tried = !!(state.crypto && Array.isArray(state.crypto.failed) && state.crypto.failed.length);
+      return CX_OPEN.replace('sdt-crypto"', 'sdt-crypto sdt-cx-empty"') + '<h2 class="sdt-cx-h">คริปโต · Model 7C</h2><p class="sdt-cx-sub">' + CX_SUB + "</p>" +
+        (tried ? "<p>ดึงราคา BTC / ETH รอบนี้ไม่ได้ — กด " + SCAN_LABEL + " เพื่อลองใหม่</p>" : "<p>ผลสแกนที่จำไว้ยังไม่มี BTC / ETH — กด " + SCAN_LABEL + " เพื่อดึงราคา</p>") +
+        '<button type="button" class="gc-btn sdt-retry">' + SCAN_LABEL + "</button></section>";
+    }
+    var by = {};
+    (live || []).forEach(function (a) { by[a.ticker] = a; });
+    var c = state.crypto, labelOf = {};
+    CX.COINS.forEach(function (k) { labelOf[k.ticker] = k.label; });
+    var failed = (Array.isArray(c.failed) ? c.failed : []).map(function (tk) { return labelOf[tk] || tk; });
+    var foot = "ราคาปิดรายวันของ BTC-USD · ETH-USD (วันละแท่ง ปิด 07:00 น. ตามเวลาไทย) · ขนาดที่จะซื้อขายตัดสินเอง ไม่ใช้เงินของหุ้น" +
+      (stamp(c.scannedAt) ? " · ดึงราคาเมื่อ " + esc(stamp(c.scannedAt)) : "");
+    var warn = (failed.length ? '<p class="sdt-warn">ดึงราคา ' + esc(failed.join(", ")) + " รอบนี้ไม่ได้ — ใช้ราคาที่จำไว้ (ถ้ามี) · กด " + SCAN_LABEL + " เพื่อลองใหม่</p>" : "") +
+      (c.cached ? '<p class="sdt-warn">บางตัวใช้ข้อมูลสำรองของเซิร์ฟเวอร์ — วันที่ของราคาอาจเก่ากว่าปกติ</p>' : "");
+    return CX_OPEN + '<h2 class="sdt-cx-h">คริปโต · Model 7C</h2><p class="sdt-cx-sub">' + CX_SUB + (res.asOf ? " · จากราคาปิด " + thLong(res.asOf) + " (UTC)" : "") + "</p>" +
+      '<div class="sdt-cx-list">' + res.rows.map(function (r) { return coinTileHtml(r, by[r.ticker] || null); }).join("") + "</div>" +
+      warn + '<p class="sdt-legend sdt-cx-foot">' + foot + "</p></section>";
+  }
+  // the card and the coins' alerts running at nowMs — the alerts are kept (their part of sdtAlerts_v1: the menu, /home)
+  function cryptoNow(nowMs) {
+    if (!CX) return { html: "", live: [] };
+    var res = cryptoRes(), live = [];
+    if (res) {
+      S.writeCryptoAlerts({ crypto: state.crypto });   // refused when another tab kept the coins from a newer scan
+      live = liveAlerts(CX.alertsOf(res), nowMs);
+    }
+    return { html: cryptoCardHtml(res, live), live: live };
   }
   var RULES_HTML = '<details class="gc-card gc-neutral sdt-card sdt-rules"><summary>กติกาของ Model 7C (Daily EOD + Scale Out 50%)</summary>' +
     "<ul><li><b>หุ้นที่ถืออยู่:</b> SELL เมื่อ Close ≤ SMA 200 — ขายออกทั้งหมด · REDUCE 50% เมื่อ EMA 12 ≤ EMA 26 แต่ Close ยังเหนือ SMA 200 — ลดให้เหลือครึ่งหนึ่งของ" + TARGET + " (เช่นเป้า 15% เหลือ 7.5%) ส่วนที่เหลือถือต่อ ถ้าถืออยู่ไม่เกินครึ่งแล้วไม่ต้องลดเพิ่ม · HOLD เมื่อ EMA 12 &gt; EMA 26 และ Close &gt; SMA 200 (ไม่ขายเพราะ ROC ติดลบ หรือเพราะตัวอื่นคะแนนสูงกว่า)</li>" +
@@ -753,6 +853,7 @@
     "<li><b>การ์ดลงทุน · เงินสด:</b> ตัวเลขใหญ่ = ตอนนี้ — เมื่อดึงจากหน้า " + PM_NAME + " เป็นตัวเลขเดียวกับหน้านั้น (ลงทุน ฿ · เงินสดพร้อมวาง ฿ · หุ้นนอก watchlist และ SGOV นับเป็นเงินลงทุนแบบหน้านั้น) · บรรทัด “หลังทำตามสัญญาณวันนี้” = ตอนนี้ + ที่สัญญาณให้ซื้อ − ที่สัญญาณให้ขาย</li>" +
     "<li><b>จำค่าไว้:</b> เปิดหน้านี้จะแสดงผลสแกนล่าสุดที่จำไว้ในเครื่องนี้ทันที โดยไม่ดึงราคาใหม่ และอ่านหุ้นที่ถือจาก " + PM_NAME + " ใหม่เงียบ ๆ (ไม่ดึงราคา) · ราคาจะถูกดึงใหม่เมื่อกด " + SCAN_LABEL + " หรือ Load Latest Data เท่านั้น — กด Load Latest Data จากหน้าไหนก็ได้ ระบบสแกนให้เบื้องหลังแล้วจำผลไว้</li>" +
     "<li><b>แจ้งเตือน:</b> สัญญาณที่ต้องลงมือ — SELL · REDUCE 50% ที่ยังต้องลด · BUY · " + TOPUP + " — ขึ้นเป็นกรอบเด่นบนสุดของหน้า และเป็นตัวเลขที่เมนู System Daily Trading ค้างไว้ " + ST.ALERT_DAYS + " วันทำการแรกของสัญญาณ นับจากราคาปิดวันแรกที่เงื่อนไขครบ (สัญญาณจากราคาปิดวันศุกร์ ขึ้นถึงราคาปิดวันอังคาร) · วันทำการนับจันทร์–ศุกร์ วันหยุดตลาดทำให้หายเร็วขึ้นหนึ่งวัน · “" + LABEL.WAIT + "” ไม่แจ้ง และถ้าเงินว่างทีหลัง ตัวที่เงื่อนไขครบมาเกิน " + ST.ALERT_DAYS + " วันแล้วจะไม่แจ้งอีก (ยังอยู่ในกรอบสัญญาณซื้อขายตามปกติ) · ถือต่ำกว่า" + BAND + "เฉย ๆ โดยเงื่อนไขไม่ได้เพิ่งครบ ก็ไม่แจ้ง</li>" +
+    "<li><b>คริปโต (BTC · ETH):</b> เงื่อนไขชุดเดียวกับหุ้น บนราคาปิดรายวันของเหรียญ ซึ่งมีแท่งทุกวันรวมเสาร์–อาทิตย์ (ปิด 07:00 น. ตามเวลาไทย) — SMA 200 จึงเท่ากับราว 200 วัน และ ROC 63 วันราว 9 สัปดาห์ · สัญญาณอย่างเดียว ไม่คิดน้ำหนัก ไม่คิดเงิน และไม่ใช้เงินของหุ้น — ขนาดตัดสินเอง · SELL เมื่อ Close ≤ SMA 200 · REDUCE 50% เมื่อ EMA 12 ≤ EMA 26 แต่ Close ยังเหนือ SMA 200 · BUY เมื่อผ่านครบ 3 ข้อ · HOLD เมื่อ EMA 12 &gt; EMA 26 และ Close &gt; SMA 200 แต่ ROC 63 วัน ≤ 0 (ถือต่อได้ ยังไม่เข้าใหม่) · การ์ดบอกว่าแต่ละโซนแปลว่าอะไรทั้งกรณีถืออยู่และยังไม่ถือ · SELL · REDUCE 50% · BUY ขึ้นแจ้งเตือน " + ST.ALERT_DAYS + " วันแรกของสัญญาณ นับเป็นวันปฏิทิน (สัญญาณจากราคาปิดวันศุกร์ ขึ้นถึงราคาปิดวันอาทิตย์) · ไม่มีบันทึกว่าทำแล้ว / ไม่ทำ สำหรับคริปโต · พิมพ์ BTC หรือ ETH ในรายชื่อหุ้นไม่ได้</li>" +
     "<li><b>หุ้นที่ติดตาม:</b> ค่าเริ่มต้น 19 ตัวของ Model 7C — เพิ่ม (ticker หุ้นสหรัฐ สูงสุด " + S.MAX_TICKERS + " ตัว) หรือเลิกติดตามได้ที่ “" + EDITOR_NAME + "” · ตัวที่เพิ่มใหม่ยังไม่มีราคาจนกว่าจะกด " + SCAN_LABEL + " · หุ้นที่ถืออยู่ใน " + PM_NAME + " แต่เลิกติดตามแล้ว นับเป็นหุ้นนอก watchlist</li>" +
     "<li><b>จำนวนเงิน:</b> ทุกจำนวนเป็นเงินบาท — เมื่อดึงหุ้นที่ถือจากหน้านั้น จำนวนเงิน = มูลค่าพอร์ตหุ้นต่างประเทศในหน้า " + PM_NAME + " (ฐานเดียวกับที่ใช้คิดน้ำหนัก การ์ดหุ้นที่ถือแสดงยอดไว้) × น้ำหนัก · เมื่อกรอกเอง = เงินทุนทั้งพอร์ตที่กรอกเป็นบาท × น้ำหนัก · ราคาปิดเป็นดอลลาร์ จำนวนหุ้นจึงคิดด้วยอัตรา USD/THB ของธนาคารกลางยุโรป (ECB) ดึงวันละครั้ง — ถ้าดึงอัตราของวันนี้ไม่ได้ หน้าจะใช้อัตราล่าสุดที่เคยดึงได้และบอกวันที่ของอัตรานั้นไว้ · ถ้ายังไม่เคยดึงได้เลย จะแสดงจำนวนเงินโดยยังไม่มีจำนวนหุ้น</li>" +
     "<li><b>เกรดและ" + TARGET + ":</b> ค่าเริ่มต้น Grade A 15% · Grade B 8% · Grade C 5% ต่อตัว — ย้ายหุ้นข้ามเกรด เปลี่ยน" + TARGET + "หรือ" + BAND + " เพิ่มเกรด หรือเรียงลำดับใหม่ได้ที่ “" + EDITOR_NAME + "” · เงินที่เหลือทั้งหมดอยู่ใน Cash / SGOV</li>" +
@@ -879,10 +980,12 @@
   // (round six). Before there is a result to work them out from, the alerts kept show at once.
   function drawResults(root, res) {
     var el = root.querySelector("#sdtResults"), held, nowMs = Date.now();
-    if (state.error) el.innerHTML = errorHtml();
+    // 2026-12-18: the coins' card needs no holdings — under the error card, and while AI Portfolio Manager is read, too
+    var cx = state.restoring || (!state.loaded && !state.error) ? { html: "", live: [] } : cryptoNow(nowMs);
+    if (state.error) el.innerHTML = errorHtml() + cx.html;
     else if (state.restoring) el.innerHTML = restoringHtml();
     else if (!state.loaded) el.innerHTML = state.loading ? loadingHtml(false) : emptyHtml();
-    else if (pmWaiting()) el.innerHTML = loadingHtml(true);   // the closes are in; what is held is not known yet
+    else if (pmWaiting()) el.innerHTML = loadingHtml(true) + cx.html;   // the closes are in; what is held is not known yet
     else {
       held = heldNow();
       res = res || result(held);
@@ -891,7 +994,7 @@
       S.writeAlerts(live, state.scannedAt);   // refused when another tab already wrote them from a newer scan
       // 2026-12-18: a signal the user chose not to act on is no alert here either — nor the "latest signal" of the calm card
       live = live.filter(function (a) { return !S.isSkipped(a, sk); });
-      drawAlert(root, live, res.rows.filter(function (r) { return !isAside(r, sk); }));
+      drawAlert(root, live.concat(cx.live), res.rows.filter(function (r) { return !isAside(r, sk); }));
       // a ticker no longer watched is not reported as failed
       var watched = tickers(), failed = state.failed.filter(function (tk) { return watched.indexOf(tk) >= 0; });
       var fig = figuresOf(res, held.pm ? state.pm.view : null);
@@ -899,7 +1002,7 @@
       state.lastRes = res;   // the rows a signal tile's "บันทึกว่าทำแล้ว" fills the trades form from
       el.innerHTML = resultsHtml(res, { filter: state.filter, locked: locked(), failed: failed, cached: state.cached, pm: held.pm, outside: held.outside, fx: state.fx,
         noMoney: res.totals.capital == null ? (held.pm ? "pm" : "manual") : null, figures: fig, alerts: live, unscanned: unscannedNow(), log: !!trades,
-        skips: sk, unskipArmed: state.unskipArmed });
+        skips: sk, unskipArmed: state.unskipArmed, crypto: cx.html });
       wireResults(root);
       if (trades) trades.drawCard();   // new closes or a new rate move the open round trips (redrawn only when they changed)
       return;
@@ -1066,7 +1169,7 @@
       disarm();
       var got = TickerOps.add(state.cfg, newTk ? newTk.value : "", newGrade ? Number(newGrade.value) : null);
       if (!got.ok) {
-        tkSay((got.why === "already" ? got.ticker + " " : "") + ADD_HINT[got.why]);
+        tkSay((got.why === "already" || got.why === "crypto" ? got.ticker + " " : "") + ADD_HINT[got.why]);
         if (newTk && typeof newTk.focus === "function") newTk.focus();
         return;
       }
@@ -1262,7 +1365,12 @@
         state.scanAt = rec.scanAt; state.scannedAt = rec.scannedAt;
         S.saveScan(rec);
       }
+      // 2026-12-18: the coins come (or fail) on their own — with no stock price at all they are still kept, on the scan
+      // kept from before (system-trading-store.js keepCrypto), and shown under the error card
+      var kept = null;
+      if (rec.crypto) { state.crypto = rec.crypto; if (!rec.ok) kept = S.keepCrypto(rec.crypto); }
       drawScan(root);
+      return kept;
     });
     state.done = Promise.all([scan, reading, rate]);
     return state.done;
@@ -1290,7 +1398,7 @@
       state.restoring = false;
       if (rec) {
         state.series = rec.series; state.failed = rec.failed; state.cached = rec.cached; state.loaded = true;
-        state.scanAt = rec.scanAt; state.scannedAt = rec.scannedAt;
+        state.scanAt = rec.scanAt; state.scannedAt = rec.scannedAt; state.crypto = rec.crypto || null;
       }
       // the kept read stands in until this visit's answers (an answer that came first wins · a read that already
       // failed leaves its reason on the card)
@@ -1311,16 +1419,27 @@
   function onRevalued(root) { if (state.cfg && mounted(root) && pmSource()) readPm(root); }
   // another tab's scan wrote the alerts from a NEWER scan than the one on screen: take that scan up (it is kept) — so this
   // tab's next redraw neither shows yesterday's signals nor tries to write their alerts back
+  // 2026-12-18: the coins' part has its own scan (cryptoFrom) — /signals or another tab may fetch the coins alone
   function onStorage(root, e) {
     if (!e || e.key !== S.KEYS.alerts || !state.cfg || state.loading) return null;
-    var from = 0;
-    try { var raw = JSON.parse(e.newValue || "null"); from = raw && typeof raw.from === "number" ? raw.from : 0; } catch (err) { from = 0; }
-    if (!(from > (state.scannedAt || 0))) return null;
+    var from = 0, cfrom = 0;
+    try {
+      var raw = JSON.parse(e.newValue || "null");
+      from = raw && typeof raw.from === "number" ? raw.from : 0;
+      cfrom = raw && typeof raw.cryptoFrom === "number" ? raw.cryptoFrom : 0;
+    } catch (err) { from = 0; cfrom = 0; }
+    var stocks = from > (state.scannedAt || 0), coins = !!CX && cfrom > cryptoAt();
+    if (!stocks && !coins) return null;
     return S.loadScan().then(function (rec) {
-      if (!rec || !(rec.scannedAt > (state.scannedAt || 0)) || state.loading) return;
-      state.series = rec.series; state.failed = rec.failed; state.cached = rec.cached; state.loaded = true; state.error = false; state.restoring = false;
-      state.scanAt = rec.scanAt; state.scannedAt = rec.scannedAt;
-      drawScan(root);
+      if (!rec || state.loading) return;
+      var took = false;
+      if (stocks && rec.scannedAt > (state.scannedAt || 0)) {
+        state.series = rec.series; state.failed = rec.failed; state.cached = rec.cached; state.loaded = true; state.error = false; state.restoring = false;
+        state.scanAt = rec.scanAt; state.scannedAt = rec.scannedAt;
+        took = true;
+      }
+      if (CX && rec.crypto && rec.crypto.scannedAt > cryptoAt()) { state.crypto = rec.crypto; took = true; }
+      if (took) drawScan(root);
     });
   }
   function boot() { var root = document.getElementById("sdtRoot"); if (root) open(root); }

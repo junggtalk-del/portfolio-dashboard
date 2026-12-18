@@ -40,6 +40,7 @@
     var E = engine(), n = E && typeof E.alertDayOf === "function" ? E.alertDayOf(a, now) : null, total = E && E.ALERT_DAYS ? E.ALERT_DAYS : 3;
     return { n: n, total: total };
   }
+  function isCoin(a) { return !!a && a.cal === "7d"; }   // BTC / ETH (2026-12-18): calendar days, no grade
   function dots(n, total) { var s = ""; for (var i = 1; i <= total; i++) s += i <= n ? "●" : "○"; return s; }
   function sorted(items) {
     return items.map(function (a, i) { return { a: a, i: i }; }).sort(function (x, y) {
@@ -50,13 +51,14 @@
     var d = daysOf(a, now), kind = KIND_CLASS[a.kind] || "buy";
     var day = d.n == null ? "" : '<span class="hs-days" aria-label="วันที่ ' + d.n + " จาก " + d.total + '">' + dots(d.n, d.total) + "</span>" +
       '<span class="hs-day">วันที่ ' + d.n + "/" + d.total + "</span>";
-    var since = dayText(a.since);
+    var since = dayText(a.since), coin = isCoin(a);
+    // 2026-12-18: a coin (cal "7d") shows its name (BTC) and คริปโต where a stock shows its grade
     return '<li class="hs-item hs-k-' + kind + '"><span class="hs-badge">' + esc(LABEL[a.kind] || a.kind) + "</span>" +
-      '<b class="hs-tk">' + esc(a.ticker) + '</b> <span class="hs-grade">' + esc(a.grade) + "</span>" + day +
+      '<b class="hs-tk">' + esc(coin && a.label ? a.label : a.ticker) + "</b> " + (coin ? '<span class="hs-grade hs-coin">คริปโต</span>' : '<span class="hs-grade">' + esc(a.grade) + "</span>") + day +
       (since ? '<span class="hs-since">เริ่ม ' + esc(since) + "</span>" : "") +
       (a.unconfirmed ? '<span class="hs-unc">รอยืนยัน</span>' : "") + "</li>";
   }
-  // info = SystemTradingStore.alertsInfo(now): { items (live alerts), from (ms of the scan they came from), scanned }
+  // info = SystemTradingStore.alertsInfo(now): { items (live alerts), from (ms of the stocks' scan), scanned (stocks judged), cryptoFrom (ms of the coins') }
   function html(info, now) {
     info = info && typeof info === "object" ? info : { items: [], from: 0, scanned: false };
     var items = sorted(Array.isArray(info.items) ? info.items.filter(function (a) { return a && ORDER.indexOf(a.kind) >= 0; }) : []);
@@ -65,15 +67,19 @@
     var when = stampText(info.from);
     var head = '<div class="hs-head"><h2 class="hs-title" id="hsTitle">🚦 สัญญาณ System Daily Trading' + (items.length ? ' <span class="hs-count">' + items.length + " สัญญาณ</span>" : "") + "</h2>" +
       '<a class="hs-all" href="/system-daily-trading">ดูทั้งหมด →</a></div>' +
-      '<p class="hs-sub">Model 7C · แสดงสัญญาณใน 3 วันทำการแรก — ซื้อ / ขาย / REDUCE 50% / เติมกลับ</p>';
+      '<p class="hs-sub">Model 7C · แสดงสัญญาณใน 3 วันทำการแรก — ซื้อ / ขาย / REDUCE 50% / เติมกลับ' + (items.some(isCoin) ? " · คริปโต 3 วันแรก (นับทุกวัน)" : "") + "</p>";
     var body;
-    if (!info.scanned) {
+    // scanned = the STOCKS were judged here (alertsInfo.from is theirs alone) — a coins-only scan (/signals with the
+    // AI Portfolio Manager unreadable) lists its coin alerts but must not pass for "no new stock signal"
+    if (!info.scanned && !items.length) {
       body = '<p class="hs-empty">ยังไม่เคยสแกนในเบราว์เซอร์นี้ — กด Load Latest Data หรือเปิดหน้า <a href="/system-daily-trading">System Daily Trading</a></p>';
     } else if (!items.length) {
       body = '<p class="hs-empty">ไม่มีสัญญาณใหม่ใน 3 วันทำการ — ถือตามเดิม' + (when ? " · จากผลสแกน " + esc(when) : "") + "</p>";
     } else {
+      var coinWhen = items.some(isCoin) ? stampText(info.cryptoFrom) : "";
       body = '<ul class="hs-list">' + items.map(function (a) { return itemHtml(a, now); }).join("") + "</ul>" +
-        '<p class="hs-foot">' + (when ? "จากผลสแกน " + esc(when) + " · " : "") + "ราคาปิดของแท่งที่ปิดตลาดแล้ว · ไม่ใช่คำแนะนำการลงทุน</p>";
+        '<p class="hs-foot">' + (!info.scanned ? "หุ้นยังไม่เคยสแกนในเบราว์เซอร์นี้ · " : when ? "จากผลสแกน " + esc(when) + " · " : "") +
+        (coinWhen ? "คริปโต " + esc(coinWhen) + " · " : "") + "ราคาปิดของแท่งที่ปิดตลาดแล้ว · ไม่ใช่คำแนะนำการลงทุน</p>";
     }
     return '<section class="hs-card gc-card ' + tone + ' mc-fade" aria-labelledby="hsTitle">' + head + body + "</section>";
   }

@@ -158,6 +158,32 @@
 .sdt-sig-cap { margin: 0; font-size: 12px; line-height: 1.6; color: var(--gc-ink-3); }
 @media (max-width: 480px) { .sdt-signals { padding: 16px 14px 16px; } .sdt-sig-h { font-size: 18px; } .sdt-sig-tk { font-size: 24px; } }
 
+/* ---- crypto (2026-12-18): BTC + ETH, Model 7C, signal only — a card right under the signals block. One tile per coin,
+   side by side (stacked on a phone), wearing its zone's colour like a signal item (SELL red · REDUCE 50% orange · BUY
+   green · HOLD blue · not judged grey) — the zone is always said in words too. No money in it. */
+.sdt-crypto { display: grid; gap: 10px; padding: 18px 20px 20px; }
+.sdt-cx-h { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.01em; color: var(--gc-ink); }
+.sdt-cx-sub { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--gc-ink-2); }
+.sdt-cx-empty p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--gc-ink-2); }
+.sdt-cx-empty .sdt-retry { justify-self: start; }
+.sdt-cx-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 10px 12px; align-items: start; }
+.sdt-cx { display: grid; gap: 6px; padding: 12px 14px 13px 18px; border-radius: 16px; background: var(--sdt-chip); border: 1px solid var(--sdt-chip-line); box-shadow: inset 5px 0 0 var(--sdt-watch); min-width: 0; }
+.sdt-cx-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.sdt-cx-tk { font-size: 26px; font-weight: 800; line-height: 1.1; letter-spacing: -0.02em; color: var(--gc-ink); }
+.sdt-cx-px { font-size: 15px; font-weight: 700; color: var(--gc-ink); font-variant-numeric: tabular-nums; }
+.sdt-cx .sdt-badge { padding: 4px 12px; font-size: 12.5px; }
+.sdt-cx-new { padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: var(--sdt-alert); color: #fff; }
+.sdt-cx-do { display: grid; gap: 2px; font-size: 14.5px; line-height: 1.5; color: var(--gc-ink); }
+.sdt-cx-do b { font-weight: 800; }
+.sdt-cx-why, .sdt-cx-num { font-size: 12.5px; line-height: 1.5; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }
+.sdt-cx-stale { font-size: 12.5px; line-height: 1.5; font-weight: 600; color: var(--sdt-warn); }
+.sdt-cx-sell { background: var(--sdt-sell-bg); border-color: rgba(255, 92, 122, 0.45); box-shadow: inset 5px 0 0 var(--sdt-sell); }
+.sdt-cx-reduce { background: var(--sdt-reduce-bg); border-color: rgba(251, 146, 60, 0.45); box-shadow: inset 5px 0 0 var(--sdt-reduce); }
+.sdt-cx-buy { background: var(--sdt-buy-bg); border-color: rgba(52, 211, 153, 0.45); box-shadow: inset 5px 0 0 var(--sdt-buy); }
+.sdt-cx-hold { background: var(--sdt-hold-bg); border-color: rgba(96, 165, 250, 0.45); box-shadow: inset 5px 0 0 var(--sdt-hold); }
+.sdt-cx-foot { margin: 0; }
+@media (max-width: 480px) { .sdt-crypto { padding: 16px 14px 16px; } .sdt-cx-h { font-size: 18px; } .sdt-cx-tk { font-size: 24px; } }
+
 /* ---- summary cards */
 .sdt-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; margin: 0 0 14px; }
 .sdt-sum { gap: 4px; padding: 14px 16px; }

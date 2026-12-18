@@ -119,6 +119,24 @@ t("only buys → the calm green card (gc-calm)", /class="hs-card gc-card gc-calm
 var evil = A.C.html({ items: [alert({ ticker: "<img src=x>", kind: "SELL", grade: "<b>", since: "<s>" })], from: NOW, scanned: true }, NOW);
 t("what comes out of localStorage is escaped", evil.indexOf("<img") < 0 && evil.indexOf("&lt;img") >= 0 && evil.indexOf("<b>") < 0, evil);
 
+// ---- 2026-12-18 · BTC + ETH: a coin's alert (cal "7d" — calendar days, no grade) ----
+var FRI_SELL = { ticker: "BTC-USD", kind: "SELL", label: "BTC", since: "2026-12-18", last: "2026-12-18", bars: 1, expiresAt: D("2026-12-22T00:00:00Z"), cal: "7d" };
+var coinAt = function (when) { return A.C.html({ items: [FRI_SELL], from: D("2026-12-19T00:10:00Z"), scanned: true }, D(when)); };
+var cSun = coinAt("2026-12-20T03:00:00Z");
+t("a coin's alert: its name (BTC, not BTC-USD) · คริปโต where a stock says its grade · red (a SELL)",
+  />BTC</.test(cSun) && cSun.indexOf("BTC-USD") < 0 && /BTC<\/b>\s*<span class="hs-grade hs-coin">คริปโต</.test(cSun) && /class="hs-card gc-card gc-danger/.test(cSun) && cSun.indexOf("฿") < 0, cSun);
+t("…its days are calendar days: Friday's SELL is on day 2 on Sunday, day 3 on Monday", /วันที่ 2\/3/.test(cSun) && /วันที่ 3\/3/.test(coinAt("2026-12-21T03:00:00Z")), cSun);
+t("…the line under the heading says the coins count every day", /คริปโต 3 วันแรก \(นับทุกวัน\)/.test(cSun) && !/คริปโต 3 วันแรก/.test(buys), cSun);
+// final review I1: the coins scanned, the stocks never judged here (AI Portfolio Manager unreadable on /signals) — the card
+// lists the coin and says the stocks were never scanned; with no coin alert either, it is the never-scanned card
+var onlyCoin = A.C.html({ items: [FRI_SELL], from: 0, scanned: false, cryptoFrom: D("2026-12-19T00:10:00Z") }, D("2026-12-20T03:00:00Z"));
+t("only the coins scanned, BTC SELL live: the coin is listed · the stocks are said never scanned (no 'no new signal', no stocks' scan time)",
+  />BTC</.test(onlyCoin) && /หุ้นยังไม่เคยสแกนในเบราว์เซอร์นี้/.test(onlyCoin) && !/ไม่มีสัญญาณใหม่/.test(onlyCoin), onlyCoin);
+var coinsQuiet = A.C.html({ items: [], from: 0, scanned: false, cryptoFrom: D("2026-12-19T00:10:00Z") }, D("2026-12-20T03:00:00Z"));
+t("…no coin alert either → the never-scanned card (not ไม่มีสัญญาณใหม่)", /ยังไม่เคยสแกน/.test(coinsQuiet) && !/ไม่มีสัญญาณใหม่/.test(coinsQuiet), coinsQuiet);
+var mixed = A.C.html({ items: [FRI_SELL], from: D("2026-12-15T00:12:00Z"), scanned: true, cryptoFrom: D("2026-12-19T00:10:00Z") }, D("2026-12-20T03:00:00Z"));
+t("…stocks judged 15 ธ.ค., coins 19 ธ.ค.: the stocks' scan time stays theirs · the coins' named apart", /จากผลสแกน 15 ธ\.ค\./.test(mixed) && /คริปโต 19 ธ\.ค\./.test(mixed), mixed);
+
 // ---- staying first in #mcRoot ----
 A.ctx.HomeSdtCard.render();
 t("drawing again does not add a second card", A.mc.children.filter(function (c) { return c.id === "hsRoot"; }).length === 1);

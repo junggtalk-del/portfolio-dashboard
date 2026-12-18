@@ -1,0 +1,115 @@
+(function (root) {
+  "use strict";
+  // ============================================================
+  // System Daily Trading — Model 7C signals for BTC and ETH, signal only (2026-12-18)
+  // spec: docs/superpowers/specs/2026-12-18-sdt-crypto-signals-design.md
+  //
+  // The user: "ต้องการให้มีสัญญาณ model7C กับ BTCUSD กับ ETHUSD ด้วย แต่เนื่องจากไม่ใช่หุ้น จะทำได้อย่างไรบ้าง" — picked:
+  //   · สัญญาณอย่างเดียว: the zone and its alert, no %, no money, no size, nothing taken from the stocks' cash
+  //   · ทุกวัน 7 วัน: the coin's own daily bars (a UTC day, weekends included) — one bar = one day, so SMA 200 ≈ 200 days
+  //     and ROC 63 ≈ 9 weeks · an alert's three days are calendar days
+  // The rules are Model 7C's, unchanged (system-trading-engine.js — the same cleanSeries, the same EMA / SMA arrays):
+  //   SELL    Close <= SMA 200                                  held: sell it all · not held: wait
+  //   REDUCE  EMA 12 <= EMA 26, Close > SMA 200                 held: cut to half · not held: wait
+  //   BUY     EMA 12 > EMA 26, Close > SMA 200, ROC 63 > 0      not held: buy · cut before: top back up · held: keep
+  //   HOLD    EMA 12 > EMA 26, Close > SMA 200, ROC 63 <= 0     keep · no new entry — never an alert
+  //   null    no SMA 200 yet (< 200 bars) / no data             signals not complete
+  // There is no holding here, so the zone says what the rules say for every case and the user picks theirs.
+  // since = the first bar of the zone's unbroken run · day = calendar days from since to the close, inclusive (a bar
+  // Yahoo left out does not shift it) · an alert runs days 1–3 and ends when day 4's close is final (00:00 UTC four days
+  // after since) — as a stock's, on calendar days. Its record carries cal "7d" (the engine's alertDayOf counts calendar
+  // days for it) and no grade, weight or money.
+  // Pure: no DOM, no network, no storage. Browser: window.SystemTradingCrypto · Node: module.exports. ES5 only.
+  // Needs: technical-indicators.js (AITechnicalIndicators) · system-trading-engine.js (SystemTrading).
+  // ============================================================
+
+  var VERSION = "sdtc-1";
+  var COINS = [{ ticker: "BTC-USD", label: "BTC" }, { ticker: "ETH-USD", label: "ETH" }];
+  // what a coin may be typed as — none of these is a stock of the watchlist (system-trading-store.js turns them away)
+  var ALIASES = ["BTC-USD", "ETH-USD", "BTCUSD", "ETHUSD", "BTC", "ETH"];
+  var CAL = "7d";
+  var ALERT_DAYS = 3;
+  var DAY_MS = 86400000;
+
+  function isObj(v) { return !!v && typeof v === "object"; }
+  function engine() {
+    var e = root && root.SystemTrading;
+    if (!e && typeof require === "function") { try { e = require("./system-trading-engine.js"); } catch (err) { e = null; } }
+    if (!e) throw new Error("SystemTrading missing — load system-trading-engine.js before system-trading-crypto.js");
+    return e;
+  }
+  function indicators() {
+    var t = root && root.AITechnicalIndicators;
+    if (!t && typeof require === "function") { try { t = require("./technical-indicators.js"); } catch (err) { t = null; } }
+    if (!t) throw new Error("AITechnicalIndicators missing — load technical-indicators.js before system-trading-crypto.js");
+    return t;
+  }
+  function time(v) { return typeof v === "number" && isFinite(v) ? v : null; }
+  function dayMs(d) { return Date.parse(d + "T00:00:00Z"); }
+  function isoDay(ms) { return new Date(ms).toISOString().slice(0, 10); }
+  function isCrypto(v) { return typeof v === "string" && ALIASES.indexOf(v.replace(/^\s+|\s+$/g, "").toUpperCase()) >= 0; }
+
+  // one coin's closes ([[date, close]] oldest first, final bars only) → its row
+  function rowOf(coin, series, at) {
+    var r = { ticker: coin.ticker, label: coin.label, date: null, close: null, bars: series.length, ema12: null, ema26: null, sma200: null, roc63: null, vsSma200Pct: null,
+      conds: { ema: null, sma: null, roc: null }, zone: null, since: null, runBars: null, day: null, expected: isoDay(Math.floor(at / DAY_MS) * DAY_MS - DAY_MS), stale: false, note: null };
+    if (!series.length) { r.note = "no-data"; return r; }
+    var T = indicators(), closes = series.map(function (p) { return p[1]; }), n = closes.length;
+    var e12 = T.calculateEMA(closes, 12), e26 = T.calculateEMA(closes, 26), s200 = T.calculateSMA(closes, 200);
+    function at_(arr, i) { var v = arr[i]; return typeof v === "number" && isFinite(v) ? v : null; }
+    // the zone on bar i — the engine's three tests (indicatorsOf), and the fourth this card shows
+    function zoneAt(i) {
+      var a = at_(e12, i), b = at_(e26, i), s = at_(s200, i);
+      if (s == null || a == null || b == null) return null;
+      if (closes[i] <= s) return "SELL";
+      if (a <= b) return "REDUCE";
+      return i >= 63 && closes[i] / closes[i - 63] > 1 ? "BUY" : "HOLD";
+    }
+    r.date = series[n - 1][0]; r.close = closes[n - 1];
+    r.ema12 = at_(e12, n - 1); r.ema26 = at_(e26, n - 1); r.sma200 = at_(s200, n - 1);
+    r.roc63 = n > 63 ? (closes[n - 1] / closes[n - 64] - 1) * 100 : null;
+    r.vsSma200Pct = r.sma200 != null ? (r.close / r.sma200 - 1) * 100 : null;
+    r.conds = { ema: r.ema12 != null && r.ema26 != null ? r.ema12 > r.ema26 : null, sma: r.sma200 != null ? r.close > r.sma200 : null, roc: r.roc63 != null ? r.roc63 > 0 : null };
+    r.stale = r.date < r.expected;
+    r.zone = zoneAt(n - 1);
+    if (r.zone == null) { r.note = r.sma200 == null ? "no-sma200" : "no-data"; return r; }
+    var count = 0;
+    for (var i = n - 1; i >= 0 && zoneAt(i) === r.zone; i--) count++;
+    r.runBars = count;
+    r.since = series[n - count][0];
+    r.day = Math.round((dayMs(r.date) - dayMs(r.since)) / DAY_MS) + 1;
+    return r;
+  }
+
+  // { series: { "BTC-USD": bars, "ETH-USD": bars }, ats?: { ticker: ms the server fetched it }, now? } →
+  // { asOf, rows: [BTC row, ETH row] } · each bar counts once it is final at its own fetch time (else `now`)
+  function scan(input) {
+    input = isObj(input) ? input : {};
+    var series = isObj(input.series) ? input.series : {}, ats = isObj(input.ats) ? input.ats : {};
+    var now = time(input.now) != null ? input.now : Date.now(), E = engine(), asOf = null;
+    var rows = COINS.map(function (coin) {
+      var at = time(ats[coin.ticker]) != null ? ats[coin.ticker] : now;
+      var row = rowOf(coin, E.cleanSeries(series[coin.ticker], at), at);
+      if (row.date && (asOf == null || row.date > asOf)) asOf = row.date;
+      return row;
+    });
+    return { asOf: asOf, rows: rows };
+  }
+
+  // the signals in their first ALERT_DAYS days → [{ ticker, kind, label, since, last, bars, expiresAt, cal }]
+  //   kind = SELL · REDUCE · BUY (the zone) · bars = the day (by date) · expiresAt = day 4's close final
+  function alertsOf(res) {
+    var out = [];
+    (isObj(res) && Array.isArray(res.rows) ? res.rows : []).forEach(function (r) {
+      if (!isObj(r) || (r.zone !== "SELL" && r.zone !== "REDUCE" && r.zone !== "BUY")) return;
+      if (typeof r.day !== "number" || r.day < 1 || r.day > ALERT_DAYS || typeof r.since !== "string" || !isFinite(dayMs(r.since)) || typeof r.date !== "string") return;
+      out.push({ ticker: r.ticker, kind: r.zone, label: r.label, since: r.since, last: r.date, bars: r.day, expiresAt: dayMs(r.since) + (ALERT_DAYS + 1) * DAY_MS, cal: CAL });
+    });
+    return out;
+  }
+
+  var SystemTradingCrypto = { VERSION: VERSION, COINS: COINS, TICKERS: COINS.map(function (c) { return c.ticker; }), ALIASES: ALIASES, CAL: CAL, ALERT_DAYS: ALERT_DAYS,
+    isCrypto: isCrypto, scan: scan, alertsOf: alertsOf };
+  if (typeof window !== "undefined") window.SystemTradingCrypto = SystemTradingCrypto;
+  if (typeof module !== "undefined" && module.exports) module.exports = SystemTradingCrypto;
+})(typeof window !== "undefined" ? window : this);

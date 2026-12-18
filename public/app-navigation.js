@@ -575,12 +575,15 @@
   const SDT_PATH = "/system-daily-trading";
   const SDT_ALERTS_KEY = "sdtAlerts_v1";
   const SDT_ALERT_KINDS = ["SELL", "REDUCE", "BUY", "TOPUP"];
+  //  · 2026-12-18 · BTC + ETH: system-trading-crypto.js rides along — the background scan fetches the two coins too, and
+  //    their alerts (cal "7d": calendar days, no grade) are counted here like a stock's.
   const SDT_SCRIPTS = [
     ["AITechnicalIndicators", "/technical-indicators.js?v=20260617-action-priority"],
-    ["SystemTrading", "/system-trading-engine.js?v=20261218-r9-sdt-7"],
+    ["SystemTrading", "/system-trading-engine.js?v=20261218-r10-sdt-7"],
+    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20261218-r10-sdt-7"],
     ["ForeignSleeve", "/foreign-sleeve.js?v=20261109-fs-4"],
-    ["SystemTradingPM", "/system-trading-pm.js?v=20261218-r9-sdt-7"],
-    ["SystemTradingStore", "/system-trading-store.js?v=20261218-r9-sdt-7"]
+    ["SystemTradingPM", "/system-trading-pm.js?v=20261218-r10-sdt-7"],
+    ["SystemTradingStore", "/system-trading-store.js?v=20261218-r10-sdt-7"]
   ];
   //  · 2026-12-18 · บันทึกว่าไม่ทำ: a signal the user chose not to act on (sdtSkips_v1 — the same stock · kind · run as
   //    the alert) is not counted. The alert itself is kept as found. The same run = the same first day, or a first day no
@@ -598,7 +601,8 @@
     const items = raw && Array.isArray(raw.items) ? raw.items : [];
     const skips = sdtSkipsNow();
     const ymd = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
-    const covers = (s, a) => s.ticker === a.ticker && s.kind === a.kind &&
+    // a coin's alert (cal "7d") is never set aside: there is no บันทึกว่าไม่ทำ for a coin
+    const covers = (s, a) => a.cal !== "7d" && s.ticker === a.ticker && s.kind === a.kind &&
       (s.since === a.since || (ymd(s.date) && ymd(a.last) && ymd(a.since) && a.last >= s.date && a.since <= s.date));
     return items.filter((a) => !!a && typeof a === "object" && SDT_ALERT_KINDS.indexOf(a.kind) >= 0 && typeof a.expiresAt === "number" && a.expiresAt > now &&
       !skips.some((s) => covers(s, a)));

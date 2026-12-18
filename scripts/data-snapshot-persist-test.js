@@ -317,7 +317,7 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   var NAVSRC = read("app-navigation.js");
   function sdtScripts(win) { return win.document.head.children.filter(function (c) { return c.tagName === "SCRIPT" && /\/(technical-indicators|system-trading-[a-z]+|foreign-sleeve)\.js\?/.test(c.src || ""); }).map(function (c) { return c.src; }); }
   var heads = sdtScripts(n9.win);
-  t("…and on that event the menu starts fetching System Daily Trading's scripts — the first of five, in order (each waits for the one before)",
+  t("…and on that event the menu starts fetching System Daily Trading's scripts — the first of six (2026-12-18: + system-trading-crypto.js), in order (each waits for the one before)",
     heads.length === 1 && /^\/technical-indicators\.js\?v=/.test(heads[0]) && /\["SystemTradingStore", "\/system-trading-store\.js\?v=[\w-]+"\]/.test(NAVSRC), heads);
   // independent review, round six: the background scan dies with its page when the user clicks on before it finishes —
   // the mark is what is left of the request (System Daily Trading scans on opening when its kept scan is older)
@@ -325,7 +325,7 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   t("…and at once, before any of those scripts has loaded, it marks the scan as asked for (sdtScanDue_v1 { at: now })",
     !!due9 && typeof due9.at === "number" && Math.abs(due9.at - Date.now()) < 60000, due9);
   var n9b = bootNav(), ran = 0;
-  ["AITechnicalIndicators", "SystemTrading", "ForeignSleeve", "SystemTradingPM"].forEach(function (g) { n9b.win[g] = {}; });
+  ["AITechnicalIndicators", "SystemTrading", "SystemTradingCrypto", "ForeignSleeve", "SystemTradingPM"].forEach(function (g) { n9b.win[g] = {}; });   // 2026-12-18: + the coins (system-trading-crypto.js)
   n9b.win.SystemTradingStore = { onDataLoaded: function () { ran++; return Promise.resolve("scanned"); } };
   n9b.win.dispatchEvent(new CustomEventShim("portfolio-data-loaded"));
   n9b.win.dispatchEvent(new CustomEventShim("portfolio-data-loaded"));   // a second one while the first runs: joined
@@ -370,6 +370,14 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [{ id: "e_w", ticker: "META", kind: "SELL", since: "2026-12-10", date: "2026-12-16", close: 1, at: "2026-12-17", why: "", pending: false }] }));
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed", { detail: { skips: true } }));
   t("…a skip made on a close the alert has not reached (12-16 > its last 12-14) → only the same first day would do: counted, 2", badge.textContent === "2", badge.textContent);
+  // 2026-12-18 · BTC + ETH: a coin's alert (cal "7d", no grade) counts like a stock's — and is never set aside by a skip
+  // (the full page has no บันทึกว่าไม่ทำ for a coin: a skip naming one can only be stray)
+  var CB = { ticker: "BTC-USD", kind: "SELL", label: "BTC", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 864e5, cal: "7d" };
+  n10.ls.setItem("sdtAlerts_v1", JSON.stringify({ v: 1, items: [A2, CB], from: 1, cryptoFrom: 2 }));
+  n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [{ id: "e_c", ticker: "BTC-USD", kind: "SELL", since: "2026-12-14", date: "2026-12-14", close: 1, at: "2026-12-15", why: "", pending: false }] }));
+  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
+  t("a coin's alert (BTC SELL · cal 7d) is counted beside the stock's: 2 — a skip naming the coin does not set it aside", badge.textContent === "2" && link.getAttribute("title").indexOf("฿") < 0, badge.textContent);
+  n10.ls.setItem("sdtAlerts_v1", alertsJson([A1, A2]));
   n10.ls.setItem("sdtSkips_v1", "{oops");
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
   t("…a broken skips text → every alert counted, no throw", badge.textContent === "2", badge.textContent);

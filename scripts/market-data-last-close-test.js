@@ -174,8 +174,67 @@ t("bar opening 14 Dec 23:00 UTC is 15 Dec in Sydney · the quote of 15 Dec 05:10
 var sydOpen = I.barsFromYahooChart(sydney({ start: "2026-12-14T23:00:00Z", end: "2026-12-15T05:00:00Z" }, "2026-12-15T04:00:00Z"));
 t("…the same session an hour before its end → not filled", sydOpen.length === 1 && last(sydOpen).date === "2026-12-14", sydOpen);
 
+console.log("== a 24-hour market: an empty close is the next day's open (2026-12-18) ==");
+// Yahoo answered BTC-USD / ETH-USD on 2026-12-18 with the 17 Dec bar's close null. A market that trades around the
+// clock opens day D+1 at day D's close (one year of BTC/ETH: the two differ by at most 0.04%), so the next bar's open
+// IS that close. Real numbers: BTC 17 Dec open 43,981.74 · high 46,411.39 · low 43,844.64 · 18 Dec open 44,769.47.
+function crypto(o) {
+  o = o || {};
+  var ts = o.ts || ["2026-12-16T00:00:00Z", "2026-12-17T00:00:00Z", "2026-12-18T00:00:00Z"];
+  var q = { open: [44234.39, 43981.74, 44769.47], high: [45168.18, 46411.39, 45415.12], low: [42477.93, 43844.64, 44324.97], close: [43988.54, null, 44700.57], volume: [3, 2, 1] };
+  Object.keys(o.q || {}).forEach(function (k) { q[k] = o.q[k]; });
+  return { meta: { gmtoffset: 0, regularMarketPrice: 44700.57, regularMarketTime: T("2026-12-18T04:40:00Z"),
+      currentTradingPeriod: { regular: { start: T("2026-12-18T00:00:00Z"), end: T("2026-12-18T23:59:00Z") } } },
+    timestamp: ts.slice(0, q.open.length).map(T), indicators: { quote: [q] } };
+}
+var cFill = I.barsFromYahooChart(crypto());
+t("BTC 17 Dec's empty close → 18 Dec's open 44,769.47 (all three days kept)", cFill.length === 3 && cFill[1].date === "2026-12-17" && cFill[1].close === 44769.47, cFill);
+var cGap = I.barsFromYahooChart(crypto({ ts: ["2026-12-16T00:00:00Z", "2026-12-17T00:00:00Z", "2026-12-19T00:00:00Z"] }));
+t("…the next bar is not exactly one day on (19 Dec) → 17 Dec stays out", JSON.stringify(dates(cGap)) === JSON.stringify(["2026-12-16", "2026-12-19"]), cGap);
+var cNoOpen = I.barsFromYahooChart(crypto({ q: { open: [44234.39, 43981.74, null] } }));
+t("…the next bar has no open → 17 Dec stays out", JSON.stringify(dates(cNoOpen)) === JSON.stringify(["2026-12-16"]), cNoOpen);
+var cLast = I.barsFromYahooChart(crypto({ q: { open: [44234.39, 43981.74], high: [45168.18, 46411.39], low: [42477.93, 43844.64], close: [43988.54, null], volume: [3, 2] } }));
+t("…no next bar yet (07:00 Thai: 18 Dec not in the answer) → 17 Dec stays out", JSON.stringify(dates(cLast)) === JSON.stringify(["2026-12-16"]), cLast);
+var cFar = I.barsFromYahooChart(crypto({ q: { open: [44234.39, 43981.74, 48800] } }));   // 46,411.39 × 1.05 = 48,731.96
+t("…a next open more than 5% beyond 17 Dec's range (48,800) is not its close → stays out", JSON.stringify(dates(cFar)) === JSON.stringify(["2026-12-16", "2026-12-18"]), cFar);
+var cBad = ["abc", 0, -5].map(function (v) { return I.barsFromYahooChart(crypto({ q: { open: [44234.39, 43981.74, v] } })); });
+t("…a next open that is text / 0 / negative → 17 Dec stays out (never a close of 0)", cBad.every(function (b) { return b.every(function (r) { return r.date !== "2026-12-17"; }); }), cBad);
+var stockHole = I.barsFromYahooChart(chart({ close: [687.34, null, 661.5] }));
+t("a New York session is not a 24-hour market: 14 Dec's empty close is never 15 Dec's open (673.6)", JSON.stringify(dates(stockHole)) === JSON.stringify(["2026-12-11", "2026-12-15"]), stockHole);
+
+console.log("== a 24-hour market: the cache must not stand in for a day the live answer held back ==");
+t("provider exposes __internals.heldBackDays(result) and __internals.mergeLive(cached, bars, heldBack)", typeof I.heldBackDays === "function" && typeof I.mergeLive === "function");
+if (typeof I.heldBackDays === "function" && typeof I.mergeLive === "function") {
+  t("heldBackDays: 17 Dec came back empty with nothing to fill it → [\"2026-12-17\"]", JSON.stringify(I.heldBackDays(crypto({ q: { open: [44234.39, 43981.74], high: [45168.18, 46411.39], low: [42477.93, 43844.64], close: [43988.54, null], volume: [3, 2] } }))) === JSON.stringify(["2026-12-17"]));
+  t("heldBackDays: filled from the next open → []", JSON.stringify(I.heldBackDays(crypto())) === "[]");
+  t("heldBackDays: a New York session's empty close is not held back (stocks unchanged) → []", JSON.stringify(I.heldBackDays(chart({ close: [687.34, null, 661.5] }))) === "[]");
+  t("heldBackDays: nothing to read → [] (no throw)", (function () { try { return I.heldBackDays(undefined).length === 0 && I.heldBackDays({}).length === 0; } catch (e) { return false; } })());
+  // what Yahoo really sent 2026-12-18 06:30 UTC: the WHOLE 17 Dec bar empty (open / high / low / close all null) with
+  // 18 Dec behind it. No range to check the next open against → no close is made up, and the day is held back.
+  var allNull = crypto({ q: { open: [44234.39, null, 44769.47], high: [45168.18, null, 45415.12], low: [42477.93, null, 44324.97], close: [43988.54, null, 44920.39] } });
+  t("heldBackDays: the whole 17 Dec bar empty (as Yahoo sent it) → [\"2026-12-17\"]", JSON.stringify(I.heldBackDays(allNull)) === JSON.stringify(["2026-12-17"]), I.heldBackDays(allNull));
+  var allNullBars = I.barsFromYahooChart(allNull);
+  t("…and no 17 Dec bar is invented (16 + 18 Dec only)", JSON.stringify(dates(allNullBars)) === JSON.stringify(["2026-12-16", "2026-12-18"]), allNullBars);
+  var stockEmpty = chart({ close: [687.34, null, 661.5] });
+  ["open", "high", "low"].forEach(function (k) { stockEmpty.indicators.quote[0][k][1] = null; });
+  t("heldBackDays: a New York session's wholly empty day is not held back (stocks unchanged) → []", JSON.stringify(I.heldBackDays(stockEmpty)) === "[]" && JSON.stringify(dates(I.barsFromYahooChart(stockEmpty))) === JSON.stringify(["2026-12-11", "2026-12-15"]), I.heldBackDays(stockEmpty));
+  // the server cache as found 2026-12-18: 17 Dec saved mid-day (close 45,753.87 — 2.2% off the real close)
+  var cachedBtc = [{ date: "2026-12-15", open: 45696.64, high: 46000, low: 44000, close: 44234.39, volume: 1 }, { date: "2026-12-17", open: 43981.74, high: 46411.39, low: 43844.64, close: 45753.87, volume: 1 }];
+  var liveBtc = I.barsFromYahooChart(crypto({ q: { open: [44234.39, 43981.74], high: [45168.18, 46411.39], low: [42477.93, 43844.64], close: [43988.54, null], volume: [3, 2] } }));
+  var m = I.mergeLive(cachedBtc, liveBtc, ["2026-12-17"]);
+  t("mergeLive: the cache's mid-day 17 Dec (45,753.87) does not fill the day the live answer held back · 15 Dec from the cache stays", JSON.stringify(dates(m)) === JSON.stringify(["2026-12-15", "2026-12-16"]), m);
+  var m2 = I.mergeLive(cachedBtc, cFill, []);
+  var m2d17 = m2.filter(function (r) { return r.date === "2026-12-17"; });
+  t("mergeLive: once filled, the live 17 Dec (44,769.47) replaces the cache's (15 Dec cache + 16–18 Dec live = 4 days)", m2.length === 4 && m2d17.length === 1 && m2d17[0].close === 44769.47, m2);
+  t("mergeLive: heldBack missing / not a list → the plain merge", I.mergeLive(cachedBtc, liveBtc).length === 3 && I.mergeLive(cachedBtc, liveBtc, "2026-12-17").length === 3);
+}
+
 console.log("== through the fetcher and into the cache merge ==");
 (async function () {
+  httpAnswer = { chart: { result: [crypto({ q: { open: [44234.39, 43981.74], high: [45168.18, 46411.39], low: [42477.93, 43844.64], close: [43988.54, null], volume: [3, 2] } })] } };
+  var gotBtc = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-18");
+  t("fetchYahooBars carries heldBack for a 24-hour market (17 Dec)", JSON.stringify(gotBtc.heldBack) === JSON.stringify(["2026-12-17"]) && gotBtc.bars.length === 1, gotBtc);
+  httpCalls = [];
   httpAnswer = { chart: { result: [chart()] } };
   var got = await I.fetchYahooBars("META", "2026-12-01", "2026-12-16");
   t("fetchYahooBars returns the filled 15 Dec bar and stamps when it fetched", got.bars.length === 3 && last(got.bars).date === "2026-12-15" && last(got.bars).close === 657.72 && typeof got.fetchedAt === "string" && isFinite(Date.parse(got.fetchedAt)), got);

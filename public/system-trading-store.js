@@ -24,6 +24,13 @@
   //   localStorage sdtRemoteConfig_v1  (the phone page /signals only) the settings copy last read from the server:
   //                              { config, savedAt, at } — never the browser's own settings (round eight)
   //
+  // 2026-12-18 · BTC + ETH, signal only (spec 2026-12-18-sdt-crypto-signals-design.md · system-trading-crypto.js): the
+  // coins are never a row of the stock list (cleanTickers / TickerOps turn them away). Every scan fetches them too, as a
+  // part of its own — sdt_scan_v1.crypto { v, series, ats (the server's fetch time per coin), failed, cached, scannedAt } —
+  // a coin that brings nothing keeps what was fetched before. Their alerts are a part of sdtAlerts_v1 of their own (cal
+  // "7d", cryptoFrom = the part's scannedAt): writeAlerts(stockItems | null, from, { items, from }?) — a writer that
+  // says nothing of a part keeps it. cryptoNeedsScan: a 24-hour market has a new close every day.
+  //
   // Round eight (2026-12-17 · spec 2026-12-17-sdt-signals-home-mobile-design.md): the phone page /signals scans with the
   // computer's settings. saveConfig stamps savedAt; publishConfig sends copyOf(cfg) — no capitalThb — to
   // /api/portfolio?doc=sdt when the server has none, or this browser's savedAt is newer and the settings differ (a
@@ -63,6 +70,10 @@
   function local() { try { return root.localStorage || null; } catch (e) { return null; } }
   function readStore(k) { try { return JSON.parse(root.localStorage.getItem(k) || "null"); } catch (e) { return null; } }
   function defaultTickers() { return engine().WATCHLIST.map(function (w) { return w.ticker; }); }
+  // what a coin may be typed as (= SystemTradingCrypto.ALIASES — known here too, for a page that has not loaded that module)
+  var COIN_ALIASES = ["BTC-USD", "ETH-USD", "BTCUSD", "ETHUSD", "BTC", "ETH"];
+  function cryptoMod() { var c = root && root.SystemTradingCrypto; return c && typeof c.scan === "function" ? c : null; }
+  function isCoin(tk) { var c = cryptoMod(); return c ? c.isCrypto(tk) : COIN_ALIASES.indexOf(String(tk)) >= 0; }
   function cashLike() { var p = root && root.SystemTradingPM; return p && Array.isArray(p.CASH_LIKE) ? p.CASH_LIKE : ["SGOV"]; }
 
   // ---------------------------------------------------------------- config (moved from the page in round six)
@@ -115,12 +126,13 @@
   }
   function defaultGrades() { return engine().DEFAULT_GRADES.map(function (g) { return { name: g.name, cap: g.cap, min: g.min, max: g.max }; }); }
   function defaultGradeOf() { var m = {}; engine().WATCHLIST.forEach(function (w) { m[w.ticker] = w.grade; }); return m; }
-  // the tickers watched as stored → valid symbols, once each, at most MAX_TICKERS, never SGOV (cash) · none → the 19
+  // the tickers watched as stored → valid symbols, once each, at most MAX_TICKERS, never SGOV (cash), never a coin (its
+  // own card · 2026-12-18: an old config or the server's copy may hold one) · none → the 19
   function cleanTickers(list) {
     var out = [];
     (Array.isArray(list) ? list : []).forEach(function (x) {
       var tk = parseTicker(x);
-      if (tk && out.indexOf(tk) < 0 && cashLike().indexOf(tk) < 0 && out.length < MAX_TICKERS) out.push(tk);
+      if (tk && out.indexOf(tk) < 0 && cashLike().indexOf(tk) < 0 && !isCoin(tk) && out.length < MAX_TICKERS) out.push(tk);
     });
     return out.length ? out : defaultTickers();
   }
@@ -265,13 +277,15 @@
     }
   };
   // the tickers watched (round six). Each says whether it did: add → { ok, ticker } | { ok: false, why } with why =
-  // "format" (not a US ticker) · "cash" (SGOV is the system's cash) · "already" (watched — GOOGL is GOOG) · "full" (40)
+  // "format" (not a US ticker) · "cash" (SGOV is the system's cash) · "crypto" (BTC / ETH: a card of their own) ·
+  // "already" (watched — GOOGL is GOOG) · "full" (40)
   var TickerOps = {
     // a new ticker goes last in the list, in grade gi (the last grade when gi is not one)
     add: function (cfg, text, gi) {
       var tk = parseTicker(text);
       if (tk == null) return { ok: false, why: "format" };
       if (cashLike().indexOf(tk) >= 0) return { ok: false, why: "cash", ticker: tk };
+      if (isCoin(tk)) return { ok: false, why: "crypto", ticker: tk };
       if (cfg.tickers.indexOf(tk) >= 0) return { ok: false, why: "already", ticker: tk };
       if (cfg.tickers.length >= MAX_TICKERS) return { ok: false, why: "full", ticker: tk };
       var g = cfg.grades[typeof gi === "number" && cfg.grades[gi] ? gi : cfg.grades.length - 1];
@@ -300,12 +314,12 @@
   // → { v: 1, series: { TICKER: [[date, close]] }, failed, cached, scanAt (ms: the latest moment a series was judged at),
   //     oldestAt (ms: the earliest — needsScan judges by it), scannedAt (ms, this computer's clock), tickers, ok (at least one
   //     ticker got prices) }
-  function fetchSeries(list) {
-    list = (Array.isArray(list) ? list : []).slice();
+  // the closes of every ticker in `jobs`, PARALLEL at a time → { TICKER: { series, at, cached } }
+  function fetchAll(jobs) {
     var ST = engine(), out = {}, k = 0;
     function next() {
-      if (k >= list.length) return Promise.resolve();
-      var tk = list[k++];
+      if (k >= jobs.length) return Promise.resolve();
+      var tk = jobs[k++];
       return getJson("/api/ohlc?symbol=" + encodeURIComponent(tk) + "&days=" + DAYS).then(function (j) {
         var arrived = Date.now(), fetched = j && typeof j.fetchedAt === "string" ? Date.parse(j.fetchedAt) : NaN;
         var at = isFinite(fetched) ? fetched : arrived;
@@ -315,19 +329,91 @@
     }
     var workers = [];
     for (var i = 0; i < PARALLEL; i++) workers.push(next());
-    return Promise.all(workers).then(function () {
+    return Promise.all(workers).then(function () { return out; });
+  }
+  // 2026-12-18: the stocks, then BTC-USD and ETH-USD in the same queue. rec.crypto = the coins' part (cryptoPartOf) — or
+  // absent with no crypto module on the page.
+  function fetchSeries(list) {
+    list = (Array.isArray(list) ? list : []).slice();
+    var C = cryptoMod(), coins = C ? C.TICKERS.filter(function (tk) { return list.indexOf(tk) < 0; }) : [];
+    return fetchAll(list.concat(coins)).then(function (out) {
       var series = {}, failed = [], cached = false, at = 0, oldest = 0;
       list.forEach(function (tk) {
         var g = out[tk];
         if (g && g.series.length) { series[tk] = g.series; if (g.cached) cached = true; if (g.at > at) at = g.at; if (!oldest || g.at < oldest) oldest = g.at; } else failed.push(tk);
       });
-      return { v: 1, series: series, failed: failed, cached: cached, scanAt: at || null, oldestAt: oldest || null, scannedAt: Date.now(), tickers: list, ok: failed.length < list.length };
+      var rec = { v: 1, series: series, failed: failed, cached: cached, scanAt: at || null, oldestAt: oldest || null, scannedAt: Date.now(), tickers: list, ok: failed.length < list.length };
+      if (!C) return rec;
+      return loadScan().then(function (kept) { rec.crypto = cryptoPartOf(out, kept ? kept.crypto : null); return rec; });
     });
+  }
+  // the coins' part of a scan from what was fetched (`out`) and the part kept before (`prev`):
+  //   { v: 1, series: { coin: [[date, close]] }, ats: { coin: ms the server fetched it — the bars are judged at it },
+  //     tried: { coin: ms this computer last asked for it }, failed: [coins that brought nothing this time], cached,
+  //     scannedAt (ms, this computer: when a coin last brought something · 0 = never) }
+  // A coin that brings nothing keeps the series fetched before (and its time). Every coin asked for is stamped `tried`:
+  // cryptoNeedsScan waits for the next close after an attempt, not after a success (final review I2 — a coin that keeps
+  // failing, or the server's backup copy with yesterday's time, would otherwise be asked for on every visit). None
+  // brings anything → the part kept stays, its scannedAt included (its alerts are no newer) · nothing kept → a part with
+  // no series (no result to draw — the attempt is what it keeps).
+  function cryptoPartOf(out, prev) {
+    var C = cryptoMod();
+    if (!C) return prev || null;
+    var series = {}, ats = {}, failed = [], cached = false, fresh = false, now = Date.now();
+    var tried = {};
+    if (prev && isObj(prev.tried)) Object.keys(prev.tried).forEach(function (tk) { tried[tk] = prev.tried[tk]; });
+    C.TICKERS.forEach(function (tk) {
+      var g = out ? out[tk] : null;
+      if (g) tried[tk] = now;
+      if (g && g.series.length) { series[tk] = g.series; ats[tk] = g.at; if (g.cached) cached = true; fresh = true; return; }
+      failed.push(tk);
+      if (prev && Array.isArray(prev.series[tk])) { series[tk] = prev.series[tk]; if (typeof prev.ats[tk] === "number") ats[tk] = prev.ats[tk]; }
+    });
+    if (!fresh) return prev ? { v: 1, series: prev.series, ats: prev.ats, tried: tried, failed: failed, cached: prev.cached, scannedAt: prev.scannedAt }
+      : { v: 1, series: {}, ats: {}, tried: tried, failed: failed, cached: false, scannedAt: 0 };
+    return { v: 1, series: series, ats: ats, tried: tried, failed: failed, cached: cached, scannedAt: now };
+  }
+  // the two coins alone (the phone page /signals, when only they are out of date) → the coins' part (null: nothing at all)
+  function fetchCrypto() {
+    var C = cryptoMod();
+    if (!C) return Promise.resolve(null);
+    return fetchAll(C.TICKERS.slice()).then(function (out) {
+      return loadScan().then(function (kept) { return cryptoPartOf(out, kept ? kept.crypto : null); });
+    });
+  }
+  // the coins' part put on the scan kept (its stocks untouched) and saved → that scan · null when there is none to put it on
+  function keepCrypto(part) {
+    if (!isObj(part)) return Promise.resolve(null);
+    return loadScan().then(function (kept) {
+      if (!kept) return null;
+      kept.crypto = part;
+      return saveScan(kept).then(function () { return kept; });
+    });
+  }
+  // the crypto module's scan of a scan's coins' part → { asOf, rows } · null: no part, or no module
+  function cryptoResult(rec) {
+    var C = cryptoMod(), c = isObj(rec) ? rec.crypto : null;
+    if (!C || !isObj(c) || !isObj(c.series)) return null;
+    // no coin has a series (every attempt failed, nothing kept): nothing to judge — not two "no data" tiles
+    if (!C.TICKERS.some(function (tk) { return Array.isArray(c.series[tk]) && c.series[tk].length > 0; })) return null;
+    return C.scan({ series: c.series, ats: c.ats, now: msOf(c.scannedAt) || Date.now() });
+  }
+  // the coins' alerts of a scan, written as their part of the list (the stocks' part kept) · false: nothing to write
+  function writeCryptoAlerts(rec) {
+    var C = cryptoMod(), res = cryptoResult(rec);
+    if (!res) return false;
+    return writeAlerts(null, 0, { items: C.alertsOf(res), from: rec.crypto.scannedAt });
   }
   function saveScan(rec) {
     var b = big();
     if (!b || !isObj(rec)) return Promise.resolve(false);
     try { return Promise.resolve(b.set(KEYS.scan, rec)).then(function (ok) { return ok !== false; }, function () { return false; }); } catch (e) { return Promise.resolve(false); }
+  }
+  // the coins' part as stored → itself, cleaned · null when there is none or it is not one (a scan kept from before 2026-12-18)
+  function cryptoPartRead(c) {
+    if (!isObj(c) || !isObj(c.series) || Array.isArray(c.series) || typeof c.scannedAt !== "number" || !isFinite(c.scannedAt)) return null;
+    return { v: 1, series: c.series, ats: isObj(c.ats) && !Array.isArray(c.ats) ? c.ats : {}, tried: isObj(c.tried) && !Array.isArray(c.tried) ? c.tried : {},
+      failed: Array.isArray(c.failed) ? c.failed : [], cached: !!c.cached, scannedAt: c.scannedAt };
   }
   function loadScan() {
     var b = big();
@@ -337,7 +423,8 @@
         if (!isObj(r) || r.v !== 1 || !isObj(r.series) || Array.isArray(r.series) || typeof r.scanAt !== "number" || !isFinite(r.scanAt)) return null;
         return { v: 1, series: r.series, failed: Array.isArray(r.failed) ? r.failed : [], cached: !!r.cached, scanAt: r.scanAt,
           oldestAt: typeof r.oldestAt === "number" && isFinite(r.oldestAt) ? r.oldestAt : null,
-          scannedAt: typeof r.scannedAt === "number" && isFinite(r.scannedAt) ? r.scannedAt : null, tickers: Array.isArray(r.tickers) ? r.tickers : Object.keys(r.series), ok: true };
+          scannedAt: typeof r.scannedAt === "number" && isFinite(r.scannedAt) ? r.scannedAt : null, tickers: Array.isArray(r.tickers) ? r.tickers : Object.keys(r.series), ok: true,
+          crypto: cryptoPartRead(r.crypto) };
       }, function () { return null; });
     } catch (e) { return Promise.resolve(null); }
   }
@@ -567,6 +654,21 @@
     if (!at || at < latestFinal(now)) return true;
     return (Array.isArray(tickers) ? tickers : []).some(function (tk) { return rec.tickers.indexOf(tk) < 0; });
   }
+  // the coins (2026-12-18): a 24-hour market has a close that becomes final at every 00:00 UTC, weekends too — a kept part
+  // is out of date when a coin was last asked for (tried · else the server's fetch time) before today's 00:00 UTC. Not
+  // the bar's date — a day Yahoo leaves empty would ask again on every visit — and not only a success (final review I2:
+  // a coin that keeps failing waits for the next close too; "สแกนใหม่" / Refresh still asks at once).
+  // No crypto module on the page → false (nothing it could fetch).
+  function cryptoNeedsScan(rec, now) {
+    var C = cryptoMod();
+    if (!C) return false;
+    var c = isObj(rec) ? rec.crypto : null, start = Math.floor((typeof now === "number" && isFinite(now) ? now : Date.now()) / DAY_MS) * DAY_MS;
+    if (!isObj(c) || !isObj(c.series)) return true;
+    return C.TICKERS.some(function (tk) {
+      var last = Math.max(msOf(isObj(c.ats) ? c.ats[tk] : 0), msOf(isObj(c.tried) ? c.tried[tk] : 0));
+      return last < start;
+    });
+  }
 
   // ---------------------------------------------------------------- USD/THB
   // A plain GET with nothing of the user's in it, at most once a day (UTC). → today's rate (kept, or fetched and kept) ·
@@ -604,6 +706,9 @@
       typeof a.last === "string" && typeof a.bars === "number";
   }
   function slim(a) { return { ticker: a.ticker, kind: a.kind, grade: a.grade, since: a.since, last: a.last, bars: a.bars, expiresAt: a.expiresAt, unconfirmed: !!a.unconfirmed }; }
+  // a coin's alert (2026-12-18): no grade, no weight — its calendar (cal "7d") and its name to show
+  function isCoinAlert(a) { return isObj(a) && a.cal === "7d"; }
+  function slimCoin(a) { return { ticker: a.ticker, kind: a.kind, label: typeof a.label === "string" ? a.label : a.ticker, since: a.since, last: a.last, bars: a.bars, expiresAt: a.expiresAt, cal: "7d" }; }
   function storedAlerts() {
     var raw = readStore(KEYS.alerts);
     return isObj(raw) && Array.isArray(raw.items) ? raw.items.filter(isAlert) : [];
@@ -615,12 +720,15 @@
     return storedAlerts().filter(function (a) { return a.expiresAt > t && !isSkipped(a, sk); });
   }
   function msOf(v) { return typeof v === "number" && isFinite(v) ? v : 0; }
-  // the home card (round eight): the alerts still running at `now`, the scan they came from (from, ms · 0 = none) and
-  // whether this browser has scanned at all (a scan with no alert still writes its empty list)
+  // the home card (round eight): the alerts still running at `now`, the stocks' scan they came from (from, ms · 0 = none),
+  // whether the stocks were judged in this browser at all (a scan with no alert still writes its empty list) and the
+  // coins' scan (cryptoFrom). Final review I1: the coins' scan never stands in for the stocks' — "no new signal" for
+  // stocks never judged would be a guess, and its time would hide how old the stocks' list is.
   function alertsInfo(now) {
     var raw = readStore(KEYS.alerts), kept = isObj(raw) && Array.isArray(raw.items), t = typeof now === "number" && isFinite(now) ? now : Date.now();
     var from = kept ? msOf(raw.from) : 0, sk = readSkips();
-    return { items: kept ? raw.items.filter(isAlert).filter(function (a) { return a.expiresAt > t && !isSkipped(a, sk); }) : [], from: from, scanned: from > 0 };
+    return { items: kept ? raw.items.filter(isAlert).filter(function (a) { return a.expiresAt > t && !isSkipped(a, sk); }) : [], from: from, scanned: from > 0,
+      cryptoFrom: kept ? msOf(raw.cryptoFrom) : 0 };
   }
 
   // ---------------------------------------------------------------- signals the user chose not to act on (2026-12-18)
@@ -694,7 +802,7 @@
     return seen != null && isYmdStr(s.date) && seen >= s.date && x.since <= s.date;
   }
   function isSkipped(x, skips) {
-    if (!isObj(x) || !isYmdStr(x.since)) return false;
+    if (!isObj(x) || !isYmdStr(x.since) || isCoinAlert(x)) return false;   // a coin's signal is never skipped (2026-12-18)
     var list = Array.isArray(skips) ? skips : readSkips();
     for (var i = 0; i < list.length; i++) if (isObj(list[i]) && skipCovers(list[i], x)) return true;
     return false;
@@ -725,11 +833,24 @@
   // the list replaces what was kept — unless that came from a NEWER scan (from = the scannedAt of the scan these were
   // worked out from · none = the oldest): a tab left open on yesterday's scan must not wipe what another tab's Load
   // Latest Data found (independent review, round six) · true = it changed, and "sdt-alerts-changed" was fired once
-  function writeAlerts(items, from) {
-    var list = (Array.isArray(items) ? items : []).filter(isAlert).map(slim), at = msOf(from);
-    var kept = readStore(KEYS.alerts);
-    if (isObj(kept) && msOf(kept.from) > at) return false;
-    var text = JSON.stringify({ v: 1, items: list, from: at });
+  // 2026-12-18: two parts, each with its own scan — the stocks' (items · from) and the coins' (crypto = { items, from },
+  // kept as cryptoFrom). A part not given (items null · crypto left out) keeps what was kept; each part is refused on its
+  // own when what was kept came from a newer scan. A coin's alert in the stocks' part, or a stock's in the coins', is dropped.
+  function writeAlerts(items, from, crypto) {
+    var kept = readStore(KEYS.alerts), keptList = isObj(kept) && Array.isArray(kept.items) ? kept.items.filter(isAlert) : [];
+    var keptFrom = isObj(kept) ? msOf(kept.from) : 0, keptCoins = isObj(kept) ? msOf(kept.cryptoFrom) : 0;
+    var stocks = keptList.filter(function (a) { return !isCoinAlert(a); }), coins = keptList.filter(isCoinAlert), at = keptFrom, cat = keptCoins;
+    if (items !== null && !(isObj(kept) && keptFrom > msOf(from))) {
+      stocks = (Array.isArray(items) ? items : []).filter(function (a) { return isAlert(a) && !isCoinAlert(a); }).map(slim);
+      at = msOf(from);
+    }
+    if (isObj(crypto) && !(keptCoins > msOf(crypto.from))) {
+      coins = (Array.isArray(crypto.items) ? crypto.items : []).filter(function (a) { return isAlert(a) && isCoinAlert(a); }).map(slimCoin);
+      cat = msOf(crypto.from);
+    }
+    var list = stocks.concat(coins), doc = { v: 1, items: list, from: at };
+    if (cat > 0) doc.cryptoFrom = cat;
+    var text = JSON.stringify(doc);
     var ls = local();
     if (!ls) return false;
     try {
@@ -773,12 +894,15 @@
     loadFx();
     bgBusy = Promise.all([fetchSeries(cfg.tickers), usePm ? readPm() : null]).then(function (got) {
       var rec = got[0], read = got[1];
-      var keep = rec.ok ? saveScan(rec).then(function () { return rec; }) : loadScan();
+      // no stock price at all: the scan kept stays — with the coins' part of this one put on it (2026-12-18)
+      var keep = rec.ok ? saveScan(rec).then(function () { return rec; })
+        : rec.crypto ? keepCrypto(rec.crypto).then(function (kept) { return kept || loadScan(); }) : loadScan();
       var pm = !usePm ? null
         : read && read.state === "ok" ? savePm(read).then(function () { return read; })
           : loadPm().then(function (saved) { return saved ? { state: "ok", view: saved.view, at: saved.at, error: read ? read.error : null } : read; });
       return Promise.all([keep, pm]);
     }).then(function (got) {
+      writeCryptoAlerts(got[0]);   // the coins need no holdings: written whatever AI Portfolio Manager says
       return alertsFrom(cfg, got[0], got[1]);
     }).then(function (res) { bgBusy = null; return res; }, function () { bgBusy = null; return null; });
     return bgBusy;
@@ -817,6 +941,7 @@
     cleanConfig: cleanConfig, loadConfig: loadConfig, saveConfig: saveConfig, cleanHoldings: cleanHoldings, toggleHolding: toggleHolding,
     tickersIn: tickersIn, watchlistOf: watchlistOf, GradeOps: GradeOps, TickerOps: TickerOps,
     fetchSeries: fetchSeries, saveScan: saveScan, loadScan: loadScan,
+    fetchCrypto: fetchCrypto, keepCrypto: keepCrypto, cryptoResult: cryptoResult, writeCryptoAlerts: writeCryptoAlerts, cryptoNeedsScan: cryptoNeedsScan,
     readPm: readPm, savePm: savePm, loadPm: loadPm, heldOf: heldOf,
     storedFx: storedFx, loadFx: loadFx, scanDue: scanDue, clearDue: clearDue, onRevalued: onRevalued,
     readAlerts: readAlerts, writeAlerts: writeAlerts, alertsInfo: alertsInfo,
