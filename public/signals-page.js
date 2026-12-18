@@ -26,10 +26,14 @@
   // Shown: SELL → REDUCE 50% → BUY → เติมกลับ, each with day N of 3, the weights (held now → target) and the close in
   // dollars. No baht, no share counts: the Privacy Lock has nothing to hide here and is not loaded. Nothing is written
   // to the server. window.SignalsPage. ES5.
+  // 2026-12-18 — บันทึกว่าไม่ทำ: a signal the user chose not to act on (an entry the full page wrote in Decision Journal) has
+  // no card here — a quiet line names it. Decision Journal is read on open and when brought back on screen (GET only:
+  // SystemTradingStore.refreshSkips) · unreadable → the list kept on this phone stands. Undone only on the full page.
   // ============================================================
   var BKK_MS = 7 * 3600e3;
   var ORDER = ["SELL", "REDUCE", "BUY", "TOPUP"];
   var LABEL = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ" };
+  var SKIP_DOES = { SELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ" };
   var KIND_CLASS = { SELL: "sell", REDUCE: "reduce", BUY: "buy", TOPUP: "topup" };
   var MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 
@@ -49,12 +53,12 @@
   function has(r, note) { return !!r && Array.isArray(r.notes) && r.notes.indexOf(note) >= 0; }
 
   // ---------------------------------------------------------------- the model (pure: the state in, what to draw out)
-  // st: { cfg, cfgState, cfgError, rec, pm, scanning, scanError } · now (ms)
+  // st: { cfg, cfgState, cfgError, rec, pm, scanning, scanError, skips } · now (ms)
   // cfgState: "kept" / "default" while the copy is being read · then "remote" · "none" (the server has none) ·
-  // "error-kept" / "error-default" (it could not be read)
+  // "error-kept" / "error-default" (it could not be read) · skips = the signals the user chose not to act on
   function modelOf(st, now) {
-    var cfg = st.cfg, rec = st.rec, pm = st.pm || { state: "idle" }, notes = [];
-    var m = { list: null, scanning: !!st.scanning, scannedAt: rec ? rec.scannedAt : null, asOf: null, watchedN: cfg ? cfg.tickers.length : 0, heldN: 0, notes: notes,
+    var cfg = st.cfg, rec = st.rec, pm = st.pm || { state: "idle" }, notes = [], skips = Array.isArray(st.skips) ? st.skips : [];
+    var m = { list: null, skipped: [], scanning: !!st.scanning, scannedAt: rec ? rec.scannedAt : null, asOf: null, watchedN: cfg ? cfg.tickers.length : 0, heldN: 0, notes: notes,
       block: null, waiting: null };
     if (st.cfgState === "none" || st.cfgState === "error-default") {
       notes.push({ tone: "warn", text: "ใช้ค่าตั้งมาตรฐาน (Model 7C 19 ตัว · เป้า 15 / 8 / 5) — ยังไม่มีค่าตั้งจากคอม: ถ้าเคยแก้ค่าตั้งไว้ เปิดหน้า System Daily Trading บนคอมเครื่องนั้นหนึ่งครั้งเพื่อส่งขึ้นมา" +
@@ -95,6 +99,12 @@
     res.rows.forEach(function (r) { rows[r.ticker] = r; });
     var live = E.alertsOf(res).filter(function (a) { return E.alertDayOf(a, now) != null; });
     live = live.map(function (a, i) { return { a: a, i: i }; }).sort(function (x, y) { return ORDER.indexOf(x.a.kind) - ORDER.indexOf(y.a.kind) || x.i - y.i; }).map(function (x) { return x.a; });
+    // set aside (บันทึกว่าไม่ทำ): named in a quiet line, with what was decided and why — not a card
+    live = live.filter(function (a) {
+      var hit = skips.filter(function (s) { return S().isSkipped(a, [s]); });
+      if (hit.length) m.skipped.push({ kind: a.kind, ticker: a.ticker, why: hit.map(function (s) { return s.why; }).filter(function (w) { return !!w; }).join(" · ") });
+      return !hit.length;
+    });
     m.list = live.map(function (a) {
       var r = rows[a.ticker] || {};
       return { kind: a.kind, ticker: a.ticker, grade: a.grade, day: E.alertDayOf(a, now), total: E.ALERT_DAYS, since: a.since, close: r.close, date: r.date,
@@ -131,6 +141,7 @@
   }
   function html(m) {
     m = isObj(m) ? m : {};
+    var skipped = Array.isArray(m.skipped) ? m.skipped : [];
     var status = m.scanning ? "กำลังสแกนราคาล่าสุด…" : m.scannedAt ? (m.asOf ? "ราคาปิด " + dayText(m.asOf) + " · " : "") + "สแกน " + stampText(m.scannedAt) : "ยังไม่มีผลสแกนในเครื่องนี้";
     var top = '<header class="sg-top"><div class="sg-head"><h1 class="sg-title">สัญญาณ Model 7C</h1><p class="sg-status" role="status" aria-live="polite">' + esc(status) + "</p></div>" +
       '<button class="sg-scan" type="button" data-sg="scan"' + (m.scanning ? " disabled" : "") + ">" + (m.scanning ? "กำลังสแกน…" : "สแกนใหม่") + "</button></header>";
@@ -138,9 +149,15 @@
     var body;
     if (m.block) body = '<section class="sg-block gc-card gc-danger"><p>' + esc(m.block.text) + "</p>" + (m.block.retry ? '<button class="sg-retry" type="button" data-sg="retry">ลองใหม่</button>' : "") + "</section>";
     else if (!Array.isArray(m.list)) body = '<section class="sg-wait gc-card gc-neutral"><p>' + esc(m.waiting || "กำลังเตรียมข้อมูล…") + "</p></section>";
-    else if (!m.list.length) body = '<section class="sg-calm gc-card gc-neutral"><p class="sg-calm-big">วันนี้ไม่มีสัญญาณ — ถือตามเดิม</p>' +
+    else if (!m.list.length) body = '<section class="sg-calm gc-card gc-neutral"><p class="sg-calm-big">' + (skipped.length ? "ไม่มีสัญญาณที่ยังต้องตัดสินใจ" : "วันนี้ไม่มีสัญญาณ — ถือตามเดิม") + "</p>" +
       '<p class="sg-calm-sub">ติดตาม ' + (m.watchedN || 0) + " ตัว · ถืออยู่ " + (m.heldN || 0) + " ตัว · แสดงเฉพาะสัญญาณใน 3 วันทำการแรก</p></section>";
     else body = '<section class="sg-list" aria-label="สัญญาณ ' + m.list.length + ' รายการ">' + m.list.map(cardHtml).join("") + "</section>";
+    // the ones set aside (บันทึกว่าไม่ทำ on the full page) — quietly, under the cards
+    if (Array.isArray(m.list) && skipped.length) {
+      body += '<p class="sg-note sg-note-quiet sg-skipped">บันทึกว่าไม่ทำแล้ว (การ์ดหลบไปจนกว่าสัญญาณจะเปลี่ยน): ' + skipped.map(function (s) {
+        return esc((LABEL[s.kind] || s.kind) + " " + s.ticker + " " + (SKIP_DOES[s.kind] || "") + (s.why ? " (" + s.why + ")" : ""));
+      }).join(" · ") + " — เอากลับมาได้ที่หน้าเต็ม</p>";
+    }
     var foot = '<footer class="sg-foot"><a class="sg-link" href="/system-daily-trading">เปิดหน้าเต็ม →</a><a class="sg-link" href="/home">Home</a>' +
       "<p>ตามกฎ Model 7C ที่คุณตั้งไว้ · ราคาปิดของแท่งที่ปิดตลาดแล้ว · ไม่ใช่คำแนะนำการลงทุน</p></footer>";
     return top + notes + body + foot;
@@ -148,7 +165,8 @@
 
   // ---------------------------------------------------------------- the controller
   // own = this browser's own settings (the full page's · SystemTradingStore.ownConfig) · null = it has none (a phone)
-  var state = { cfg: null, cfgState: "default", cfgError: null, own: null, rec: null, pm: { state: "idle", view: null, at: null, error: null }, scanning: false, scanError: null, opened: null, busy: null };
+  var state = { cfg: null, cfgState: "default", cfgError: null, own: null, rec: null, pm: { state: "idle", view: null, at: null, error: null }, scanning: false, scanError: null, opened: null, busy: null,
+    skips: [] };
   var rootEl = null;
   function draw() {
     if (!rootEl) return null;
@@ -182,6 +200,11 @@
       draw();
     });
   }
+  // บันทึกว่าไม่ทำ: Decision Journal read (GET) → the skips kept on this phone → drawn · a read that fails keeps the list
+  // kept before (refreshSkips never rejects)
+  function readSkips() {
+    return S().refreshSkips().then(function () { state.skips = S().readSkips(); draw(); });
+  }
   // The scan is kept in the one slot the full page reads back on open (it fetches nothing then) — so only when it covers
   // every ticker this browser's own settings watch. One made with the copy's narrower list would leave the full page's
   // other tickers with no price (2026-12-18: CRWD MRVL ORCL DUOL ANET "ไม่มีข้อมูลราคา"). No own settings (the phone) →
@@ -212,7 +235,7 @@
   function resume() {
     if (!rootEl || !state.opened || state.busy) return null;
     draw();
-    state.busy = readCopy().then(function () {
+    state.busy = Promise.all([readCopy(), readSkips()]).then(function () {
       if (!S().needsScan(state.rec, state.cfg.tickers, Date.now())) return null;
       return Promise.all([scan(), readPm()]);
     }).then(finish, finish).then(function () { state.busy = null; });
@@ -235,9 +258,11 @@
     state.cfgState = kept ? "kept" : "default";
     state.own = S().ownConfig();
     state.pm = { state: "loading", view: null, at: null, error: null };
+    state.skips = S().readSkips();
     draw();
     var pmRead = readPm();
     var copy = readCopy();
+    var skipsRead = readSkips();
     var restore = Promise.all([S().loadScan(), S().loadPm()]).then(function (got) {
       if (got[0] && !state.rec) state.rec = got[0];
       if (got[1] && state.pm.state !== "ok") state.pm = { state: "ok", view: got[1].view, at: got[1].at, error: state.pm.state === "error" ? state.pm.error : null, kept: true };
@@ -246,7 +271,7 @@
     state.busy = state.opened = Promise.all([restore, copy]).then(function () {
       if (S().needsScan(state.rec, state.cfg.tickers, Date.now())) return scan();
       return null;
-    }).then(function () { return pmRead; }).then(finish, finish).then(function () { state.busy = null; });
+    }).then(function () { return Promise.all([pmRead, skipsRead]); }).then(finish, finish).then(function () { state.busy = null; });
     return state.opened;
   }
 

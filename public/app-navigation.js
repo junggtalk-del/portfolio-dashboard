@@ -577,16 +577,31 @@
   const SDT_ALERT_KINDS = ["SELL", "REDUCE", "BUY", "TOPUP"];
   const SDT_SCRIPTS = [
     ["AITechnicalIndicators", "/technical-indicators.js?v=20260617-action-priority"],
-    ["SystemTrading", "/system-trading-engine.js?v=20261218-r8b-sdt-7"],
+    ["SystemTrading", "/system-trading-engine.js?v=20261218-r9-sdt-7"],
     ["ForeignSleeve", "/foreign-sleeve.js?v=20261109-fs-4"],
-    ["SystemTradingPM", "/system-trading-pm.js?v=20261218-r8b-sdt-7"],
-    ["SystemTradingStore", "/system-trading-store.js?v=20261218-r8b-sdt-7"]
+    ["SystemTradingPM", "/system-trading-pm.js?v=20261218-r9-sdt-7"],
+    ["SystemTradingStore", "/system-trading-store.js?v=20261218-r9-sdt-7"]
   ];
+  //  · 2026-12-18 · บันทึกว่าไม่ทำ: a signal the user chose not to act on (sdtSkips_v1 — the same stock · kind · run as
+  //    the alert) is not counted. The alert itself is kept as found. The same run = the same first day, or a first day no
+  //    later than the close the user saw when skipping, the alert's last close having reached it — a copy of
+  //    system-trading-store.js skipCovers (this file loads on pages without the store).
+  const SDT_SKIPS_KEY = "sdtSkips_v1";
+  function sdtSkipsNow() {
+    let raw = null;
+    try { raw = JSON.parse(window.localStorage.getItem(SDT_SKIPS_KEY) || "null"); } catch (_e) { raw = null; }
+    return raw && Array.isArray(raw.items) ? raw.items.filter((s) => !!s && typeof s === "object" && typeof s.since === "string") : [];
+  }
   function sdtAlertsAt(now) {
     let raw = null;
     try { raw = JSON.parse(window.localStorage.getItem(SDT_ALERTS_KEY) || "null"); } catch (_e) { raw = null; }
     const items = raw && Array.isArray(raw.items) ? raw.items : [];
-    return items.filter((a) => !!a && typeof a === "object" && SDT_ALERT_KINDS.indexOf(a.kind) >= 0 && typeof a.expiresAt === "number" && a.expiresAt > now);
+    const skips = sdtSkipsNow();
+    const ymd = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+    const covers = (s, a) => s.ticker === a.ticker && s.kind === a.kind &&
+      (s.since === a.since || (ymd(s.date) && ymd(a.last) && ymd(a.since) && a.last >= s.date && a.since <= s.date));
+    return items.filter((a) => !!a && typeof a === "object" && SDT_ALERT_KINDS.indexOf(a.kind) >= 0 && typeof a.expiresAt === "number" && a.expiresAt > now &&
+      !skips.some((s) => covers(s, a)));
   }
   let sdtBadgeTimer = null;
   function renderSdtBadge() {
@@ -631,7 +646,7 @@
     window.__mcSdtBadgeWired = true;
     window.addEventListener("sdt-alerts-changed", renderSdtBadge);
     // another tab wrote them (or cleared storage)
-    window.addEventListener("storage", (e) => { if (!e || e.key === SDT_ALERTS_KEY || e.key === null) renderSdtBadge(); });
+    window.addEventListener("storage", (e) => { if (!e || e.key === SDT_ALERTS_KEY || e.key === SDT_SKIPS_KEY || e.key === null) renderSdtBadge(); });
   }
   function scriptOnce(name, src) {
     return new Promise((resolve, reject) => {

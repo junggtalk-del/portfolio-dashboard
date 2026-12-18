@@ -353,6 +353,26 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   n10.ls.setItem("sdtAlerts_v1", alertsJson([]));
   n10.win.dispatchEvent({ type: "storage", key: "sdtAlerts_v1" });
   t("another tab cleared them (storage event) → hidden, no number, back to the plain title, no aria-label", badge.textContent === "" && badge.hidden === true && link.getAttribute("title") === "System Daily Trading" && link.getAttribute("aria-label") === null);
+  // 2026-12-18 · บันทึกว่าไม่ทำ: a signal the user chose not to act on (sdtSkips_v1: the same stock · kind · first day) is
+  // not counted — its alert is kept as found, so undoing it counts it again
+  n10.ls.setItem("sdtAlerts_v1", alertsJson([A1, A2]));
+  n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [{ id: "e_x", ticker: "META", kind: "SELL", since: "2026-12-14", date: "2026-12-14", close: 1, at: "2026-12-15", why: "", pending: false }] }));
+  n10.win.dispatchEvent({ type: "storage", key: "sdtSkips_v1" });
+  t("บันทึกว่าไม่ทำ: META's SELL set aside (another tab wrote sdtSkips_v1 · a storage event) → counted no more: 1", badge.textContent === "1" && badge.hidden === false, badge.textContent);
+  n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [{ id: "e_y", ticker: "META", kind: "SELL", since: "2026-11-02", date: "2026-11-05", close: 1, at: "2026-11-06", why: "", pending: false }] }));
+  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed", { detail: { skips: true } }));
+  t("…a skip of an earlier run (begun 11-02, skipped on its close of 11-05) leaves today's alert counted: 2", badge.textContent === "2", badge.textContent);
+  // independent review C1 — the same rule as system-trading-store.js isSkipped: the run in force now was already in force on the
+  // close the user saw (its first day may read later in a later scan window) → the same run
+  n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [{ id: "e_z", ticker: "META", kind: "SELL", since: "2026-12-10", date: "2026-12-14", close: 1, at: "2026-12-15", why: "", pending: false }] }));
+  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed", { detail: { skips: true } }));
+  t("…a skip whose run was in force on the alert's first day (first day read 12-10 then, 12-14 now · close seen 12-14) → not counted: 1", badge.textContent === "1", badge.textContent);
+  n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [{ id: "e_w", ticker: "META", kind: "SELL", since: "2026-12-10", date: "2026-12-16", close: 1, at: "2026-12-17", why: "", pending: false }] }));
+  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed", { detail: { skips: true } }));
+  t("…a skip made on a close the alert has not reached (12-16 > its last 12-14) → only the same first day would do: counted, 2", badge.textContent === "2", badge.textContent);
+  n10.ls.setItem("sdtSkips_v1", "{oops");
+  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
+  t("…a broken skips text → every alert counted, no throw", badge.textContent === "2", badge.textContent);
   n10.ls.setItem("sdtAlerts_v1", "{oops");
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
   t("broken storage text → no number, no throw", badge.hidden === true);

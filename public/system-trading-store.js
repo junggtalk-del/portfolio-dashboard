@@ -37,7 +37,10 @@
   // ============================================================
 
   var VERSION = "sdts-2";
-  var KEYS = { config: "sdtConfig_v2", configV1: "sdtConfig_v1", fx: "sdtFx_v1", alerts: "sdtAlerts_v1", scan: "sdt_scan_v1", pm: "sdt_pm_v1", due: "sdtScanDue_v1", remote: "sdtRemoteConfig_v1" };
+  // skips · skipQueue (2026-12-18): the signals the user chose not to act on, as every page reads them · the full page's
+  // queue of Decision Journal entries not on the server yet (= SystemDailyTradingTrades.PENDING_E_KEY)
+  var KEYS = { config: "sdtConfig_v2", configV1: "sdtConfig_v1", fx: "sdtFx_v1", alerts: "sdtAlerts_v1", scan: "sdt_scan_v1", pm: "sdt_pm_v1", due: "sdtScanDue_v1", remote: "sdtRemoteConfig_v1",
+    skips: "sdtSkips_v1", skipQueue: "sdtJournalPendingEntries_v1" };
   var ALERTS_EVENT = "sdt-alerts-changed";
   var MAX_TICKERS = 40;
   var NAME_MAX = 6;        // characters in a grade's name
@@ -605,18 +608,119 @@
     var raw = readStore(KEYS.alerts);
     return isObj(raw) && Array.isArray(raw.items) ? raw.items.filter(isAlert) : [];
   }
-  // the alerts still running at `now` (ms · default: this computer's clock)
+  // the alerts still running at `now` (ms · default: this computer's clock) — but for the signals the user chose not to
+  // act on (2026-12-18: kept whole, left out here, so an undo brings them back)
   function readAlerts(now) {
-    var t = typeof now === "number" && isFinite(now) ? now : Date.now();
-    return storedAlerts().filter(function (a) { return a.expiresAt > t; });
+    var t = typeof now === "number" && isFinite(now) ? now : Date.now(), sk = readSkips();
+    return storedAlerts().filter(function (a) { return a.expiresAt > t && !isSkipped(a, sk); });
   }
   function msOf(v) { return typeof v === "number" && isFinite(v) ? v : 0; }
   // the home card (round eight): the alerts still running at `now`, the scan they came from (from, ms · 0 = none) and
   // whether this browser has scanned at all (a scan with no alert still writes its empty list)
   function alertsInfo(now) {
     var raw = readStore(KEYS.alerts), kept = isObj(raw) && Array.isArray(raw.items), t = typeof now === "number" && isFinite(now) ? now : Date.now();
-    var from = kept ? msOf(raw.from) : 0;
-    return { items: kept ? raw.items.filter(isAlert).filter(function (a) { return a.expiresAt > t; }) : [], from: from, scanned: from > 0 };
+    var from = kept ? msOf(raw.from) : 0, sk = readSkips();
+    return { items: kept ? raw.items.filter(isAlert).filter(function (a) { return a.expiresAt > t && !isSkipped(a, sk); }) : [], from: from, scanned: from > 0 };
+  }
+
+  // ---------------------------------------------------------------- signals the user chose not to act on (2026-12-18)
+  // The user: "ให้เพิ่ม บันทึกว่าไม่ทำ ด้วย เผื่ออยากจะถือ หรือ อยากจะไม่ทำตามกฎ อะไรก็ว่ากันไป" — picked (ก): the signal's card
+  // steps aside, and its alert on /home and the menu goes, until the signal changes. A skip is a Decision Journal entry
+  // (the full page writes it) tagged source "sdt", with the signal it answers: { kind, since, date, close }. It covers
+  // ONE run of one signal — the same ticker, the same kind (SELL · REDUCE · BUY · TOPUP), the same first day (since); a
+  // new run is a new signal. The list every page reads is kept here (localStorage sdtSkips_v1) by whoever read the
+  // journal last: the full page, or /signals (refreshSkips — a GET, nothing written to the server).
+  function isYmdStr(s) { return typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s); }
+  function skipOfEntry(e, pending) {
+    if (!isObj(e) || Array.isArray(e) || e.deletedAt || e.source !== "sdt" || !isObj(e.signal)) return null;
+    var g = e.signal, tk = parseTicker(String(e.symbol == null ? "" : e.symbol));
+    if (!tk || KINDS.indexOf(g.kind) < 0 || !isYmdStr(g.since)) return null;
+    var act = isObj(e.action) ? e.action : {};
+    return { id: String(e.id), ticker: tk, kind: g.kind, since: g.since, date: isYmdStr(g.date) ? g.date : null,
+      close: typeof g.close === "number" && isFinite(g.close) && g.close > 0 ? g.close : null, at: isYmdStr(e.date) ? e.date : null,
+      why: typeof act.plan === "string" ? act.plan : "", pending: !!pending };
+  }
+  function stampOf(x) { return isObj(x) && typeof x.updatedAt === "string" ? x.updatedAt : ""; }
+  // entries = the journal's (null = not read: `kept`, the list kept before, stands in) · pending = this browser's queue
+  // of entries not on the server yet (by id, the newer updatedAt wins — the journal's own rule; a tombstone is an undo)
+  // → [{ id, ticker, kind, since, date, close, at, why, pending }]
+  function skipsOf(entries, pending, kept) {
+    var by = Object.create(null), ids = [], from = Object.create(null);
+    function take(list, src) {
+      (Array.isArray(list) ? list : []).forEach(function (x) {
+        if (!isObj(x) || Array.isArray(x) || typeof x.id !== "string" || !x.id) return;
+        if (!by[x.id]) ids.push(x.id);
+        else if (stampOf(x) < stampOf(by[x.id])) return;
+        by[x.id] = x; from[x.id] = src;
+      });
+    }
+    var base = [];
+    if (Array.isArray(entries)) take(entries, "doc");
+    else if (Array.isArray(kept)) kept.forEach(function (s) { if (isSkip(s)) base.push(s); });
+    take(pending, "queue");
+    var out = base.filter(function (s) { return !by[s.id]; });
+    ids.forEach(function (id) { var s = skipOfEntry(by[id], from[id] === "queue"); if (s) out.push(s); });
+    return out;
+  }
+  function isSkip(s) { return isObj(s) && typeof s.id === "string" && typeof s.ticker === "string" && KINDS.indexOf(s.kind) >= 0 && isYmdStr(s.since); }
+  function readSkips() {
+    var raw = readStore(KEYS.skips);
+    return isObj(raw) && Array.isArray(raw.items) ? raw.items.filter(isSkip) : [];
+  }
+  // → true = it changed, and "sdt-alerts-changed" was fired once (the menu badge and /home leave the alert out) · none
+  //   kept and none to keep is no change (nothing is written: the menu is not told of it)
+  function writeSkips(list) {
+    var items = (Array.isArray(list) ? list : []).filter(isSkip), text = JSON.stringify({ v: 1, items: items }), ls = local();
+    if (!ls) return false;
+    try {
+      var was = ls.getItem(KEYS.skips);
+      if (was === text || (was == null && !items.length)) return false;
+      ls.setItem(KEYS.skips, text);
+    } catch (e) { return false; }
+    try { if (typeof root.dispatchEvent === "function" && typeof root.CustomEvent === "function") root.dispatchEvent(new root.CustomEvent(ALERTS_EVENT, { detail: { skips: true } })); }
+    catch (e) { /* no event: the menu catches up on its next draw */ }
+    return true;
+  }
+  // a signal (an alert { ticker, kind, since, last } or a row's { ticker, kind, since, date }) the user chose not to act on:
+  // the same stock, the same kind, the same run. The same run = the same first day, or (independent review C1) a first day
+  // no later than the close the user saw when skipping, read by a scan that has reached that close. A run longer than the
+  // scan window's judged bars (~90 of ~289) is cut at its first bar with SMA 200, a day that moves on with every scan; a
+  // run in force now that was already in force on that close is the one skipped — a new run can only begin after it.
+  // app-navigation.js (the menu badge, on pages without this module) keeps a copy: sdtAlertsAt.
+  function skipCovers(s, x) {
+    if (s.ticker !== x.ticker || s.kind !== x.kind) return false;
+    if (s.since === x.since) return true;
+    var seen = isYmdStr(x.date) ? x.date : isYmdStr(x.last) ? x.last : null;
+    return seen != null && isYmdStr(s.date) && seen >= s.date && x.since <= s.date;
+  }
+  function isSkipped(x, skips) {
+    if (!isObj(x) || !isYmdStr(x.since)) return false;
+    var list = Array.isArray(skips) ? skips : readSkips();
+    for (var i = 0; i < list.length; i++) if (isObj(list[i]) && skipCovers(list[i], x)) return true;
+    return false;
+  }
+  function queuedEntries() { var q = readStore(KEYS.skipQueue); return Array.isArray(q) ? q : []; }
+  // a journal's entries, just read or just changed (this module's refreshSkips · Decision Journal's own page — a skip deleted
+  // there brings its alert back on /home and the menu at once: independent review I1) + this browser's waiting queue → the
+  // list kept · not a list = nothing written · → true = it changed
+  function keepSkipsOf(entries) {
+    if (!Array.isArray(entries)) return false;
+    return writeSkips(skipsOf(entries, queuedEntries()));
+  }
+  // /signals (the phone): Decision Journal read (GET — api-auth.js adds the password) → the skips kept. A read that fails,
+  // or an answer that is not a journal, keeps the list as it was. → { state: "ok" | "error", error }
+  var JOURNAL_URL = "/api/portfolio?doc=journal";
+  function refreshSkips() {
+    return pmGet(JOURNAL_URL).then(function (body) {
+      if (!isObj(body) || !own(body, "data")) throw new Error(BAD_ANSWER);
+      var d = body.data;
+      if (d != null && !(isObj(d) && Array.isArray(d.entries))) throw new Error(BAD_ANSWER);
+      keepSkipsOf(d == null ? [] : d.entries);
+      return { state: "ok", error: null };
+    }).then(null, function (err) {
+      var hasRes = !!err && own(err, "res");
+      return { state: "error", error: hasRes ? failText(err.res, null) : failText(null, err) };
+    });
   }
   // the list replaces what was kept — unless that came from a NEWER scan (from = the scannedAt of the scan these were
   // worked out from · none = the oldest): a tab left open on yesterday's scan must not wipe what another tab's Load
@@ -716,6 +820,7 @@
     readPm: readPm, savePm: savePm, loadPm: loadPm, heldOf: heldOf,
     storedFx: storedFx, loadFx: loadFx, scanDue: scanDue, clearDue: clearDue, onRevalued: onRevalued,
     readAlerts: readAlerts, writeAlerts: writeAlerts, alertsInfo: alertsInfo,
+    skipsOf: skipsOf, readSkips: readSkips, writeSkips: writeSkips, keepSkipsOf: keepSkipsOf, isSkipped: isSkipped, refreshSkips: refreshSkips,
     copyOf: copyOf, publishConfig: publishConfig, schedulePublish: schedulePublish, readRemoteConfig: readRemoteConfig, keptRemoteConfig: keptRemoteConfig,
     ownConfig: ownConfig, lastCopy: lastCopy, conflictOf: conflictOf, pushMine: pushMine, adoptCopy: adoptCopy,
     latestFinal: latestFinal, needsScan: needsScan,

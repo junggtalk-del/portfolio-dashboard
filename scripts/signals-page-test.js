@@ -59,7 +59,9 @@ function load(o) {
   var store = {}, big = {}, clock = { now: o.now || NOW };
   Object.keys(o.local || {}).forEach(function (k) { store[k] = typeof o.local[k] === "string" ? o.local[k] : JSON.stringify(o.local[k]); });
   Object.keys(o.big || {}).forEach(function (k) { big[k] = JSON.stringify(o.big[k]); });
-  var calls = [], log = [], answers = { remote: o.remote, pm: o.pm }, gate = o.gate || null;
+  // answers.journal = Decision Journal's document (2026-12-18 · บันทึกว่าไม่ทำ): undefined = none yet → { data: null } · a number
+  // = that HTTP status · "throw" = offline
+  var calls = [], log = [], answers = { remote: o.remote, pm: o.pm, journal: o.journal }, gate = o.gate || null;
   var root = new Root(), win = {};
   var doc = { readyState: o.ready === false ? "loading" : "complete", listeners: {},
     getElementById: function (id) { return id === "sgRoot" ? root : null; },
@@ -83,6 +85,7 @@ function load(o) {
       log.push(method + " " + u);
       var go = function () {
         if (u === "/api/portfolio?doc=sdt") return answer(answers.remote, function (a) { return { data: a === undefined ? null : JSON.parse(JSON.stringify(a)) }; });
+        if (u === "/api/portfolio?doc=journal") return answer(answers.journal, function (a) { return { data: a === undefined ? null : JSON.parse(JSON.stringify(a)) }; });
         if (u.indexOf("/api/portfolio-holdings") === 0) return answer(answers.pm, function (a) { return { data: a ? a.holdings : [] }; });
         if (u.indexOf("/api/portfolio") === 0) return answer(answers.pm, function (a) { return a ? a.portfolio : { data: null }; });
         if (u.indexOf("/api/ohlc") === 0) {
@@ -310,6 +313,49 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   var xdk = XD.kept("sdt_scan_v1");
   t("own settings that never named tickers watch Model 7C's 19: a scan of the copy's 6 is not kept for the full page",
     !!xdk && xdk.scannedAt === STALE, xdk && xdk.scannedAt);
+
+  // ---- 2026-12-18 · บันทึกว่าไม่ทำ (the user: "เผื่ออยากจะถือ หรือ อยากจะไม่ทำตามกฎ"): a signal the user chose not to act on
+  // is an entry the full page wrote in Decision Journal. Read here too (GET ?doc=journal — nothing written): its card steps
+  // aside into a quiet line, its alert is kept as found (every reader leaves it out), undone only on the full page ----
+  console.log("== signals the user chose not to act on ==");
+  // barDate = the close the user saw when skipping (12-14 unless said) — a run in force on it is the run skipped
+  function skipE(id, tk, kind, since, why, barDate) {
+    return { id: id, createdAt: "2026-12-15T02:00:00.000Z", updatedAt: "2026-12-15T02:00:00.000Z", deletedAt: null, date: "2026-12-14", symbol: tk, label: "",
+      context: { event: "", feelings: [], note: "" }, view: { direction: "unsure", horizonDays: 30 }, action: { kind: kind === "BUY" ? "none" : "hold", plan: why || "", tradeIds: [] },
+      rules: { model: "m7c", state: "sell" }, verdict: { model: "m7c", compliance: "n/a" }, review: { reviewedAt: null, selfVerdict: null, lesson: "" }, source: "sdt",
+      signal: { kind: kind, since: since, date: barDate || "2026-12-14", close: 137 } };
+  }
+  var Y = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [skipE("e_skm", "META", "SELL", LAST, "อยากถือต่อ")], trades: [] }, big: { sdt_scan_v1: keptScan(null, AT_FRESH) } });
+  await Y.P.open(Y.root);
+  var yh = Y.root.innerHTML;
+  t("Decision Journal is read (GET ?doc=journal) — nothing is written", Y.log.indexOf("GET /api/portfolio?doc=journal") >= 0 && Y.log.every(function (l) { return l.indexOf("GET ") === 0; }), Y.log);
+  t("META's SELL (บันทึกว่าไม่ทำ on the full page) has no card · MSFT's REDUCE, SHOP's BUY and HOOD's เติมกลับ still do",
+    card(yh, "META") === "" && !!card(yh, "MSFT") && !!card(yh, "SHOP") && !!card(yh, "HOOD"), text(yh).slice(0, 500));
+  t("…a quiet line names it — SELL META · ถือต่อ · the reason — and says the full page is where to undo it",
+    /บันทึกว่าไม่ทำ/.test(text(yh)) && /SELL META ถือต่อ/.test(text(yh)) && /อยากถือต่อ/.test(text(yh)) && /หน้าเต็ม/.test(text(yh)), text(yh).slice(0, 900));
+  t("…kept for /home and the menu on this phone (sdtSkips_v1) · the alerts kept as found (META in them) — the reader leaves META out",
+    JSON.parse(Y.store.sdtSkips_v1).items[0].ticker === "META" && JSON.parse(Y.store.sdtAlerts_v1).items.some(function (a) { return a.ticker === "META"; }) &&
+      Y.S.readAlerts(NOW).every(function (a) { return a.ticker !== "META"; }) && Y.S.readAlerts(NOW).length === 3);
+  var YO = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [skipE("e_old", "META", "SELL", "2026-11-02", "", "2026-11-05")], trades: [] }, big: { sdt_scan_v1: keptScan(null, AT_FRESH) } });
+  await YO.P.open(YO.root);
+  t("a skip of an earlier run of META SELL (another first day) hides nothing — a new run is a new signal", !!card(YO.root.innerHTML, "META") && !/บันทึกว่าไม่ทำ/.test(YO.root.innerHTML));
+  var YE = load({ remote: COPY, journal: 401, big: { sdt_scan_v1: keptScan(null, AT_FRESH) },
+    local: { sdtSkips_v1: { v: 1, items: [{ id: "e_skm", ticker: "META", kind: "SELL", since: LAST, date: LAST, close: 137, at: "2026-12-14", why: "", pending: false }] } } });
+  await YE.P.open(YE.root);
+  t("Decision Journal cannot be read (401) → the skips kept on this phone stand (META still aside)", card(YE.root.innerHTML, "META") === "" && /SELL META/.test(text(YE.root.innerHTML)) && !!YE.store.sdtSkips_v1);
+  var YA = load({ remote: COPY, big: { sdt_scan_v1: keptScan(null, AT_FRESH) }, journal: { v: 1, updatedAt: "x", trades: [],
+    entries: [skipE("a1", "META", "SELL", LAST), skipE("a2", "MSFT", "REDUCE", LAST), skipE("a3", "SHOP", "BUY", LAST), skipE("a4", "HOOD", "TOPUP", LAST)] } });
+  await YA.P.open(YA.root);
+  t("every signal skipped → no card · the calm card says nothing is left to decide (not วันนี้ไม่มีสัญญาณ) · the four are named",
+    !/<article/.test(YA.root.innerHTML) && /ไม่มีสัญญาณที่ยังต้องตัดสินใจ/.test(YA.root.innerHTML) && !/วันนี้ไม่มีสัญญาณ/.test(YA.root.innerHTML) &&
+      /ไม่ซื้อ/.test(text(YA.root.innerHTML)) && /ไม่เติม/.test(text(YA.root.innerHTML)) && /REDUCE 50% MSFT ถือต่อ/.test(text(YA.root.innerHTML)), text(YA.root.innerHTML).slice(0, 700));
+  // undone on the computer meanwhile (เอากลับมา: the journal's tombstone) → brought back on screen, read again, META is back
+  Y.answers.journal = { v: 1, updatedAt: "y", trades: [], entries: [{ id: "e_skm", createdAt: "2026-12-15T02:00:00.000Z", updatedAt: "2026-12-15T05:00:00.000Z", deletedAt: "2026-12-15T05:00:00.000Z", date: "2026-12-14", symbol: "META" }] };
+  Y.doc.visibilityState = "visible";
+  fire(Y.doc.listeners.visibilitychange, { type: "visibilitychange" });
+  await settle(Y);
+  t("undone on the computer → brought back on screen, the journal is read again and META's card is back",
+    !!card(Y.root.innerHTML, "META") && !/SELL META ถือต่อ/.test(text(Y.root.innerHTML)) && JSON.parse(Y.store.sdtSkips_v1).items.length === 0, text(Y.root.innerHTML).slice(0, 400));
 
   // ---- escaping ----
   var K = load();

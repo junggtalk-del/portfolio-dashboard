@@ -550,7 +550,7 @@ t("filter with no rows → one line saying there is none, in the filter's own wo
 
 console.log("== Privacy Lock: the user's money is masked, market data is not ==");
 var LH = P.resultsHtml(RES, { filter: "ALL", locked: true });
-t("locked: no amount of the portfolio's money (฿3,500 · ฿1,500 · ฿6,500 gone) → ฿XXX · share counts → XXX", LH.indexOf("฿3,500") < 0 && LH.indexOf("฿1,500") < 0 && LH.indexOf("฿6,500") < 0 && LH.indexOf("฿XXX") >= 0 && />฿XXX</.test(rowOf(LH, "SHOP")) && sigOf(LH, "SHOP").indexOf("· XXX หุ้น") >= 0 && LH.indexOf("2.22") < 0);
+t("locked: no amount of the portfolio's money (฿3,500 · ฿1,500 · ฿6,500 gone) → ฿XXX · the signal tile has no share count at all (2026-12-18)", LH.indexOf("฿3,500") < 0 && LH.indexOf("฿1,500") < 0 && LH.indexOf("฿6,500") < 0 && LH.indexOf("฿XXX") >= 0 && />฿XXX</.test(rowOf(LH, "SHOP")) && sigOf(LH, "SHOP").indexOf("ซื้อ 15% ≈ ฿XXX<") >= 0 && sigOf(LH, "SHOP").indexOf("หุ้น") < 0 && LH.indexOf("2.22") < 0);
 t("locked: prices, percentages and signals stay (close $676.00 · 15% · BUY)", rowOf(LH, "SHOP").indexOf("$676.00") >= 0 && />15%</.test(rowOf(LH, "SHOP")) && /sdt-b-buy">BUY</.test(rowOf(LH, "SHOP")) && card(LH, "invested").pct === "30.0%" && card(LH, "invested").after === "35.0%" && card(LH, "invested").amt === "฿XXX" && card(LH, "invested").afterAmt === "฿XXX");
 var LC = P.configHtml(CFGW, { asOf: RES.asOf, locked: true });
 t("locked: the config card is the same as unlocked — it holds no money (the capital field is on the holdings card now)", LC === CH && LC.indexOf("10000") < 0 && LC.indexOf("฿") < 0);
@@ -713,16 +713,19 @@ t("two sides with their counts — ขาย / ลด 1 (META) · ซื้อ /
 t("SELL (no weight known): the action's own badge, the ticker, its grade, why (Close ≤ SMA 200) and \"all that is held\" — no invented amount",
   /sdt-sig sdt-sig-sell"/.test(sigOf(RH, "META")) && /sdt-badge sdt-b-sell">SELL</.test(sigOf(RH, "META")) && /<b class="sdt-sig-tk">META<\/b>/.test(sigOf(RH, "META")) && /<span class="sdt-sig-amt">ขายทั้งหมดที่ถืออยู่<\/span>/.test(sigOf(RH, "META")) && /<span class="sdt-sig-why">Close ≤ SMA 200<\/span>/.test(sigOf(RH, "META")) && text(sigOf(RH, "META")).indexOf("15%") < 0, sigOf(RH, "META"));
 var metaClose = rowIn2(RW, "META").close;
-t("SELL with the weight known (30%): ขายทั้งหมด 30% ≈ ฿3,000 · shares at its close", sigOf(RWH, "META").indexOf("ขายทั้งหมด 30% ≈ ฿3,000 · " + (Math.round(3000 / metaClose * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " หุ้น") >= 0, sigOf(RWH, "META"));
-t("BUY: ซื้อ 15% ≈ ฿1,500 · 2.22 หุ้น · why: all three conditions met", /sdt-sig sdt-sig-buy"/.test(sigOf(RH, "SHOP")) && /sdt-badge sdt-b-buy">BUY</.test(sigOf(RH, "SHOP")) && sigOf(RH, "SHOP").indexOf("ซื้อ 15% ≈ ฿1,500 · 2.22 หุ้น") >= 0 && /<span class="sdt-sig-why">ผ่านครบ 3 เงื่อนไข<\/span>/.test(sigOf(RH, "SHOP")) && sigOf(RH, "NVDA").indexOf("ซื้อ 5% ≈ ฿500 · 1.29 หุ้น") >= 0, sigOf(RH, "SHOP"));
-t("REDUCE 50% still to do, the weight known (PM's 18.75%): on the sell side, with how much to sell and what stays — ขายออก 11.25% ≈ ฿1,125 · 3.78 หุ้น → เหลือ 7.5%",
-  sideOf(RPH, "sell").indexOf('data-signal="META"') > 0 && /sdt-sig sdt-sig-reduce"/.test(sigOf(RPH, "META")) && /sdt-b-reduce">REDUCE 50%</.test(sigOf(RPH, "META")) && sigOf(RPH, "META").indexOf('<span class="sdt-sig-amt">ขายออก 11.25% ≈ ฿1,125 · 3.78 หุ้น → เหลือ 7.5%</span>') >= 0 && sigOf(RPH, "META").indexOf("EMA 12 ≤ EMA 26") >= 0, sigOf(RPH, "META"));
+// 2026-12-18 · the user: "ส่วนสัญญาณซื้อ / ขายวันนี้ ให้ตัด จำนวนหุ้นออกไป ไม่ต้องแสดง" — the tiles name the weight and the
+// baht only (the share counts stay in the table's notes and the trades form)
+t("SELL with the weight known (30%): ขายทั้งหมด 30% ≈ ฿3,000 — no share count", sigOf(RWH, "META").indexOf("ขายทั้งหมด 30% ≈ ฿3,000<") >= 0 && sigOf(RWH, "META").indexOf("หุ้น") < 0, sigOf(RWH, "META"));
+t("BUY: ซื้อ 15% ≈ ฿1,500 (no share count) · why: all three conditions met", /sdt-sig sdt-sig-buy"/.test(sigOf(RH, "SHOP")) && /sdt-badge sdt-b-buy">BUY</.test(sigOf(RH, "SHOP")) && sigOf(RH, "SHOP").indexOf('<span class="sdt-sig-amt">ซื้อ 15% ≈ ฿1,500</span>') >= 0 && /<span class="sdt-sig-why">ผ่านครบ 3 เงื่อนไข<\/span>/.test(sigOf(RH, "SHOP")) && sigOf(RH, "NVDA").indexOf('<span class="sdt-sig-amt">ซื้อ 5% ≈ ฿500</span>') >= 0 && !/หุ้น/.test(sigOf(RH, "SHOP") + sigOf(RH, "NVDA")), sigOf(RH, "SHOP"));
+t("REDUCE 50% still to do, the weight known (PM's 18.75%): on the sell side, with how much to sell and what stays — ขายออก 11.25% ≈ ฿1,125 → เหลือ 7.5% (no share count)",
+  sideOf(RPH, "sell").indexOf('data-signal="META"') > 0 && /sdt-sig sdt-sig-reduce"/.test(sigOf(RPH, "META")) && /sdt-b-reduce">REDUCE 50%</.test(sigOf(RPH, "META")) && sigOf(RPH, "META").indexOf('<span class="sdt-sig-amt">ขายออก 11.25% ≈ ฿1,125 → เหลือ 7.5%</span>') >= 0 && sigOf(RPH, "META").indexOf("EMA 12 ≤ EMA 26") >= 0, sigOf(RPH, "META"));
+t("…the table's note for that row still says the share count (ขายออก 11.25% ≈ ฿1,125 · 3.78 หุ้น)", text(rowOf(RPH, "META")).indexOf("ขายออก 11.25% ≈ ฿1,125 · 3.78 หุ้น") >= 0, text(rowOf(RPH, "META")));
 t("REDUCE 50% still to do, the weight NOT known (left blank): the block gives the target — ลดให้เหลือ 7.5% — and no sell order of its own making (a SELL in the same state says \"all that is held\", not an amount)",
   sideOf(RRH, "sell").indexOf('data-signal="META"') > 0 && /sdt-sig sdt-sig-reduce"/.test(sigOf(RRH, "META")) && sigOf(RRH, "META").indexOf('<span class="sdt-sig-amt">ลดให้เหลือ 7.5%</span>') >= 0 && sigOf(RRH, "META").indexOf('sdt-sig-amt">ขายออก') < 0 && sigOf(RRH, "META").indexOf("EMA 12 ≤ EMA 26") >= 0, sigOf(RRH, "META"));
 var R75H = P.resultsHtml(R75.res, { filter: "ALL" });
 t("a REDUCE 50% with nothing left to sell is not a signal to act on: not in the block — the sell side says there is none", sigOf(R75H, "META") === "" && /ขาย \/ ลด <b>0<\/b>/.test(sideOf(R75H, "sell")) && /<p class="sdt-sig-none">ไม่มีสัญญาณขาย<\/p>/.test(sideOf(R75H, "sell")) && /sdt-b-reduce">REDUCE 50%</.test(rowOf(R75H, "META")), sideOf(R75H, "sell"));
-t("เติมกลับ: on the buy side, listed BEFORE the new entries (the held stock gets the cash first) — ซื้อเพิ่ม 7.5% ≈ ฿750 · " + topSh + " หุ้น → เป็น 15%",
-  /sdt-sig sdt-sig-topup"/.test(sigOf(RTH, "PLTR")) && /sdt-b-hold sdt-b-topup">เติมกลับ</.test(sigOf(RTH, "PLTR")) && sigOf(RTH, "PLTR").indexOf("ซื้อเพิ่ม 7.5% ≈ ฿750 · " + topSh + " หุ้น → เป็น 15%") >= 0 && sideOf(RTH, "buy").indexOf('data-signal="PLTR"') < sideOf(RTH, "buy").indexOf('data-signal="SHOP"') && /ซื้อ \/ เติม <b>3<\/b>/.test(sideOf(RTH, "buy")), sigOf(RTH, "PLTR"));
+t("เติมกลับ: on the buy side, listed BEFORE the new entries (the held stock gets the cash first) — ซื้อเพิ่ม 7.5% ≈ ฿750 → เป็น 15% (no share count)",
+  /sdt-sig sdt-sig-topup"/.test(sigOf(RTH, "PLTR")) && /sdt-b-hold sdt-b-topup">เติมกลับ</.test(sigOf(RTH, "PLTR")) && sigOf(RTH, "PLTR").indexOf("ซื้อเพิ่ม 7.5% ≈ ฿750 → เป็น 15%") >= 0 && sigOf(RTH, "PLTR").indexOf("หุ้น") < 0 && sideOf(RTH, "buy").indexOf('data-signal="PLTR"') < sideOf(RTH, "buy").indexOf('data-signal="SHOP"') && /ซื้อ \/ เติม <b>3<\/b>/.test(sideOf(RTH, "buy")), sigOf(RTH, "PLTR"));
 t("a plain HOLD is no signal: PLTR (HOLD 15%) is not in the block", sigOf(RH, "PLTR") === "" && heroOf(RH).indexOf("PLTR") < 0);
 t("a BUY / top-up cut short by the cash says so (VRT-style partial): ได้เท่าที่เงินเหลือ", sigOf(TP.html, "PLTR").indexOf("ซื้อเพิ่ม 2.5% ≈ ฿250") >= 0 && sigOf(TP.html, "PLTR").indexOf("ได้เท่าที่เงินเหลือ") >= 0, sigOf(TP.html, "PLTR"));
 t("an unconfirmed BUY is flagged in the block too (ยังไม่ยืนยัน) and looks different · a confirmed one is not", /sdt-sig sdt-sig-buy sdt-sig-unc"/.test(sigOf(UH, "TSLA")) && /<span class="sdt-sig-flag">ยังไม่ยืนยัน<\/span>/.test(sigOf(UH, "TSLA")) && sigOf(UH, "META").indexOf("sdt-sig-unc") < 0 && sigOf(UH, "META").indexOf("ยังไม่ยืนยัน") < 0, sigOf(UH, "TSLA"));
@@ -733,25 +736,27 @@ var QH = P.resultsHtml(noSell, { filter: "ALL" });
 t("no signal at all: one calm line instead of two empty columns — ไม่มีสัญญาณซื้อหรือขาย", /sdt-signals sdt-sig-quiet"/.test(QH) && /<p class="sdt-sig-calm"><b>ไม่มีสัญญาณซื้อหรือขาย<\/b>/.test(heroOf(QH)) && heroOf(QH).indexOf("data-side=") < 0 && heroOf(QH).indexOf("data-signal=") < 0 && /sdt-signals sdt-sig-on"/.test(RH), heroOf(QH));
 t("…a day with only stocks waiting for cash is still quiet, and names them", (function () { var h = heroOf(TN.html); return /sdt-sig-quiet/.test(TN.html.slice(0, 120)) && /sdt-sig-wait/.test(h) && h.indexOf("PLTR") > 0; })(), heroOf(TN.html));
 var LHero = heroOf(LH);
-t("locked: the block keeps the signals and the percentages, and masks the money and the shares (ซื้อ 15% ≈ ฿XXX · XXX หุ้น)", sigOf(LH, "SHOP").indexOf("ซื้อ 15% ≈ ฿XXX · XXX หุ้น") >= 0 && LHero.indexOf("฿1,500") < 0 && LHero.indexOf("2.22") < 0 && /sdt-b-buy">BUY</.test(sigOf(LH, "SHOP")), sigOf(LH, "SHOP"));
+t("locked: the block keeps the signals and the percentages, and masks the money (ซื้อ 15% ≈ ฿XXX — no share count)", sigOf(LH, "SHOP").indexOf('<span class="sdt-sig-amt">ซื้อ 15% ≈ ฿XXX</span>') >= 0 && LHero.indexOf("฿1,500") < 0 && LHero.indexOf("2.22") < 0 && LHero.indexOf("XXX หุ้น") < 0 && /sdt-b-buy">BUY</.test(sigOf(LH, "SHOP")), sigOf(LH, "SHOP"));
 t("no capital: the weight alone (ซื้อ 15%)", /<span class="sdt-sig-amt">ซื้อ 15%<\/span>/.test(sigOf(P.resultsHtml(nocap, { filter: "ALL", noMoney: "manual" }), "SHOP")), sigOf(P.resultsHtml(nocap, { filter: "ALL", noMoney: "manual" }), "SHOP"));
 t("the block does not follow the table's filter, and is not a table row (rowOf still finds the table's own row)", heroOf(P.resultsHtml(RES, { filter: "HOLD" })) === heroOf(RH) && rowOf(RH, "META").indexOf("<tr") === 0 && heroOf(RH).indexOf("data-ticker") < 0 && heroOf(RH).indexOf("data-board") < 0);
 t("the block's heading says which close the signals stand on: จากราคาปิด " + RES.asOf, new RegExp('<h2 class="sdt-sig-h">สัญญาณซื้อ / ขายวันนี้ <span class="sdt-sig-asof">จากราคาปิด ' + (+RES.asOf.slice(8)) + " [^ <]+ " + (+RES.asOf.slice(0, 4) + 543) + "</span></h2>").test(heroOf(RH)) && /^\d{4}-\d\d-\d\d$/.test(RES.asOf), heroOf(RH).slice(0, 300));
 t("each signal carries its grade beside the ticker: META Grade A · SHOP Grade A · NVDA Grade C", /<b class="sdt-sig-tk">META<\/b><span class="sdt-sig-g">Grade A<\/span>/.test(sigOf(RH, "META")) && /<b class="sdt-sig-tk">SHOP<\/b><span class="sdt-sig-g">Grade A<\/span>/.test(sigOf(RH, "SHOP")) && /<b class="sdt-sig-tk">NVDA<\/b><span class="sdt-sig-g">Grade C<\/span>/.test(sigOf(RH, "NVDA")), sigOf(RH, "NVDA"));
 t("a signal on a close older than the others says so (NVDA: ราคาล่าสุด 10 ธ.ค.) · one on the latest close does not", /<span class="sdt-sig-note">ราคาล่าสุด 10 ธ\.ค\.<\/span>/.test(sigOf(RH, "NVDA")) && sigOf(RH, "SHOP").indexOf("ราคาล่าสุด") < 0, sigOf(RH, "NVDA"));
 t("…the amount is there only as what it would be at the full target weight, with why it is not known: typed by hand → ไม่ได้กรอกน้ำหนักที่ถือ · from PM → ไม่มีมูลค่าใน AI Portfolio Manager · a known weight (PM's 18.75%) has no such note",
-  sigOf(RRH, "META").indexOf('<span class="sdt-sig-note">ไม่ได้กรอกน้ำหนักที่ถือ — ถ้าถือเต็มน้ำหนักเป้า 15% คือขายออก 7.5% ≈ ฿750 · 2.52 หุ้น</span>') >= 0 &&
-  sigOf(P.resultsHtml(RR, { filter: "ALL", pm: true }), "META").indexOf('<span class="sdt-sig-note">ไม่มีมูลค่าใน AI Portfolio Manager — ถ้าถือเต็มน้ำหนักเป้า 15% คือขายออก 7.5% ≈ ฿750 · 2.52 หุ้น</span>') >= 0 &&
+  sigOf(RRH, "META").indexOf('<span class="sdt-sig-note">ไม่ได้กรอกน้ำหนักที่ถือ — ถ้าถือเต็มน้ำหนักเป้า 15% คือขายออก 7.5% ≈ ฿750</span>') >= 0 &&
+  sigOf(P.resultsHtml(RR, { filter: "ALL", pm: true }), "META").indexOf('<span class="sdt-sig-note">ไม่มีมูลค่าใน AI Portfolio Manager — ถ้าถือเต็มน้ำหนักเป้า 15% คือขายออก 7.5% ≈ ฿750</span>') >= 0 &&
   sigOf(RPH, "META").indexOf("ถ้าถือเต็มน้ำหนักเป้า") < 0 && sigOf(RPH, "META").indexOf("sdt-sig-note") < 0, sigOf(RRH, "META"));
-t("…locked: that note hides its money and shares too (คือขายออก 7.5% ≈ ฿XXX · XXX หุ้น)", (function () { var s = sigOf(P.resultsHtml(RR, { filter: "ALL", locked: true }), "META"); return s.indexOf("คือขายออก 7.5% ≈ ฿XXX · XXX หุ้น") >= 0 && s.indexOf("฿750") < 0 && s.indexOf("2.52") < 0; })());
+t("…locked: that note hides its money too (คือขายออก 7.5% ≈ ฿XXX — no share count)", (function () { var s = sigOf(P.resultsHtml(RR, { filter: "ALL", locked: true }), "META"); return s.indexOf("คือขายออก 7.5% ≈ ฿XXX</span>") >= 0 && s.indexOf("฿750") < 0 && s.indexOf("2.52") < 0 && s.indexOf("หุ้น") < 0; })());
 // what the amounts stand on is said in the block, under the two sides (the wording itself: "round five: money in baht")
 function capNote(html) { var m = /<p class="sdt-sig-cap">(.*?)<\/p>/.exec(heroOf(html)); return m ? m[1] : ""; }
 var RATE = { thb: 34, date: "2026-12-15" };
 var RPHF = P.resultsHtml(RPM, { filter: "ALL", pm: true, outside: SPL.outside, fx: RATE });
 t("holdings from PM: the block says what its money stands on — AI Portfolio Manager's Portfolio Value × the weight, and the rate behind the share counts — after the two sides",
-  capNote(RPHF) === "จำนวนเงิน (฿) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก · จำนวนหุ้นคิดที่ USD/THB 34.00 (ECB 15 ธ.ค.)" && heroOf(RPHF).indexOf("sdt-sig-cap") > heroOf(RPHF).indexOf('data-side="buy"'), heroOf(RPHF).slice(-400));
+  capNote(RPHF) === "จำนวนเงิน (฿) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก" && heroOf(RPHF).indexOf("sdt-sig-cap") > heroOf(RPHF).indexOf('data-side="buy"'), heroOf(RPHF).slice(-400));
+t("…the block has no share count, so its line names no rate (2026-12-18) — the rate stays in the line under the table, where the share counts are",
+  heroOf(RPHF).indexOf("USD/THB") < 0 && /<p class="sdt-legend sdt-tnote sdt-money">จำนวนเงิน \(฿\) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก · จำนวนหุ้นคิดที่ USD\/THB 34\.00 \(ECB 15 ธ\.ค\.\)<\/p>/.test(RPHF));
 t("…locked: the line stays as it is (it holds no amount of the user's) · typed by hand: it names the typed capital instead · no capital, or no signal: no such line in the block",
-  capNote(P.resultsHtml(RPM, { filter: "ALL", pm: true, outside: SPL.outside, locked: true, fx: RATE })) === capNote(RPHF) && capNote(P.resultsHtml(RR, { filter: "ALL", fx: RATE })).indexOf("จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก · ") === 0 &&
+  capNote(P.resultsHtml(RPM, { filter: "ALL", pm: true, outside: SPL.outside, locked: true, fx: RATE })) === capNote(RPHF) && capNote(P.resultsHtml(RR, { filter: "ALL", fx: RATE })) === "จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก" &&
   capNote(P.resultsHtml(ST.scan({ series: world(scaleSeries), holdings: SPL.holdings, weights: SPL.weights, outside: SPL.outsidePct, capital: null, now: NOW }), { filter: "ALL", pm: true, noMoney: "pm", fx: RATE })) === "" &&
   capNote(P.resultsHtml(noSell, { filter: "ALL", pm: true, fx: RATE })) === "", capNote(P.resultsHtml(RR, { filter: "ALL", fx: RATE })));
 t("…and the stylesheet has that line (.sdt-sig-cap)", /\.sdt-sig-cap\s*[,{]/.test(read("system-daily-trading.css")));
@@ -863,7 +868,7 @@ function aboveOf(html) { var m = /<p class="sdt-sig-above">(.*?)<\/p>/.exec(hero
 t("…and the signals block names it, quietly, under the two sides — told, not ordered: ถือเกินช่วงโอเคของเกรด (ไม่มีสัญญาณขาย): AMZN 11% (ช่วง 7–10%)",
   aboveOf(BH) === "ถือเกินช่วงโอเคของเกรด (ไม่มีสัญญาณขาย): <b>AMZN</b> 11% (ช่วง 7–10%)" && sideOf(BH, "sell").indexOf("AMZN") < 0 && /data-count="SELL">0</.test(BH), heroOf(BH).slice(-400));
 t("below the band and passing (NVDA 2.5% of 3–6): topped up to the TARGET — the signal says why and how far: ซื้อเพิ่ม 2.5% ≈ ฿25,000 · … หุ้น → เป็น 5% · ถืออยู่ 2.5% ต่ำกว่าช่วงโอเค 3–6%",
-  sigOf(BH, "NVDA").indexOf("ซื้อเพิ่ม 2.5% ≈ ฿25,000 · " + (Math.round(25000 / (388 * 34) * 100) / 100) + " หุ้น → เป็น 5%") >= 0 && sigOf(BH, "NVDA").indexOf("ผ่านครบ 3 เงื่อนไข · ถืออยู่ 2.5% ต่ำกว่าช่วงโอเค 3–6%") >= 0 && text(rowOf(BH, "NVDA")).indexOf("เติมกลับจาก 2.5% เป็น 5% (ต่ำกว่าช่วงโอเค 3–6%)") >= 0, sigOf(BH, "NVDA"));
+  sigOf(BH, "NVDA").indexOf("ซื้อเพิ่ม 2.5% ≈ ฿25,000 → เป็น 5%") >= 0 && text(rowOf(BH, "NVDA")).indexOf("ซื้อเพิ่ม 2.5% ≈ ฿25,000 · " + (Math.round(25000 / (388 * 34) * 100) / 100) + " หุ้น") >= 0 && sigOf(BH, "NVDA").indexOf("ผ่านครบ 3 เงื่อนไข · ถืออยู่ 2.5% ต่ำกว่าช่วงโอเค 3–6%") >= 0 && text(rowOf(BH, "NVDA")).indexOf("เติมกลับจาก 2.5% เป็น 5% (ต่ำกว่าช่วงโอเค 3–6%)") >= 0, sigOf(BH, "NVDA"));
 t("below the band but ROC 3M ≤ 0 (LLY 5% of 7–10): HOLD, and the row says what is missing — ถืออยู่ 5% ต่ำกว่าช่วงโอเค 7–10% · ยังไม่เติมกลับ — ROC 3M ≤ 0 · tile: HOLD · 5% · ต่ำกว่าช่วง 7–10%",
   text(rowOf(BH, "LLY")).indexOf("ถืออยู่ 5% ต่ำกว่าช่วงโอเค 7–10% · ยังไม่เติมกลับ — ROC 3M ≤ 0") >= 0 && text(tileOf(BH, "LLY")).indexOf("HOLD · 5% · ต่ำกว่าช่วง 7–10%") >= 0 && sigOf(BH, "LLY") === "", [rowOf(BH, "LLY"), tileOf(BH, "LLY")]);
 t("no weight known (META): counted at its target, and the row says so in the new words — ไม่ได้กรอกน้ำหนักที่ถือ — นับตามน้ำหนักเป้า 15% · no band claim on row or tile", text(rowOf(BH, "META")).indexOf("ไม่ได้กรอกน้ำหนักที่ถือ — นับตามน้ำหนักเป้า 15%") >= 0 && rowOf(BH, "META").indexOf("ช่วงโอเค") < 0 && text(tileOf(BH, "META")).indexOf("ช่วง") < 0, rowOf(BH, "META"));
@@ -906,42 +911,44 @@ var MH = P.resultsHtml(MRES, { filter: "ALL", locked: false, fx: FX34 });
 t("the cards are in baht, whole baht: now invested 30% = ฿300,000 · cash 70% = ฿700,000 → after today's signals 35% = ฿350,000 · 65% = ฿650,000",
   card(MH, "invested").amt === "฿300,000" && card(MH, "cash").amt === "฿700,000" && card(MH, "invested").after === "35.0%" && card(MH, "invested").afterAmt === "฿350,000" && card(MH, "cash").after === "65.0%" && card(MH, "cash").afterAmt === "฿650,000", MH.slice(MH.indexOf("sdt-summary"), MH.indexOf("sdt-summary") + 600));
 t("the table's money column is baht (Target Allocation (฿)) · the price column stays dollars (Close ($))", /<th class="gc-cell-num">Target Allocation \(฿\)<\/th>/.test(MH) && /<th class="gc-cell-num">Close \(\$\)<\/th>/.test(MH) && MH.indexOf("Target Allocation ($)") < 0);
-t("SHOP BUY 15%: the row's ฿150,000 · its card ซื้อ 15% ≈ ฿150,000 · 150,000 ÷ ($676 × 34) = 6.53 หุ้น · the close itself stays $676.00",
-  /<td class="gc-cell-num">฿150,000<\/td>$/.test(rowOf(MH, "SHOP")) && sigOf(MH, "SHOP").indexOf("ซื้อ 15% ≈ ฿150,000 · " + (Math.round(150000 / (676 * 34) * 100) / 100) + " หุ้น") >= 0 && rowOf(MH, "SHOP").indexOf(">$676.00<") > 0, [rowOf(MH, "SHOP"), sigOf(MH, "SHOP")]);
+t("SHOP BUY 15%: the row's ฿150,000 · its card ซื้อ 15% ≈ ฿150,000 (no share count) · the close itself stays $676.00",
+  /<td class="gc-cell-num">฿150,000<\/td>$/.test(rowOf(MH, "SHOP")) && sigOf(MH, "SHOP").indexOf('<span class="sdt-sig-amt">ซื้อ 15% ≈ ฿150,000</span>') >= 0 && rowOf(MH, "SHOP").indexOf(">$676.00<") > 0, [rowOf(MH, "SHOP"), sigOf(MH, "SHOP")]);
 t("…the only dollar signs left in the results are closing prices (one per row with a price) and the Close ($) heading", count(MH, /\$/g) === count(MH, /<td class="gc-cell-num">\$[\d,]+\.\d\d<\/td>/g) + 1 && count(MH, /<td class="gc-cell-num">\$[\d,]+\.\d\d<\/td>/g) === 18, count(MH, /\$/g));
 t("satang are not shown: ฿1,234.56 reads ฿1,235", (function () { var r = ST.scan({ series: world(demoSeries), holdings: [], capital: 8230.4, fx: 34, now: NOW }); return P.resultsHtml(r, { fx: FX34 }).indexOf(">฿1,235<") > 0; })());
 t("handed a rate that is not one (0 · text · none) the results say there is no rate — never \"USD/THB 0.00\", never a text printed as a rate",
   [{ thb: 0, date: "2026-12-15" }, { thb: "34", date: "2026-12-15" }, null].every(function (fx) { var h = P.resultsHtml(MRES, { fx: fx }); return h.indexOf("ดึงอัตราแลกเปลี่ยน USD/THB ไม่ได้ — ยังไม่มีจำนวนหุ้น") > 0 && h.indexOf("USD/THB 0") < 0 && h.indexOf("USD/THB 34") < 0; }));
 function noteOf(html, cls) { var m = new RegExp('<p class="' + cls + '">(.*?)</p>').exec(html); return m ? m[1] : null; }
-t("where the money comes from, and the rate behind the share counts, is said beside the signals — typed capital: จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก · จำนวนหุ้นคิดที่ USD/THB 34.00 (ECB 15 ธ.ค.)",
-  noteOf(MH, "sdt-sig-cap") === "จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก · จำนวนหุ้นคิดที่ USD/THB 34.00 (ECB 15 ธ.ค.)", noteOf(MH, "sdt-sig-cap"));
-t("…from AI Portfolio Manager: จำนวนเงิน (฿) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก · …", noteOf(P.resultsHtml(MRES, { pm: true, fx: FX34 }), "sdt-sig-cap") === "จำนวนเงิน (฿) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก · จำนวนหุ้นคิดที่ USD/THB 34.00 (ECB 15 ธ.ค.)", noteOf(P.resultsHtml(MRES, { pm: true, fx: FX34 }), "sdt-sig-cap"));
-t("…the same line stands under the table (it says what Target Allocation (฿) is, on a day with no signal too)", noteOf(MH, "sdt-legend sdt-tnote sdt-money") === noteOf(MH, "sdt-sig-cap") && noteOf(P.resultsHtml(ARES, { fx: FX34 }), "sdt-legend sdt-tnote sdt-money") !== null && heroOf(P.resultsHtml(ARES, { fx: FX34 })).indexOf("sdt-sig-cap") < 0);
+t("where the money comes from is said beside the signals — typed capital: จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก (no rate: the block has no share count since 2026-12-18)",
+  noteOf(MH, "sdt-sig-cap") === "จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก", noteOf(MH, "sdt-sig-cap"));
+t("…from AI Portfolio Manager: จำนวนเงิน (฿) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก", noteOf(P.resultsHtml(MRES, { pm: true, fx: FX34 }), "sdt-sig-cap") === "จำนวนเงิน (฿) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก", noteOf(P.resultsHtml(MRES, { pm: true, fx: FX34 }), "sdt-sig-cap"));
+t("…under the table the same line goes on to the rate behind the share counts there (· จำนวนหุ้นคิดที่ USD/THB 34.00 (ECB 15 ธ.ค.)) — on a day with no signal too",
+  noteOf(MH, "sdt-legend sdt-tnote sdt-money") === noteOf(MH, "sdt-sig-cap") + " · จำนวนหุ้นคิดที่ USD/THB 34.00 (ECB 15 ธ.ค.)" && noteOf(P.resultsHtml(ARES, { fx: FX34 }), "sdt-legend sdt-tnote sdt-money") !== null && heroOf(P.resultsHtml(ARES, { fx: FX34 })).indexOf("sdt-sig-cap") < 0, noteOf(MH, "sdt-legend sdt-tnote sdt-money"));
 var NFX = ST.scan({ series: world(demoSeries), holdings: ["META", "PLTR"], capital: 1000000, fx: null, now: NOW });
 var NFH = P.resultsHtml(NFX, { filter: "ALL", fx: null });
 t("no exchange rate: the baht amounts are still there (SHOP ฿150,000), the card has no share count, and the line says why — ดึงอัตราแลกเปลี่ยน USD/THB ไม่ได้ — ยังไม่มีจำนวนหุ้น",
   /<td class="gc-cell-num">฿150,000<\/td><\/tr>/.test(rowOf(NFH, "SHOP") + "</tr>") && sigOf(NFH, "SHOP").indexOf("ซื้อ 15% ≈ ฿150,000<") >= 0 && sigOf(NFH, "SHOP").indexOf("หุ้น") < 0 &&
-  noteOf(NFH, "sdt-sig-cap") === "จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก · ดึงอัตราแลกเปลี่ยน USD/THB ไม่ได้ — ยังไม่มีจำนวนหุ้น", [rowOf(NFH, "SHOP"), noteOf(NFH, "sdt-sig-cap")]);
-t("a rate with no date is shown without one: USD/THB 34.50", noteOf(P.resultsHtml(MRES, { fx: { thb: 34.5, date: null } }), "sdt-sig-cap").indexOf("จำนวนหุ้นคิดที่ USD/THB 34.50") > 0 && noteOf(P.resultsHtml(MRES, { fx: { thb: 34.5, date: null } }), "sdt-sig-cap").indexOf("ECB") < 0);
+  noteOf(NFH, "sdt-legend sdt-tnote sdt-money") === "จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก · ดึงอัตราแลกเปลี่ยน USD/THB ไม่ได้ — ยังไม่มีจำนวนหุ้น", [rowOf(NFH, "SHOP"), noteOf(NFH, "sdt-legend sdt-tnote sdt-money")]);
+t("a rate with no date is shown without one: USD/THB 34.50", noteOf(P.resultsHtml(MRES, { fx: { thb: 34.5, date: null } }), "sdt-legend sdt-tnote sdt-money").indexOf("จำนวนหุ้นคิดที่ USD/THB 34.50") > 0 && noteOf(P.resultsHtml(MRES, { fx: { thb: 34.5, date: null } }), "sdt-legend sdt-tnote sdt-money").indexOf("ECB") < 0);
 // the rate line is how the user checks a share count by hand: baht ÷ USD/THB ÷ Close ($). Real ECB rates have 3 decimals
 // (frankfurter, 2 Dec 2026: 34.055) — printed to 2 ("34.05") the check misses on a big count (651.67 vs 651.57)
-var R3 = ST.scan({ series: world(demoSeries), holdings: ["META", "PLTR"], capital: 100000000, fx: 34.055, now: NOW });
+// (2026-12-18: the signal tiles name no share count any more — the check is made on a table note that does: PLTR's เติมกลับ)
+var R3 = ST.scan({ series: world(demoSeries), holdings: ["META", "PLTR"], weights: { PLTR: 7.5 }, capital: 100000000, fx: 34.055, now: NOW });
 var H3 = P.resultsHtml(R3, { fx: { thb: 34.055, date: "2026-12-02" } });
-var rate3 = (/USD\/THB ([0-9.,]+)/.exec(noteOf(H3, "sdt-sig-cap") || "") || [])[1];
-var c3 = []; rowOf(H3, "SHOP").replace(/<td[^>]*>([\s\S]*?)<\/td>/g, function (m, c) { c3.push(c.replace(/<[^>]+>/g, "")); });
-var sh3 = (/≈ ฿[\d,]+ · ([\d,.]+) หุ้น/.exec(sigOf(H3, "SHOP")) || [])[1];
-var byHand3 = Math.round(Number(c3[8].replace(/[฿,]/g, "")) / Number(rate3) / Number(c3[3].replace(/[$,]/g, "")) * 100) / 100;
-t("the rate is printed as the share counts used it — USD/THB 34.055 (not 34.05) — so SHOP's Target Allocation (฿) ÷ that rate ÷ Close ($), worked by hand from the page, is the share count on its card",
-  rate3 === "34.055" && byHand3 === Number(String(sh3).replace(/,/g, "")) && byHand3 === rowIn(R3, "SHOP").deltaShares, [rate3, c3[8], c3[3], sh3, byHand3]);
+var rate3 = (/USD\/THB ([0-9.,]+)/.exec(noteOf(H3, "sdt-legend sdt-tnote sdt-money") || "") || [])[1];
+var c3 = []; rowOf(H3, "PLTR").replace(/<td[^>]*>([\s\S]*?)<\/td>/g, function (m, c) { c3.push(c.replace(/<[^>]+>/g, "")); });
+var m3 = /ซื้อเพิ่ม [\d.]+% ≈ ฿([\d,]+) · ([\d,.]+) หุ้น/.exec(text(rowOf(H3, "PLTR"))) || [];
+var byHand3 = Math.round(Number(String(m3[1]).replace(/,/g, "")) / Number(rate3) / Number(c3[3].replace(/[$,]/g, "")) * 100) / 100;
+t("the rate is printed as the share counts used it — USD/THB 34.055 (not 34.05) — so PLTR's ซื้อเพิ่ม ฿ ÷ that rate ÷ Close ($), worked by hand from the page, is the share count in its note",
+  rate3 === "34.055" && !!m3[2] && byHand3 === Number(String(m3[2]).replace(/,/g, "")) && byHand3 === Math.abs(rowIn(R3, "PLTR").deltaShares), [rate3, m3[1], c3[3], m3[2], byHand3]);
 t("…a rate with more decimals keeps them (32.4567) · a round one still reads with two (34 → 34.00)",
-  noteOf(P.resultsHtml(MRES, { fx: { thb: 32.4567, date: null } }), "sdt-sig-cap").indexOf("USD/THB 32.4567") > 0 && noteOf(MH, "sdt-sig-cap").indexOf("USD/THB 34.00 ") > 0);
+  noteOf(P.resultsHtml(MRES, { fx: { thb: 32.4567, date: null } }), "sdt-legend sdt-tnote sdt-money").indexOf("USD/THB 32.4567") > 0 && noteOf(MH, "sdt-legend sdt-tnote sdt-money").indexOf("USD/THB 34.00 ") > 0);
 var NOCAP = ST.scan({ series: world(demoSeries), holdings: ["META", "PLTR"], capital: null, fx: 34, now: NOW });
 t("no money to size with — typed: the page asks for the capital, in baht, where it is typed · no money line, no ฿ figure",
   /<p class="sdt-warn">กรอกเงินทุนทั้งพอร์ต \(บาท\) ที่ Current Holdings เพื่อดูจำนวนเงินและจำนวนหุ้น — ตอนนี้แสดงเฉพาะน้ำหนัก \(%\)<\/p>/.test(P.resultsHtml(NOCAP, { noMoney: "manual", fx: FX34 })) && P.resultsHtml(NOCAP, { noMoney: "manual", fx: FX34 }).indexOf("sdt-sig-cap") < 0 && !/฿[\d,]/.test(P.resultsHtml(NOCAP, { noMoney: "manual", fx: FX34 })), P.resultsHtml(NOCAP, { noMoney: "manual", fx: FX34 }).slice(0, 300));
 t("…from AI Portfolio Manager: it says that page has no value yet", /<p class="sdt-warn">AI Portfolio Manager ยังไม่มีมูลค่าของหุ้นต่างประเทศ — ตอนนี้แสดงเฉพาะน้ำหนัก \(%\)<\/p>/.test(P.resultsHtml(NOCAP, { pm: true, noMoney: "pm", fx: FX34 })));
 t("…with money there is no such line", MH.indexOf("ตอนนี้แสดงเฉพาะน้ำหนัก") < 0);
 var MLOCK = P.resultsHtml(MRES, { filter: "ALL", locked: true, fx: FX34 });
-t("Privacy Lock: every baht amount reads ฿XXX and every share count XXX — no amount is in the page (350,000 · 650,000 · 150,000 · 6.53)", MLOCK.indexOf("฿XXX") > 0 && !/฿[\d,]/.test(MLOCK) && MLOCK.indexOf("350,000") < 0 && MLOCK.indexOf("650,000") < 0 && MLOCK.indexOf("150,000") < 0 && /<td class="gc-cell-num">฿XXX<\/td>$/.test(rowOf(MLOCK, "SHOP")) && rowOf(MLOCK, "SHOP").indexOf("6.53") < 0 && sigOf(MLOCK, "SHOP").indexOf("ซื้อ 15% ≈ ฿XXX · XXX หุ้น") >= 0 && rowOf(MLOCK, "SHOP").indexOf(">$676.00<") > 0, rowOf(MLOCK, "SHOP"));
+t("Privacy Lock: every baht amount reads ฿XXX and every share count XXX — no amount is in the page (350,000 · 650,000 · 150,000 · 6.53)", MLOCK.indexOf("฿XXX") > 0 && !/฿[\d,]/.test(MLOCK) && MLOCK.indexOf("350,000") < 0 && MLOCK.indexOf("650,000") < 0 && MLOCK.indexOf("150,000") < 0 && /<td class="gc-cell-num">฿XXX<\/td>$/.test(rowOf(MLOCK, "SHOP")) && rowOf(MLOCK, "SHOP").indexOf("6.53") < 0 && sigOf(MLOCK, "SHOP").indexOf('<span class="sdt-sig-amt">ซื้อ 15% ≈ ฿XXX</span>') >= 0 && rowOf(MLOCK, "SHOP").indexOf(">$676.00<") > 0, rowOf(MLOCK, "SHOP"));
 var PVJ = require(path.join(PUB, "privacy.js"));
 t("…privacy.js's own masker agrees with the page: it hides an unlocked ฿ amount, and leaves the rate line alone (USD/THB 34.00 is market data, not the user's money)",
   PVJ.maskText("ซื้อ 15% ≈ ฿150,000 · 6.53 หุ้น").indexOf("150,000") < 0 && PVJ.maskText(noteOf(MH, "sdt-sig-cap")) === noteOf(MH, "sdt-sig-cap") && PVJ.maskText("เงินทุนทั้งพอร์ต (บาท)") === "เงินทุนทั้งพอร์ต (บาท)");
@@ -1536,13 +1543,15 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("the page asks for USD/THB once — the ECB rate, the site's usual source — and sends nothing with it (no header, no body, no credentials)",
     same(R5.fxCalls, [FX_URL]) && R5.fxOpts.every(function (o) { return !!o && o.cache === "no-store" && o.method === undefined && o.body === undefined && o.headers === undefined && o.credentials === undefined; }) && R5.calls.length === 19 && R5.pmCalls.length === 2, [R5.fxCalls, R5.fxOpts]);
   t("the holdings card shows the value the amounts are sized from (฿8,000,000) and no capital field", /<p class="sdt-pm-val">มูลค่าพอร์ตที่ใช้คิดจำนวนเงิน <b>฿8,000,000<\/b>/.test(r5h) && r5.querySelector("#sdtCapital") === null, r5h.slice(0, 500));
-  t("REDUCE 50% in baht and shares: META ขายออก 11.25% ≈ ฿900,000 · " + sh2(900000, 298, 34) + " หุ้น → เหลือ 7.5%", sigOf(r5r, "META").indexOf("ขายออก 11.25% ≈ ฿900,000 · " + sh2(900000, 298, 34) + " หุ้น → เหลือ 7.5%") >= 0 && sh2(900000, 298, 34) === 88.83, sigOf(r5r, "META"));
+  t("REDUCE 50% in baht: META's tile ขายออก 11.25% ≈ ฿900,000 → เหลือ 7.5% · its table note keeps the share count (· " + sh2(900000, 298, 34) + " หุ้น)",
+    sigOf(r5r, "META").indexOf("ขายออก 11.25% ≈ ฿900,000 → เหลือ 7.5%") >= 0 && sigOf(r5r, "META").indexOf("หุ้น") < 0 && text(rowOf(r5r, "META")).indexOf("ขายออก 11.25% ≈ ฿900,000 · " + sh2(900000, 298, 34) + " หุ้น") >= 0 && sh2(900000, 298, 34) === 88.83, sigOf(r5r, "META"));
   t("PLTR at 11.25% is inside its band (10–15%): a plain HOLD that says so — no เติมกลับ any more, not on the buy side", text(rowOf(r5r, "PLTR")).indexOf("ถืออยู่ 11.25% อยู่ในช่วงโอเค 10–15%") >= 0 && rowOf(r5r, "PLTR").indexOf("เติมกลับ") < 0 && sigOf(r5r, "PLTR") === "" && /sdt-badge sdt-b-hold">HOLD</.test(rowOf(r5r, "PLTR")), rowOf(r5r, "PLTR"));
-  t("a BUY in baht and shares: SHOP ซื้อ 15% ≈ ฿1,200,000 · " + sh2(1200000, 676, 34) + " หุ้น · NVDA 5% ≈ ฿400,000", sigOf(r5r, "SHOP").indexOf("ซื้อ 15% ≈ ฿1,200,000 · " + sh2(1200000, 676, 34) + " หุ้น") >= 0 && sigOf(r5r, "NVDA").indexOf("ซื้อ 5% ≈ ฿400,000 · ") >= 0, [sigOf(r5r, "SHOP"), sigOf(r5r, "NVDA")]);
+  t("a BUY in baht: SHOP ซื้อ 15% ≈ ฿1,200,000 · NVDA 5% ≈ ฿400,000 — no share count", sigOf(r5r, "SHOP").indexOf('<span class="sdt-sig-amt">ซื้อ 15% ≈ ฿1,200,000</span>') >= 0 && sigOf(r5r, "NVDA").indexOf('<span class="sdt-sig-amt">ซื้อ 5% ≈ ฿400,000</span>') >= 0, [sigOf(r5r, "SHOP"), sigOf(r5r, "NVDA")]);
   t("the cards (round six): AI Portfolio Manager's own figures — invested 75.0% = ฿6,000,000 · cash 25.0% = ฿2,000,000 — then after today's signals 83.8% = ฿6,700,000 · 16.3% = ฿1,300,000 · the outside row ฿3,000,000 · the table's cash row the model's 23.75% = ฿1,900,000",
     card(r5r, "invested").pct === "75.0%" && card(r5r, "invested").amt === "฿6,000,000" && card(r5r, "cash").pct === "25.0%" && card(r5r, "cash").amt === "฿2,000,000" &&
     card(r5r, "invested").afterAmt === "฿6,700,000" && card(r5r, "cash").afterAmt === "฿1,300,000" && outsideRow(r5r).indexOf("฿3,000,000") > 0 && /<tr class="sdt-row sdt-cash">[\s\S]*?>23\.75%<\/td><td class="gc-cell-num">฿1,900,000</.test(r5r), r5r.slice(r5r.indexOf("sdt-summary"), r5r.indexOf("sdt-summary") + 700));
-  t("…the line beside the signals says where the money comes from and the rate used", /<p class="sdt-sig-cap">จำนวนเงิน \(฿\) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก · จำนวนหุ้นคิดที่ USD\/THB 34\.00 \(ECB 15 ธ\.ค\.\)<\/p>/.test(r5r), heroOf(r5r).slice(-300));
+  t("…the line beside the signals says where the money comes from · the one under the table the rate used too",
+    /<p class="sdt-sig-cap">จำนวนเงิน \(฿\) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก<\/p>/.test(r5r) && /<p class="sdt-legend sdt-tnote sdt-money">จำนวนเงิน \(฿\) = มูลค่าพอร์ตใน AI Portfolio Manager × น้ำหนัก · จำนวนหุ้นคิดที่ USD\/THB 34\.00 \(ECB 15 ธ\.ค\.\)<\/p>/.test(r5r), heroOf(r5r).slice(-300));
   t("…the capital typed by hand (250,000) sizes nothing while PM is the source (15% of it would be ฿37,500) · no dollar amount anywhere but the closes", r5r.indexOf("37,500") < 0 && r5r.indexOf("250,000") < 0 && !/≈ \$/.test(r5r) && r5r.indexOf("Total Capital") < 0);
   t("the rate is kept for the day in this browser (sdtFx_v1: day · thb · the ECB's date)", same(JSON.parse(R5.store.sdtFx_v1), { day: "2026-12-15", thb: 34, date: "2026-12-15" }), R5.store.sdtFx_v1);
   r5.querySelector("#sdtScan").fire("click");
@@ -1556,7 +1565,7 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   R5.lock.on = true;
   R5.fire("portfolio-privacy-changed");
   t("Privacy Lock: the Portfolio Value and every amount read ฿XXX, the share counts XXX — none of the figures is in the page · weights and closes stay",
-    /<p class="sdt-pm-val">มูลค่าพอร์ตที่ใช้คิดจำนวนเงิน <b>฿XXX<\/b>/.test(holdingsOf(r5)) && holdingsOf(r5).indexOf("8,000,000") < 0 && !/฿[\d,]/.test(resultsOf(r5)) && resultsOf(r5).indexOf("900,000") < 0 && sigOf(resultsOf(r5), "META").indexOf("ขายออก 11.25% ≈ ฿XXX · XXX หุ้น → เหลือ 7.5%") >= 0 && chip(holdingsOf(r5), "META").text === "META 18.75%", sigOf(resultsOf(r5), "META"));
+    /<p class="sdt-pm-val">มูลค่าพอร์ตที่ใช้คิดจำนวนเงิน <b>฿XXX<\/b>/.test(holdingsOf(r5)) && holdingsOf(r5).indexOf("8,000,000") < 0 && !/฿[\d,]/.test(resultsOf(r5)) && resultsOf(r5).indexOf("900,000") < 0 && sigOf(resultsOf(r5), "META").indexOf("ขายออก 11.25% ≈ ฿XXX → เหลือ 7.5%") >= 0 && text(rowOf(resultsOf(r5), "META")).indexOf("ขายออก 11.25% ≈ ฿XXX · XXX หุ้น") >= 0 && chip(holdingsOf(r5), "META").text === "META 18.75%", sigOf(resultsOf(r5), "META"));
   R5.lock.on = false;
   R5.fire("portfolio-privacy-changed");
   t("…unlocked again: the figures are back", holdingsOf(r5).indexOf("฿8,000,000") > 0 && sigOf(resultsOf(r5), "META").indexOf("≈ ฿900,000") > 0);
@@ -1573,7 +1582,7 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("an error answer that still carries a rate (HTTP 500 with JSON), a rate sent as text (\"34\"), an infinite rate: none is taken for the rate — no share counts, nothing stored",
     [FX5B, FXS, FXI].every(function (f) { return f.res.indexOf(NOFX) > 0 && f.res.indexOf("USD/THB 34") < 0 && f.res.indexOf("USD/THB Infinity") < 0 && f.res.indexOf("≈ ฿900,000 → เหลือ") > 0 && f.X.store.sdtFx_v1 === undefined; }), [FX5B.X.store.sdtFx_v1, FXS.X.store.sdtFx_v1, FXI.X.store.sdtFx_v1]);
   var FXC = await fxPage("throw", { day: "2026-12-10", thb: 33, date: "2026-12-09" });
-  t("…with an earlier day's rate in this browser that one is used, and its date is shown (USD/THB 33.00 · ECB 9 ธ.ค.) — " + sh2(900000, 298, 33) + " shares", FXC.res.indexOf("จำนวนหุ้นคิดที่ USD/THB 33.00 (ECB 9 ธ.ค.)") > 0 && sigOf(FXC.res, "META").indexOf("≈ ฿900,000 · " + sh2(900000, 298, 33) + " หุ้น") > 0 && FXC.X.fxCalls.length === 1 && JSON.parse(FXC.X.store.sdtFx_v1).thb === 33, sigOf(FXC.res, "META"));
+  t("…with an earlier day's rate in this browser that one is used, and its date is shown (USD/THB 33.00 · ECB 9 ธ.ค.) — " + sh2(900000, 298, 33) + " shares", FXC.res.indexOf("จำนวนหุ้นคิดที่ USD/THB 33.00 (ECB 9 ธ.ค.)") > 0 && text(rowOf(FXC.res, "META")).indexOf("≈ ฿900,000 · " + sh2(900000, 298, 33) + " หุ้น") > 0 && FXC.X.fxCalls.length === 1 && JSON.parse(FXC.X.store.sdtFx_v1).thb === 33, sigOf(FXC.res, "META"));
   var FXD = await fxPage(36, { day: "2026-12-15", thb: 35, date: "2026-12-12" });
   t("today's rate already in this browser → no request at all, that rate is used (35.00, not the 36 the source would say now)", FXD.X.fxCalls.length === 0 && FXD.res.indexOf("USD/THB 35.00 (ECB 12 ธ.ค.)") > 0, [FXD.X.fxCalls.length]);
   var FXG = await fxPage(34, "{oops"), FXN = await fxPage(34, { day: "2026-12-15", thb: -3 });
@@ -1600,7 +1609,7 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   var drawsLate = rl.querySelector("#sdtHoldings").draws, cfgLate = rl.querySelector("#sdtConfig").draws;
   relFx(34);
   await lateDone;
-  t("…when it arrives the results are redrawn with the share counts — the config and holdings cards are left alone", sigOf(resultsOf(rl), "META").indexOf("≈ ฿900,000 · 88.83 หุ้น") > 0 && rl.querySelector("#sdtHoldings").draws === drawsLate && rl.querySelector("#sdtConfig").draws === cfgLate, sigOf(resultsOf(rl), "META"));
+  t("…when it arrives the results are redrawn with the share counts (the table's notes) — the config and holdings cards are left alone", text(rowOf(resultsOf(rl), "META")).indexOf("≈ ฿900,000 · 88.83 หุ้น") > 0 && rl.querySelector("#sdtHoldings").draws === drawsLate && rl.querySelector("#sdtConfig").draws === cfgLate, sigOf(resultsOf(rl), "META"));
 
   console.log("== round five: กรอกเอง — the capital is typed in baht, in the holdings card ==");
   var MN = page({ series: scaleSeries, storedV2: { source: "manual", capitalThb: 1000000, holdings: ["META"], weights: { META: 15 } } }), rn = new Root();
@@ -1608,8 +1617,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   await MN.P.load(rn);
   var capF = rn.querySelector("#sdtCapital"), holdDraws = rn.querySelector("#sdtHoldings").draws;
   t("the capital field sits in the holdings card and holds what is stored (1000000)", !!capF && capF.value === "1000000" && holdingsOf(rn).indexOf('id="sdtCapital"') > 0 && configOf(rn).indexOf("sdtCapital") < 0);
-  t("amounts are that capital × the weight, shares at the rate: META ขายออก 7.5% ≈ ฿75,000 · " + sh2(75000, 298, 34) + " หุ้น → เหลือ 7.5% · the line says the capital was typed",
-    sigOf(resultsOf(rn), "META").indexOf("ขายออก 7.5% ≈ ฿75,000 · " + sh2(75000, 298, 34) + " หุ้น → เหลือ 7.5%") >= 0 && resultsOf(rn).indexOf("จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก · จำนวนหุ้นคิดที่ USD/THB 34.00 (ECB 15 ธ.ค.)") > 0 && MN.pmCalls.length === 0 && MN.fxCalls.length === 1, sigOf(resultsOf(rn), "META"));
+  t("amounts are that capital × the weight, shares at the rate: META's tile ขายออก 7.5% ≈ ฿75,000 → เหลือ 7.5% · its table note · " + sh2(75000, 298, 34) + " หุ้น · the line says the capital was typed",
+    sigOf(resultsOf(rn), "META").indexOf("ขายออก 7.5% ≈ ฿75,000 → เหลือ 7.5%") >= 0 && text(rowOf(resultsOf(rn), "META")).indexOf("ขายออก 7.5% ≈ ฿75,000 · " + sh2(75000, 298, 34) + " หุ้น") >= 0 && resultsOf(rn).indexOf("จำนวนเงิน (฿) = เงินทุนทั้งพอร์ตที่กรอก × น้ำหนัก · จำนวนหุ้นคิดที่ USD/THB 34.00 (ECB 15 ธ.ค.)") > 0 && MN.pmCalls.length === 0 && MN.fxCalls.length === 1, sigOf(resultsOf(rn), "META"));
   capF.value = "2000000"; capF.fire("input");
   t("typing a new capital recomputes at once and saves it as baht (capitalThb 2000000) — the card is not rebuilt, the field keeps the keyboard", sigOf(resultsOf(rn), "META").indexOf("≈ ฿150,000") > 0 && MN.saved().capitalThb === 2000000 && !("capital" in MN.saved()) && rn.querySelector("#sdtHoldings").draws === holdDraws && rn.querySelector("#sdtCapital") === capF, MN.saved());
   capF.value = "abc"; capF.fire("input");
@@ -2330,8 +2339,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("vercel.json: /system-daily-trading → /system-daily-trading.html, before the SPA catch-all (which stays last)",
     (vj.rewrites || []).some(function (r) { return r.source === "/system-daily-trading" && r.destination === "/system-daily-trading.html"; }) && rw.indexOf("/system-daily-trading") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-4));
   var htmls = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); });
-  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43)"/.test(read(f)); });
-  t("every page loads the new menu (no nav-39 / nav-40 / nav-41 / nav-42 / nav-43 left)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261218-nav-44") >= 0; }), old);
+  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44)"/.test(read(f)); });
+  t("every page loads the new menu (no nav-39 … nav-44 left · 2026-12-18 nav-45: the badge leaves out บันทึกว่าไม่ทำ)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261218-nav-45") >= 0; }), old);
   var css = read("system-daily-trading.css");
   // is there a rule that names exactly this selector (alone or in a list) and whose declarations match?
   function ruleWith(sheet, sel, re) {
@@ -2529,6 +2538,153 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
     TV.X.sd.puts.length === 1 && TV.X.sd.puts[0].config.tickers.indexOf("CRWD") === 19 && syncOf(TV.r) === "", { puts: TV.X.sd.puts.length, html: syncOf(TV.r) });
   t("stylesheet (2026-12-18): the two-sets card's buttons sit in a wrapping row and are ≥ 36px",
     ruleWith(css, ".sdt-sync-acts", /flex-wrap:\s*wrap/) && ruleWith(css, ".sdt-sync-btn", /min-height:\s*36px/));
+
+  // ---- 2026-12-18 · the user: "ให้เพิ่ม บันทึกว่าไม่ทำ ด้วย เผื่ออยากจะถือ หรือ อยากจะไม่ทำตามกฎ อะไรก็ว่ากันไป" — picked (ก):
+  // the card steps aside (a short line under the signals, with a way back), its alert goes from /home and the menu, until
+  // the signal changes · kept as a Decision Journal entry (ถือต่อ / ไม่ทำอะไร) so the journal follows the price after it
+  console.log("== 2026-12-18: บันทึกว่าไม่ทำ ==");
+  function skSig(r, tk) { var h = resultsOf(r), i = h.indexOf('id="sdtSig-' + tk + '"'); if (i < 0) return ""; return h.slice(h.lastIndexOf("<div", i), h.indexOf("</div>", h.indexOf("sdt-sig-why", i))); }
+  function skLine(r) { var h = resultsOf(r), i = h.indexOf('class="sdt-sig-skipped"'); return i < 0 ? "" : h.slice(i, h.indexOf("</div>", i)); }
+  var MSER = null;
+  var SK = page({ series: demoSeries, storedV2: MANUAL, journal: JDOC, now: TJ_NOW }), rsk0 = new Root();
+  SK.doc.rootEl = rsk0;
+  await SK.P.load(rsk0);
+  await tick();
+  MSER = SK.ST.indicatorsOf(SK.ST.cleanSeries(demoSeries("META"), Date.parse(TJ_NOW)));
+  var META_SINCE = MSER.runs.sell.since, META_DATE = MSER.date, META_CLOSE = MSER.close;
+  t("every signal tile carries บันทึกว่าไม่ทำ next to บันทึกว่าทำแล้ว (META SELL · SHOP BUY) — no ฿ in its label",
+    ["META", "SHOP"].every(function (tk) { var b = pick(rsk0, ".sdt-sig-skip", "data-skip", tk); return !!b && b.getAttribute("aria-label") === "บันทึกว่าไม่ทำ " + tk; }) &&
+      rsk0.querySelectorAll(".sdt-sig-skip").length === rsk0.querySelectorAll(".sdt-sig-log").length && noBahtAttr(resultsOf(rsk0)));
+  pick(rsk0, ".sdt-sig-skip", "data-skip", "META").fire("click");
+  var skf = formOf(rsk0);
+  t("บันทึกว่าไม่ทำ on META → a short form in the trades form's slot: which signal (SELL · since its first day · the close) · reasons to tap (อยากถือต่อ …) · a note · what will happen",
+    /id="sdtSkipForm"/.test(skf) && /บันทึกว่าไม่ทำ/.test(skf) && /<b>META<\/b>/.test(skf) && /SELL/.test(skf) && skf.indexOf("ตั้งแต่ราคาปิด") > 0 &&
+      rsk0.querySelectorAll(".sdt-skf-why").length >= 3 && !!pick(rsk0, ".sdt-skf-why", "data-why", "keep") && !pick(rsk0, ".sdt-skf-why", "data-why", "cash") && !!rsk0.querySelector("#sdtSkNote") &&
+      /การ์ดของ META จะหลบไปจนกว่าสัญญาณจะเปลี่ยน/.test(text(skf)) && /Decision Journal/.test(skf) && noBahtAttr(skf) && !/฿/.test(skf), text(skf).slice(0, 600));
+  t("…the keyboard goes to the note · the trades card's + บันทึกไม้ steps aside while it is open", focused && focused.attrs.id === "sdtSkNote" && !rsk0.querySelector(".sdt-tr-new"));
+  pick(rsk0, ".sdt-skf-why", "data-why", "keep").fire("click");
+  t("…a reason tapped is marked (aria-pressed) — one at a time", pick(rsk0, ".sdt-skf-why", "data-why", "keep").getAttribute("aria-pressed") === "true");
+  rsk0.querySelector("#sdtSkNote").value = "  รองบ  ";
+  rsk0.querySelector(".sdt-skf-save").fire("click");
+  await tick();
+  var sput = SK.jr.puts[0] || { entries: [], trades: [] }, sk = sput.entries.filter(function (e) { return e.source === "sdt"; })[0];
+  t("บันทึก → the journal read fresh, merged, PUT whole, read again (1 PUT): the other entry, every trade and haLaunchedAt untouched",
+    SK.jr.puts.length === 1 && sput.haLaunchedAt === "2026-11-16" && sput.entries.length === 2 && sput.entries.some(function (e) { return same(e, J_ENTRY); }) && sput.trades.length === 5, [SK.jr.puts.length, sput.entries.length]);
+  t("…the new entry: META today (New York) · ถือต่อ with the reason as its plan · no view guessed (ไม่แน่ใจ · 30 วัน) · tagged sdt with the signal it answers { SELL, since, date, close }",
+    !!sk && /^e_/.test(sk.id) && sk.date === TODAY && sk.symbol === "META" && sk.action.kind === "hold" && sk.action.plan === "อยากถือต่อ · รองบ" && same(sk.action.tradeIds, []) &&
+      sk.view.direction === "unsure" && sk.view.horizonDays === 30 && sk.signal.kind === "SELL" && sk.signal.since === META_SINCE && sk.signal.date === META_DATE && sk.signal.close === META_CLOSE &&
+      sk.deletedAt === null && sk.review.reviewedAt === null, sk);
+  t("…Model 7C's judgment of that day, frozen like the journal's own (model m7c · in the list · state sell) — so the journal follows the price after it and never judges it again",
+    !!sk && sk.rules.model === "m7c" && sk.rules.inList === true && sk.rules.state === "sell" && sk.rules.close === META_CLOSE && !("ok" in sk.rules) && !("blocked" in sk.rules) &&
+      sk.verdict.model === "m7c" && sk.verdict.rulesSay === "sell" && /เหตุการณ์|สัญญาณ SELL/.test(sk.context.event), sk && { rules: sk.rules, verdict: sk.verdict, ev: sk.context.event });
+  var rsk = resultsOf(rsk0);
+  t("…META's tile steps aside: the sell side has no META · the line under the signals names it — SELL · ถือต่อ · the reason — with a way back",
+    skSig(rsk0, "META") === "" && !!skSig(rsk0, "SHOP") && /บันทึกว่าไม่ทำ/.test(skLine(rsk0)) && /<b>META<\/b>/.test(skLine(rsk0)) && /อยากถือต่อ · รองบ/.test(skLine(rsk0)) &&
+      !!pick(rsk0, ".sdt-sig-unskip", "data-unskip", sk && sk.id) && /สัญญาณเปลี่ยน/.test(text(skLine(rsk0))), text(skLine(rsk0)).slice(0, 400));
+  t("…kept for every page (sdtSkips_v1: META SELL since its first day) · the form closed · the trades card says it was saved", (function () {
+    var k = JSON.parse(SK.store.sdtSkips_v1 || "null"); return !!k && k.items.length === 1 && k.items[0].ticker === "META" && k.items[0].kind === "SELL" && k.items[0].since === META_SINCE && k.items[0].pending === false;
+  })() && formOf(rsk0) === "" && /บันทึกว่าไม่ทำ META แล้ว/.test(trOf(rsk0)), SK.store.sdtSkips_v1);
+  var keptAl = JSON.parse(SK.store.sdtAlerts_v1 || "null");
+  t("…META's alert, if it is one, is kept as found but read no more (the banner · /home · the menu)",
+    !!keptAl && SK.S.readAlerts().every(function (a) { return a.ticker !== "META"; }) && (keptAl.items.some(function (a) { return a.ticker === "META"; }) ? SK.S.readAlerts().length === keptAl.items.length - 1 : true));
+  // a redraw (a scan, a weight typed) keeps it aside
+  await SK.P.load(rsk0);
+  await tick();
+  t("a new scan of the same closes → META stays aside (the same run)", skSig(rsk0, "META") === "" && /<b>META<\/b>/.test(skLine(rsk0)));
+  // seen in the preview: "ไม่มีสัญญาณขาย" under ขาย / ลด while the summary and the table still say SELL META — there is one,
+  // set aside: the side says nothing is left to decide on it
+  t("…the sell side, its one signal aside, says nothing is left to decide there — not that there is no sell signal · the buy side keeps its tiles",
+    /data-side="sell"[^]*?<p class="sdt-sig-none">ไม่มีสัญญาณขายที่ยังต้องตัดสินใจ/.test(resultsOf(rsk0)) && resultsOf(rsk0).indexOf('<p class="sdt-sig-none">ไม่มีสัญญาณขาย</p>') < 0 && !!skSig(rsk0, "SHOP"),
+    (resultsOf(rsk0).match(/data-side="sell"[^]*?<\/p>/) || [""])[0].slice(0, 300));
+
+  // the way back: tapped once it asks, twice it deletes the entry (the journal's tombstone) and the card is back
+  pick(rsk0, ".sdt-sig-unskip", "data-unskip", sk.id).fire("click");
+  t("เอากลับมา tapped once → it asks (nothing sent)", SK.jr.puts.length === 1 && pick(rsk0, ".sdt-sig-unskip", "data-unskip", sk.id).textContent === "กดอีกครั้งเพื่อเอาการ์ดกลับมา");
+  pick(rsk0, ".sdt-sig-unskip", "data-unskip", sk.id).fire("click");
+  await tick();
+  var tput = SK.jr.puts[1] || { entries: [] }, tomb = tput.entries.filter(function (e) { return e.id === sk.id; })[0];
+  t("…twice → the entry is deleted as the journal deletes (a tombstone: id · date · symbol · stamps only) · META's tile is back · no skip kept",
+    SK.jr.puts.length === 2 && !!tomb && !!tomb.deletedAt && !("signal" in tomb) && !("source" in tomb) && !!skSig(rsk0, "META") && skLine(rsk0) === "" &&
+      JSON.parse(SK.store.sdtSkips_v1).items.length === 0, tomb);
+
+  // the journal already holds a skip of this run (another device, an earlier visit) → aside from the first draw after the read
+  var SKE = skipEntryOf("e_skpre001", "META", "SELL", META_SINCE);
+  // barDate = the latest close the user saw when skipping (signal.date) — 12-14, META's latest here, unless said
+  function skipEntryOf(id, tk, kind, since, barDate) {
+    return { id: id, createdAt: "2026-12-15T02:00:00.000Z", updatedAt: "2026-12-15T02:00:00.000Z", deletedAt: null, date: "2026-12-15", symbol: tk, label: "",
+      context: { event: "", feelings: [], note: "" }, view: { direction: "unsure", horizonDays: 30 }, action: { kind: kind === "BUY" ? "none" : "hold", plan: "รอดูอีกสักวันสองวัน", tradeIds: [] },
+      rules: { model: "m7c", state: "sell" }, verdict: { model: "m7c", compliance: "n/a" }, review: { reviewedAt: null, selfVerdict: null, lesson: "" }, source: "sdt", signal: { kind: kind, since: since, date: barDate || "2026-12-14", close: 100 } };
+  }
+  var SP = page({ series: demoSeries, storedV2: MANUAL, journal: { v: 1, updatedAt: "x", entries: [SKE], trades: [] }, now: TJ_NOW }), rsk1 = new Root();
+  SP.doc.rootEl = rsk1;
+  await SP.P.load(rsk1);
+  await tick();
+  t("a skip already in the journal → after the read, META is aside and the list is kept (nothing written to the server)",
+    skSig(rsk1, "META") === "" && /รอดูอีกสักวันสองวัน/.test(skLine(rsk1)) && SP.jr.puts.length === 0 && JSON.parse(SP.store.sdtSkips_v1).items[0].id === "e_skpre001");
+  // an earlier run: begun 01-05, skipped on its close of 01-09 — today's run began after that (the fixture once paired a January
+  // first day with a December close: a run in force on 12-14 since 01-05 would BE today's run)
+  var SKO = page({ series: demoSeries, storedV2: MANUAL, journal: { v: 1, updatedAt: "x", entries: [skipEntryOf("e_skold001", "META", "SELL", "2026-01-05", "2026-01-09")], trades: [] }, now: TJ_NOW }), rsk2 = new Root();
+  SKO.doc.rootEl = rsk2;
+  await SKO.P.load(rsk2);
+  await tick();
+  t("a skip of an earlier run of META SELL (another first day) does not hide today's signal — a new run is a new signal", !!skSig(rsk2, "META") && skLine(rsk2) === "");
+  // independent review C1: a run longer than the scan's judged bars (~90 of ~289) is cut at its first bar with SMA 200 — that
+  // first day moves on with every scan. The skip was made when the window showed an earlier first day (09-01); today's scan
+  // shows META_SINCE. The run was in force on the close the user saw (12-14) → the same run: still aside.
+  var SKW = page({ series: demoSeries, storedV2: MANUAL, journal: { v: 1, updatedAt: "x", entries: [skipEntryOf("e_skwin01", "META", "SELL", "2026-09-01")], trades: [] }, now: TJ_NOW }), rskw = new Root();
+  SKW.doc.rootEl = rskw;
+  await SKW.P.load(rskw);
+  await tick();
+  t("C1: the same run, its first day seen earlier in an older window (09-01 → " + META_SINCE + ") → META stays aside, named in the list",
+    skSig(rskw, "META") === "" && /<b>META<\/b>/.test(skLine(rskw)) && !!pick(rskw, ".sdt-sig-unskip", "data-unskip", "e_skwin01"), [META_SINCE, text(skLine(rskw)).slice(0, 200)]);
+  // …but a skip made on a close this scan has not reached (another device scanned later) cannot be matched by date — only the
+  // same first day would do
+  var SKL = page({ series: demoSeries, storedV2: MANUAL, journal: { v: 1, updatedAt: "x", entries: [skipEntryOf("e_sklate1", "META", "SELL", "2026-12-15", "2026-12-16")], trades: [] }, now: TJ_NOW }), rskl = new Root();
+  SKL.doc.rootEl = rskl;
+  await SKL.P.load(rskl);
+  await tick();
+  t("…a skip of a run begun after this scan's latest close (another device, a later scan) does not hide this scan's META", !!skSig(rskl, "META") && skLine(rskl) === "");
+  function entrySince(tk) { return SK.ST.indicatorsOf(SK.ST.cleanSeries(demoSeries(tk), Date.parse(TJ_NOW))).runs.entry.since; }
+  var SA = page({ series: demoSeries, storedV2: MANUAL, journal: { v: 1, updatedAt: "x", entries: [SKE, skipEntryOf("e_skshop1", "SHOP", "BUY", entrySince("SHOP")), skipEntryOf("e_sknvda1", "NVDA", "BUY", entrySince("NVDA"))], trades: [] }, now: TJ_NOW }), rsk3 = new Root();
+  SA.doc.rootEl = rsk3;
+  await SA.P.load(rsk3);
+  await tick();
+  t("every signal skipped (META SELL · SHOP and NVDA BUY) → the signals card is calm (nothing left to decide), the three skipped named under it",
+    !skSig(rsk3, "META") && !skSig(rsk3, "SHOP") && !skSig(rsk3, "NVDA") && !rsk3.querySelector(".sdt-sig-skip") &&
+    /ไม่มีสัญญาณที่ยังต้องตัดสินใจ/.test(resultsOf(rsk3)) && ["META", "SHOP", "NVDA"].every(function (tk) { return skLine(rsk3).indexOf("<b>" + tk + "</b>") >= 0; }) && /ไม่ซื้อ/.test(skLine(rsk3)), text(resultsOf(rsk3)).slice(0, 300));
+
+  // offline: kept in this browser (its own queue), aside at once, said not on the server yet — sent by ส่งอีกครั้ง
+  var SF = page({ series: demoSeries, storedV2: MANUAL, journal: JDOC, now: TJ_NOW, journalFail: { put: "throw" } }), rsk4 = new Root();
+  SF.doc.rootEl = rsk4;
+  await SF.P.load(rsk4);
+  await tick();
+  pick(rsk4, ".sdt-sig-skip", "data-skip", "SHOP").fire("click");
+  t("SHOP (BUY) → the reasons are a buy's (ไม่มีเงิน …), not อยากถือต่อ", !!pick(rsk4, ".sdt-skf-why", "data-why", "cash") && !pick(rsk4, ".sdt-skf-why", "data-why", "keep"));
+  rsk4.querySelector(".sdt-skf-save").fire("click");
+  await tick();
+  var qd = JSON.parse(SF.store.sdtJournalPendingEntries_v1 || "[]");
+  t("nothing tapped or typed is fine (the reason is not required) · offline → the entry waits in this browser's queue (ไม่ซื้อ = ไม่ทำอะไร) · SHOP is aside at once, marked not on the server yet",
+    qd.length === 1 && qd[0].symbol === "SHOP" && qd[0].action.kind === "none" && qd[0].action.plan === "" && skSig(rsk4, "SHOP") === "" && /ยังไม่ถึงเซิร์ฟเวอร์/.test(skLine(rsk4)) &&
+      /ยังไม่ถึงเซิร์ฟเวอร์[^<]*1 บันทึกว่าไม่ทำ/.test(trOf(rsk4)) && JSON.parse(SF.store.sdtSkips_v1).items[0].pending === true, [qd.length, text(trOf(rsk4)).slice(0, 300)]);
+  SF.jr.fail = {};
+  rsk4.querySelector(".sdt-tr-retry").fire("click");
+  await tick();
+  t("ส่งอีกครั้ง once the server answers → sent (the PUT has it), the queue is empty, the mark goes",
+    SF.jr.puts.length === 1 && SF.jr.puts[0].entries.some(function (e) { return e.id === qd[0].id && e.source === "sdt"; }) && SF.store.sdtJournalPendingEntries_v1 === "[]" &&
+      !/ยังไม่ถึงเซิร์ฟเวอร์/.test(skLine(rsk4)) && JSON.parse(SF.store.sdtSkips_v1).items[0].pending === false, [SF.jr.puts.length, SF.store.sdtJournalPendingEntries_v1]);
+
+  // the lock hides money — a skip carries none: the button works, the form shows no baht or share count
+  var SL = page({ series: demoSeries, storedV2: MANUAL, journal: JDOC, now: TJ_NOW, locked: true }), rsk5 = new Root();
+  SL.doc.rootEl = rsk5;
+  await SL.P.load(rsk5);
+  await tick();
+  pick(rsk5, ".sdt-sig-skip", "data-skip", "META").fire("click");
+  t("locked: บันทึกว่าไม่ทำ still opens its form (nothing in it to hide)", /id="sdtSkipForm"/.test(formOf(rsk5)) && !/฿|XXX/.test(formOf(rsk5)));
+  t("stylesheet: the two buttons of a tile sit in a wrapping row · the skipped line is styled", ruleWith(css, ".sdt-sig-acts", /flex-wrap:\s*wrap/) && ruleWith(css, ".sdt-sig-skipped", /./));
+  // seen in the preview (2026-12-18): a border a shade lighter was all that marked the reason picked — it must fill like
+  // every other pressed toggle of this page (the holdings ✓ PLTR, the source, the table filter)
+  t("stylesheet: the reason picked fills like the page's other pressed toggles (--sdt-on-bg / --sdt-on-ink)",
+    ruleWith(css, '.sdt-skf-why[aria-pressed="true"]', /background:\s*var\(--sdt-on-bg\)/) && ruleWith(css, '.sdt-skf-why[aria-pressed="true"]', /color:\s*var\(--sdt-on-ink\)/));
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(function (e) { console.log("  FAIL  test threw — " + (e && e.stack || e)); process.exit(1); });

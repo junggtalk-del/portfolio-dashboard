@@ -117,12 +117,15 @@
     } catch (e) { /* no observer: the first draw still stands */ }
   }
   var KEY = "sdtAlerts_v1";   // = SystemTradingStore.KEYS.alerts
+  // 2026-12-18 · บันทึกว่าไม่ทำ: the signals the user chose not to act on (= SystemTradingStore.KEYS.skips) — alertsInfo
+  // leaves them out, so another tab setting one aside (or bringing it back) redraws the card too
+  var SKIPS_KEY = "sdtSkips_v1";
   function boot() {
     render();
     watch();
     if (typeof root.addEventListener === "function") {
       root.addEventListener("sdt-alerts-changed", render);
-      root.addEventListener("storage", function (e) { if (!e || e.key === KEY || e.key === null) render(); });
+      root.addEventListener("storage", function (e) { if (!e || e.key === KEY || e.key === SKIPS_KEY || e.key === null) render(); });
     }
   }
 

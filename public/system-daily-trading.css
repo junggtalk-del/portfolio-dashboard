@@ -407,8 +407,28 @@ a.sdt-alert-last:hover { border-color: var(--gc-ink); }
 .sdt-trf-btns { display: flex; flex-wrap: wrap; gap: 8px 10px; margin: 0; }
 /* ขายหมด is always in the form and shown or hidden in place — .gc-btn's inline-flex would beat the browser's [hidden] */
 .sdt-trf-all[hidden] { display: none; }
-/* "บันทึกว่าทำแล้ว" on a signal tile: a quiet button at the foot of the tile */
-.sdt-sig-log { justify-self: start; min-height: 36px; margin-top: 4px; padding: 4px 14px; font-size: 12.5px; }
+/* "บันทึกว่าทำแล้ว" · "บันทึกว่าไม่ทำ" (2026-12-18) on a signal tile: two quiet buttons at its foot, side by side —
+   one under the other on a narrow phone */
+.sdt-sig-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-self: start; margin-top: 4px; }
+.sdt-sig-log, .sdt-sig-skip { min-height: 36px; padding: 4px 14px; font-size: 12.5px; }
+/* the signals set aside (บันทึกว่าไม่ทำ): one quiet line each under the signals — what was decided, why, the way back */
+.sdt-sig-skipped { display: grid; gap: 6px; padding: 10px 14px 12px; border-radius: 14px; background: var(--sdt-chip); border: 1px dashed var(--sdt-chip-line); }
+.sdt-skl { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.sdt-skl-i { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; line-height: 1.5; color: var(--gc-ink-2); }
+.sdt-skl-i b { color: var(--gc-ink); }
+.sdt-skl-does { font-weight: 700; color: var(--gc-ink); }
+.sdt-skl-at, .sdt-skl-note { font-size: 12px; color: var(--gc-ink-3); }
+.sdt-skl-pend { font-size: 12px; font-weight: 700; color: var(--sdt-warn); }
+.sdt-skl-note { margin: 0; line-height: 1.5; }
+.sdt-sig-unskip { min-height: 36px; padding: 4px 12px; font-size: 12.5px; }
+/* the short form of บันทึกว่าไม่ทำ: the reasons are chips to tap (one at a time) */
+.sdt-skf-q { margin: 0; font-size: 13px; font-weight: 700; color: var(--gc-ink); }
+.sdt-skf-q small { font-weight: 500; color: var(--gc-ink-2); }
+.sdt-skf-whys { display: flex; flex-wrap: wrap; gap: 8px; }
+.sdt-skf-why { min-height: 36px; padding: 4px 14px; font-size: 13px; }
+.sdt-skf-why[aria-pressed="true"] { background: var(--sdt-on-bg); color: var(--sdt-on-ink); border-color: var(--sdt-on-bg); }
+.sdt-skf-why[aria-pressed="true"]::before { content: "✓ "; }
+.sdt-skf-note .gc-field { font-size: 16px; font-weight: 500; }
 @media (max-width: 480px) { .sdt-tr-total { font-size: 32px; } .sdt-tr-pct { font-size: 17px; } }
 /* a phone: each fill is a short block instead of a table row that needs scrolling sideways — date · side · shares ·
    price · baht on one line, what it was against the signal below, แก้ at the end */

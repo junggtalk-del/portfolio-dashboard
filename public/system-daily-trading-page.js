@@ -337,6 +337,11 @@
   function tradeOf(r, lock) {
     return weight(Math.abs(r.deltaWeight)) + (r.deltaAllocation == null ? "" : " ≈ " + baht(Math.abs(r.deltaAllocation), lock) + (r.deltaShares == null ? "" : " · " + shares(Math.abs(r.deltaShares), lock) + " หุ้น"));
   }
+  // the signal tiles: the weight and the baht, no share count (the user, 2026-12-18: "ส่วนสัญญาณซื้อ / ขายวันนี้ ให้ตัด
+  // จำนวนหุ้นออกไป ไม่ต้องแสดง") — the table's notes and the trades form keep tradeOf's share count
+  function sigTradeOf(r, lock) {
+    return weight(Math.abs(r.deltaWeight)) + (r.deltaAllocation == null ? "" : " ≈ " + baht(Math.abs(r.deltaAllocation), lock));
+  }
   // which of the three entry conditions a stock that is not held fails
   function failsOf(r) {
     var out = [];
@@ -462,18 +467,18 @@
     if (r.action === "SELL") {
       kind = "sell"; badge = '<span class="sdt-badge sdt-b-sell">' + LABEL.SELL + "</span>"; why = "Close ≤ SMA 200";
       // no weight known: the target the engine counted is an assumption — not an amount to print as an order
-      amt = r.heldWeight == null ? "ขายทั้งหมดที่ถืออยู่" : "ขายทั้งหมด " + tradeOf(r, lock);
+      amt = r.heldWeight == null ? "ขายทั้งหมดที่ถืออยู่" : "ขายทั้งหมด " + sigTradeOf(r, lock);
     } else if (r.action === "REDUCE") {
       kind = "reduce"; badge = '<span class="sdt-badge sdt-b-reduce">' + LABEL.REDUCE + "</span>"; why = "EMA 12 ≤ EMA 26";
       // no weight known: where to end up, not a sell order of the page's own making — the amount only as "if at the full target"
-      if (r.heldWeight == null) { amt = "ลดให้เหลือ " + weight(r.weight); extra.push(NO_WEIGHT[pm ? 1 : 0] + " — ถ้าถือเต็ม" + TARGET + " " + cap + " คือขายออก " + tradeOf(r, lock)); }
-      else amt = "ขายออก " + tradeOf(r, lock) + " → เหลือ " + weight(r.weight);
+      if (r.heldWeight == null) { amt = "ลดให้เหลือ " + weight(r.weight); extra.push(NO_WEIGHT[pm ? 1 : 0] + " — ถ้าถือเต็ม" + TARGET + " " + cap + " คือขายออก " + sigTradeOf(r, lock)); }
+      else amt = "ขายออก " + sigTradeOf(r, lock) + " → เหลือ " + weight(r.weight);
     } else if (toppedUp(r)) {
       kind = "topup"; badge = '<span class="sdt-badge sdt-b-hold sdt-b-topup">' + TOPUP + "</span>"; why = "ผ่านครบ 3 เงื่อนไข · ถืออยู่ " + weight(r.currentWeight) + " ต่ำกว่า" + BAND + " " + rowBand(r);
-      amt = "ซื้อเพิ่ม " + tradeOf(r, lock) + " → เป็น " + weight(r.weight);
+      amt = "ซื้อเพิ่ม " + sigTradeOf(r, lock) + " → เป็น " + weight(r.weight);
     } else {
       kind = "buy"; badge = '<span class="sdt-badge sdt-b-buy">' + LABEL.BUY + "</span>"; why = "ผ่านครบ 3 เงื่อนไข";
-      amt = "ซื้อ " + tradeOf(r, lock);
+      amt = "ซื้อ " + sigTradeOf(r, lock);
     }
     if (has(r, "partial")) extra.push("ได้เท่าที่เงินเหลือ (เป้า " + cap + ")");
     if (has(r, "stale")) extra.push("ราคาล่าสุด " + thShort(r.date));
@@ -483,16 +488,53 @@
       (unconfirmed(r) ? '<span class="sdt-sig-flag">' + UNCONFIRMED + "</span>" : "") + "</span>" +
       '<span class="sdt-sig-amt">' + amt + '</span><span class="sdt-sig-why">' + why + "</span>" +
       extra.map(function (x) { return '<span class="sdt-sig-note">' + esc(x) + "</span>"; }).join("") +
-      // round seven: done it for real → the trades card's form, filled in from this tile (its price and size to correct)
-      (logBtn ? '<button type="button" class="gc-btn gc-btn-ghost sdt-sig-log" data-log="' + r.ticker + '" aria-label="บันทึกว่าทำแล้ว ' + r.ticker + '">บันทึกว่าทำแล้ว</button>' : "") + "</div>";
+      // round seven: done it for real → the trades card's form, filled in from this tile (its price and size to correct) ·
+      // 2026-12-18: not done, on purpose → บันทึกว่าไม่ทำ (only a signal with its first day: that is what tells this run
+      // from the next one)
+      (logBtn ? '<span class="sdt-sig-acts"><button type="button" class="gc-btn gc-btn-ghost sdt-sig-log" data-log="' + r.ticker + '" aria-label="บันทึกว่าทำแล้ว ' + r.ticker + '">บันทึกว่าทำแล้ว</button>' +
+        (signalOfRow(r) ? '<button type="button" class="gc-btn gc-btn-ghost sdt-sig-skip" data-skip="' + r.ticker + '" aria-label="บันทึกว่าไม่ทำ ' + r.ticker + '">บันทึกว่าไม่ทำ</button>' : "") + "</span>" : "") + "</div>";
+  }
+  // บันทึกว่าไม่ทำ (2026-12-18 · the user: "เผื่ออยากจะถือ หรือ อยากจะไม่ทำตามกฎ อะไรก็ว่ากันไป"): a row's signal as the
+  // skips know it — { ticker, kind, since, date } · null = nothing to trade, or no first day to tell this run by
+  var SKIP_DOES = { SELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ" };
+  function signalOfRow(r) {
+    var k = signalKindOf(r);
+    // date = the row's latest close: a skip made on that close or before it can still cover this run when its first day was
+    // read earlier, in an older scan window (SystemTradingStore.isSkipped — independent review C1)
+    return k && typeof r.since === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.since) ? { ticker: r.ticker, kind: k, since: r.since, date: r.date } : null;
+  }
+  // the skips of this row's signal (the same stock · kind · first day) — more than one when two devices each kept one
+  function skipsOfRow(r, skips) {
+    var s = signalOfRow(r);
+    return s ? skips.filter(function (x) { return S.isSkipped(s, [x]); }) : [];
+  }
+  function isAside(r, skips) { return skipsOfRow(r, skips).length > 0; }
+  // the line under the signals: each signal set aside, what was decided, why — and the way back (tapped twice)
+  function skippedHtml(list, armed) {
+    if (!list.length) return "";
+    return '<div class="sdt-sig-skipped"><h3 class="sdt-sig-sh">บันทึกว่าไม่ทำ <b>' + list.length + '</b></h3><ul class="sdt-skl">' + list.map(function (x) {
+      var r = x.r, k = signalKindOf(r), ids = x.skips.map(function (y) { return y.id; }).join(",");
+      var whys = x.skips.map(function (y) { return y.why; }).filter(function (w) { return !!w; });
+      var at = x.skips[0].at, pend = x.skips.some(function (y) { return y.pending; });
+      return '<li class="sdt-skl-i"><span class="sdt-badge sdt-b-' + ALERT_BADGE[k] + '">' + ALERT_LABEL[k] + "</span> <b>" + r.ticker + '</b> <span class="sdt-skl-does">' + SKIP_DOES[k] + "</span>" +
+        (whys.length ? ' · <span class="sdt-skl-why">' + esc(whys.join(" · ")) + "</span>" : "") +
+        (at ? ' <span class="sdt-skl-at">บันทึก ' + thShort(at) + "</span>" : "") +
+        (pend ? ' <span class="sdt-skl-pend">ยังไม่ถึงเซิร์ฟเวอร์</span>' : "") +
+        ' <button type="button" class="gc-btn gc-btn-ghost sdt-sig-unskip" data-unskip="' + esc(ids) + '" aria-label="เอาการ์ด ' + r.ticker + ' กลับมา">' +
+        (armed === ids ? "กดอีกครั้งเพื่อเอาการ์ดกลับมา" : "เอากลับมา") + "</button></li>";
+    }).join("") + '</ul><p class="sdt-skl-note">การ์ดจะกลับมาเองเมื่อสัญญาณเปลี่ยน — เงื่อนไขหลุดแล้วกลับมาครบใหม่นับเป็นสัญญาณใหม่ · บันทึกอยู่ใน Decision Journal</p></div>';
   }
   // money = the line that says where the baht amounts come from and which rate the share counts use ("" = no amounts)
   // alerts = the alerts running now, each with its `day` (round six) — their tiles carry a chip
-  function signalsHtml(res, lock, pm, money, alerts, logBtn) {
-    var alertOf = Object.create(null);
+  // skips = the signals the user chose not to act on (2026-12-18): their tiles step aside into the line under the
+  // signals · armed = the เอากลับมา tapped once (its ids)
+  function signalsHtml(res, lock, pm, money, alerts, logBtn, skips, armed) {
+    var alertOf = Object.create(null), sk = Array.isArray(skips) ? skips : [], aside = [];
     (Array.isArray(alerts) ? alerts : []).forEach(function (a) { alertOf[a.ticker] = a; });
-    var sells = res.rows.filter(function (r) { return r.action === "SELL" || (r.action === "REDUCE" && !reduceDone(r)); });
-    var buys = res.rows.filter(toppedUp).concat(res.rows.filter(function (r) { return r.action === "BUY"; }));
+    function kept(r) { var m = skipsOfRow(r, sk); if (m.length) aside.push({ r: r, skips: m }); return !m.length; }
+    var sells = res.rows.filter(function (r) { return r.action === "SELL" || (r.action === "REDUCE" && !reduceDone(r)); }).filter(kept);
+    var buys = res.rows.filter(toppedUp).concat(res.rows.filter(function (r) { return r.action === "BUY"; })).filter(kept);
+    var skipped = skippedHtml(aside, armed);
     var waiting = res.rows.filter(function (r) { return has(r, "topup-no-cash"); }).concat(res.rows.filter(function (r) { return r.action === "WAIT"; }));
     var open = res.rows.filter(unjudged), over = res.rows.filter(aboveBand);
     function names(list, mark) { return list.map(function (r) { return "<b>" + r.ticker + "</b>" + (mark && r.held ? " (" + TOPUP + ")" : ""); }).join(" · "); }
@@ -503,7 +545,8 @@
     var head = '<h2 class="sdt-sig-h">สัญญาณซื้อ / ขายวันนี้' + (res.asOf ? ' <span class="sdt-sig-asof">จากราคาปิด ' + thLong(res.asOf) + "</span>" : "") + "</h2>";
     if (!sells.length && !buys.length) {
       return '<section class="gc-card gc-neutral sdt-card sdt-signals sdt-sig-quiet" aria-label="สัญญาณซื้อและขายของวันนี้">' + head +
-        '<p class="sdt-sig-calm"><b>ไม่มีสัญญาณซื้อหรือขาย</b> ในรอบนี้</p>' + wait + above + unj + "</section>";
+        (aside.length ? '<p class="sdt-sig-calm"><b>ไม่มีสัญญาณที่ยังต้องตัดสินใจ</b> — ทุกสัญญาณของรอบนี้บันทึกว่าไม่ทำแล้ว</p>' : '<p class="sdt-sig-calm"><b>ไม่มีสัญญาณซื้อหรือขาย</b> ในรอบนี้</p>') +
+        skipped + wait + above + unj + "</section>";
     }
     function side(key, title, list, none, tail) {
       return '<div class="sdt-sig-side sdt-sig-side-' + key + '" data-side="' + key + '"><h3 class="sdt-sig-sh">' + title + " <b>" + list.length + "</b></h3>" +
@@ -511,8 +554,13 @@
     }
     // said where the figures are: whose money the ≈ ฿ is, and the rate behind the share counts (no amount in the line:
     // it reads the same under the lock)
+    // a side whose signals are all set aside has one — the rules still say it (the summary, the table): nothing is left to
+    // decide there, said so, rather than "no signal"
+    function asideOn(key) { return aside.some(function (x) { var k = signalKindOf(x.r); return (k === "SELL" || k === "REDUCE") === (key === "sell"); }); }
+    var noneSell = asideOn("sell") ? "ไม่มีสัญญาณขายที่ยังต้องตัดสินใจ — บันทึกว่าไม่ทำไว้ด้านล่าง" : "ไม่มีสัญญาณขาย";
+    var noneBuy = asideOn("buy") ? "ไม่มีสัญญาณซื้อที่ยังต้องตัดสินใจ — บันทึกว่าไม่ทำไว้ด้านล่าง" : "ไม่มีสัญญาณซื้อ";
     return '<section class="gc-card gc-neutral sdt-card sdt-signals sdt-sig-on" aria-label="สัญญาณซื้อและขายของวันนี้">' + head +
-      '<div class="sdt-sig-cols">' + side("sell", "ขาย / ลด", sells, "ไม่มีสัญญาณขาย", "") + side("buy", "ซื้อ / เติม", buys, "ไม่มีสัญญาณซื้อ", wait) + "</div>" + above + unj +
+      '<div class="sdt-sig-cols">' + side("sell", "ขาย / ลด", sells, noneSell, "") + side("buy", "ซื้อ / เติม", buys, noneBuy, wait) + "</div>" + skipped + above + unj +
       (money ? '<p class="sdt-sig-cap">' + money + "</p>" : "") + "</section>";
   }
 
@@ -523,9 +571,11 @@
   // The rate is printed as the share counts used it (ECB rates carry 3 decimals — 34.055 — and toFixed(2) made that
   // "34.05"): a share count = its baht ÷ this rate ÷ Close ($) must work out by hand from the page.
   function rateText(v) { return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 }); }
+  // the signals block has no share count (2026-12-18): its line says where the baht come from and stops there · the line
+  // under the table goes on to the rate behind the share counts in the table's notes
+  function moneyBase(pm) { return "จำนวนเงิน (฿) = " + (pm ? "มูลค่าพอร์ตใน " + PM_NAME : "เงินทุนทั้งพอร์ตที่กรอก") + " × น้ำหนัก"; }
   function moneyNote(pm, fx) {
-    return "จำนวนเงิน (฿) = " + (pm ? "มูลค่าพอร์ตใน " + PM_NAME : "เงินทุนทั้งพอร์ตที่กรอก") + " × น้ำหนัก · " +
-      (fx ? "จำนวนหุ้นคิดที่ USD/THB " + rateText(fx.thb) + (fx.date ? " (ECB " + thShort(fx.date) + ")" : "") : NO_FX);
+    return moneyBase(pm) + " · " + (fx ? "จำนวนหุ้นคิดที่ USD/THB " + rateText(fx.thb) + (fx.date ? " (ECB " + thShort(fx.date) + ")" : "") : NO_FX);
   }
   // The invested · cash cards (round six — the user: "จำนวนเงินควรเท่ากัน ทั้งส่วนของการลงทุน และเงินสด"). Two moments:
   //   now    AI Portfolio Manager as the source: the figures that page prints — invested = 100 − its cash %, "ลงทุน ฿…" =
@@ -585,7 +635,7 @@
     var rows = filter === "ALL" ? res.rows : res.rows.filter(function (r) { return r.action === filter; });
     var outBp = bp(tt.outsidePct || 0), outside = Array.isArray(view.outside) ? view.outside : [];
     var fx = view.fx && typeof view.fx.thb === "number" && view.fx.thb > 0 ? view.fx : null;
-    var money = tt.capital != null ? moneyNote(pm, fx) : "";
+    var money = tt.capital != null ? moneyNote(pm, fx) : "", sigMoney = tt.capital != null ? moneyBase(pm) : "";
     var notice = "";
     if (view.unscanned && view.unscanned.length) notice += '<p class="sdt-warn sdt-unscanned">ยังไม่มีราคาของ ' + esc(view.unscanned.join(", ")) + " (เพิ่มเข้ามาหลังการสแกนครั้งล่าสุด) — กด " + SCAN_LABEL + " เพื่อดึงราคา</p>";
     if (view.failed && view.failed.length) notice += '<p class="sdt-warn">โหลดราคาไม่ได้ ' + view.failed.length + " ตัว: " + esc(view.failed.join(", ")) + " — กด Refresh / Scan Signals เพื่อลองใหม่" +
@@ -619,7 +669,7 @@
         "<td></td><td></td><td></td><td></td><td></td>" +
         '<td class="gc-cell-num">' + weight(tt.cashPct) + '</td><td class="gc-cell-num">' + baht(tt.cashValue, lock) + "</td></tr>";
     }
-    return signalsHtml(res, lock, pm, money, view.alerts, !!view.log) + '<section class="sdt-summary">' +
+    return signalsHtml(res, lock, pm, sigMoney, view.alerts, !!view.log, view.skips, view.unskipArmed) + '<section class="sdt-summary">' +
       sumCard("Total Invested in Stocks", "invested", fig, lock) + sumCard("Cash / SGOV Reserve", "cash", fig, lock) +
       '<article class="gc-card gc-neutral gc-tile sdt-sum"><span class="sdt-sum-t">สัญญาณวันนี้</span><div class="sdt-counts">' +
       COUNTS.map(function (a) { return '<div class="sdt-count sdt-c-' + a.toLowerCase() + '"><span>' + a + '</span><b class="gc-num gc-num-s" data-count="' + a + '">' + c[a] + "</b></div>"; }).join("") +
@@ -836,16 +886,20 @@
     else {
       held = heldNow();
       res = res || result(held);
-      var live = liveAlerts(ST.alertsOf(res), nowMs);
+      var live = liveAlerts(ST.alertsOf(res), nowMs), sk = skipsNow();
+      // kept as found — every reader leaves the skipped ones out, so เอากลับมา brings them back
       S.writeAlerts(live, state.scannedAt);   // refused when another tab already wrote them from a newer scan
-      drawAlert(root, live, res.rows);
+      // 2026-12-18: a signal the user chose not to act on is no alert here either — nor the "latest signal" of the calm card
+      live = live.filter(function (a) { return !S.isSkipped(a, sk); });
+      drawAlert(root, live, res.rows.filter(function (r) { return !isAside(r, sk); }));
       // a ticker no longer watched is not reported as failed
       var watched = tickers(), failed = state.failed.filter(function (tk) { return watched.indexOf(tk) >= 0; });
       var fig = figuresOf(res, held.pm ? state.pm.view : null);
       if (held.pm && state.pm.kept && state.pm.error) fig.stale = true;
       state.lastRes = res;   // the rows a signal tile's "บันทึกว่าทำแล้ว" fills the trades form from
       el.innerHTML = resultsHtml(res, { filter: state.filter, locked: locked(), failed: failed, cached: state.cached, pm: held.pm, outside: held.outside, fx: state.fx,
-        noMoney: res.totals.capital == null ? (held.pm ? "pm" : "manual") : null, figures: fig, alerts: live, unscanned: unscannedNow(), log: !!trades });
+        noMoney: res.totals.capital == null ? (held.pm ? "pm" : "manual") : null, figures: fig, alerts: live, unscanned: unscannedNow(), log: !!trades,
+        skips: sk, unskipArmed: state.unskipArmed });
       wireResults(root);
       if (trades) trades.drawCard();   // new closes or a new rate move the open round trips (redrawn only when they changed)
       return;
@@ -1106,6 +1160,23 @@
         if (trades && row) trades.prefill(row);
       });
     });
+    // 2026-12-18: not acted on, on purpose → the short form of บันทึกว่าไม่ทำ (the trades card's slot)
+    each(root.querySelectorAll(".sdt-sig-skip"), function (b) {
+      b.addEventListener("click", function () {
+        var tk = b.getAttribute("data-skip"), row = null;
+        each(state.lastRes ? state.lastRes.rows : [], function (r) { if (r.ticker === tk) row = r; });
+        if (trades && row) trades.skip(row, signalKindOf(row));
+      });
+    });
+    // เอากลับมา: tapped once it asks, twice the skip is deleted from Decision Journal and the tile is back
+    each(root.querySelectorAll(".sdt-sig-unskip"), function (b) {
+      b.addEventListener("click", function () {
+        var ids = b.getAttribute("data-unskip");
+        if (state.unskipArmed !== ids) { state.unskipArmed = ids; b.textContent = "กดอีกครั้งเพื่อเอาการ์ดกลับมา"; return; }
+        state.unskipArmed = null;
+        if (trades) trades.unskip(ids);
+      });
+    });
   }
 
   // ---------------------------------------------------------------- data (system-trading-store.js fetches and keeps)
@@ -1113,8 +1184,15 @@
   // the page's parts (alert banner · config bar · holdings · results · round seven: the real trades card and its form) —
   // each is redrawn on its own afterwards
   var trades = null;
-  // what the trades card reads at every draw: the kept closes, the rate, the lock and the tickers watched
-  function tradesCtx() { return { locked: locked(), series: state.series, fx: state.fx, tickers: tickers() }; }
+  // what the trades card reads at every draw: the kept closes, the rate, the lock and the tickers watched · 2026-12-18:
+  // Model 7C's list (a skip freezes its judgment) and what to do when the skips change (the signals are drawn again)
+  function tradesCtx() {
+    return { locked: locked(), series: state.series, fx: state.fx, tickers: tickers(), watchlist: state.cfg ? watchlistOf(state.cfg) : null,
+      onSkips: function () { if (pageRoot && mounted(pageRoot)) drawResults(pageRoot); } };
+  }
+  // the signals the user chose not to act on: the trades card's (the journal it read, with this browser's queue) — the
+  // list kept for every page when there is no card
+  function skipsNow() { return trades && typeof trades.skips === "function" ? trades.skips() : S.readSkips(); }
   var pageRoot = null;   // the root mounted — a publish that answers later (saveConfig) draws the two-sets card into it
   function mount(root) {
     pageRoot = root;

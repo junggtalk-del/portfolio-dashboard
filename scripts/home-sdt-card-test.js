@@ -142,6 +142,13 @@ A.fireWin("storage", { key: "unrelated" });
 t("a storage event for another key → not redrawn", />NVDA</.test(A.card()));
 A.fireWin("storage", { key: "sdtAlerts_v1" });
 t("a storage event for sdtAlerts_v1 (another tab) → redrawn", />TSLA</.test(A.card()));
+// 2026-12-18 · บันทึกว่าไม่ทำ: another tab set TSLA's SELL aside (sdtSkips_v1) — its alert is kept as found, the card leaves it out
+A.store.sdtSkips_v1 = JSON.stringify({ v: 1, items: [{ id: "e_x", ticker: "TSLA", kind: "SELL", since: "2026-12-14", date: "2026-12-14", close: 1, at: "2026-12-15", why: "", pending: false }] });
+A.fireWin("storage", { key: "sdtSkips_v1" });
+t("บันทึกว่าไม่ทำ: a storage event for sdtSkips_v1 (another tab set TSLA's SELL aside) → redrawn without it", A.card().indexOf(">TSLA<") < 0 && /ไม่มีสัญญาณใหม่ใน 3 วันทำการ/.test(A.card()), A.card().slice(0, 300));
+delete A.store.sdtSkips_v1;
+A.fireWin("storage", { key: "sdtSkips_v1" });
+t("…undone there (เอากลับมา) → TSLA is back", />TSLA</.test(A.card()), A.card().slice(0, 300));
 
 // ---- the clock ----
 var live = A.timers.filter(function (x) { return x.fn; });

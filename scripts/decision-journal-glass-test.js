@@ -270,8 +270,9 @@ function runAll() {
   t("HTML: Inter 700 loaded", /fonts\.googleapis\.com\/css2\?family=Inter:wght@[^"&]*700/.test(DJ_HTML));
   // dj-11 (2026-12-18): Model 7C แทนกฎ 3 ข้อ — CSS + page script ขยับพร้อมกัน
   // dj-12 (2026-12-18): page script เท่านั้น — ผู้ตรวจรอบสุดท้าย (C1 ราคาอ้างอิง · I1 list-unknown) + ค่าตั้งสองชุด · CSS ไม่เปลี่ยน
-  t("HTML: decision-journal.css 20261218-dj-11 · page script 20261218-dj-12 (sdt trades are read-only here)",
-    /decision-journal\.css\?v=20261218-dj-11"/.test(DJ_HTML) && /decision-journal-page\.js\?v=20261218-dj-12"/.test(DJ_HTML));
+  // dj-13 (2026-12-18): page script เท่านั้น — บันทึกว่าไม่ทำจาก System Daily Trading: ชิป System Trading + ป้าย "ไม่ทำตามสัญญาณ …" · CSS ไม่เปลี่ยน
+  t("HTML: decision-journal.css 20261218-dj-11 · page script 20261218-dj-13 (sdt trades are read-only here)",
+    /decision-journal\.css\?v=20261218-dj-11"/.test(DJ_HTML) && /decision-journal-page\.js\?v=20261218-dj-13"/.test(DJ_HTML));
   t("HTML: the loading placeholder is a neutral glass card",
     /<main id="djRoot" class="dj-page"><div class="dj-empty gc-card gc-neutral"><strong>กำลังโหลด Decision Journal…<\/strong><\/div><\/main>/.test(DJ_HTML));
 

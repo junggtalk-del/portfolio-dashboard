@@ -692,10 +692,10 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     var re = /<script src="([^"]+)"/g, m, out = [];
     while ((m = re.exec(body)) !== null) out.push(m[1]);
     return out.join("|") === ["/technical-indicators.js?v=20260617-action-priority",
-      "/system-trading-engine.js?v=20261218-r8b-sdt-7", "/system-trading-store.js?v=20261218-r8b-sdt-7",
+      "/system-trading-engine.js?v=20261218-r9-sdt-7", "/system-trading-store.js?v=20261218-r9-sdt-7",
       "/decision-journal-engine.js?v=20261218-dj-11",
-      "/decision-journal-page.js?v=20261218-dj-12", "/big-cache.js?v=20261110-bc-2",
-      "/app-navigation.js?v=20261218-nav-44"].join("|");
+      "/decision-journal-page.js?v=20261218-dj-13", "/big-cache.js?v=20261110-bc-2",
+      "/app-navigation.js?v=20261218-nav-45"].join("|");
   })(), dj.slice(dj.indexOf("<body")).match(/<script src="[^"]+"/g));
   t("lang th + viewport", /<html lang="th">/.test(dj) && /name="viewport"[^>]*width=device-width/.test(dj));
 
@@ -843,9 +843,10 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     // nav-42 (2026-12-17): ป้ายนับสัญญาณใหม่ของ System Daily Trading บนเมนู + Load Latest Data สแกนสัญญาณให้ด้วย (รอบหก)
     // nav-43 (2026-12-17): SDT_SCRIPTS โหลด system-trading-store.js sdt-8 (รอบแปด: สำเนาค่าตั้งให้หน้ามือถือ /signals + การ์ดบน /home)
     // nav-44 (2026-12-18): SDT_SCRIPTS โหลด engine · pm · store แท็ก 20261218-r8b-sdt-7 (ค่าตั้งสองชุด: หน้าเต็มบอกว่าต่างจากชุดของ /signals ยังไง ให้ผู้ใช้เลือก)
-    t("every HTML that references app-navigation.js uses 20261218-nav-44",
-      navRefs.length >= 19 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261218-nav-44"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261218-nav-44")/.test(readPub(f)); }),
-      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261218-nav-44"/.test(readPub(f)); }));
+    // nav-45 (2026-12-18): บันทึกว่าไม่ทำ — ป้ายบนเมนูไม่นับสัญญาณที่ผู้ใช้เลือกไม่ทำ (sdtSkips_v1) · SDT_SCRIPTS แท็ก 20261218-r9-sdt-7
+    t("every HTML that references app-navigation.js uses 20261218-nav-45",
+      navRefs.length >= 19 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261218-nav-45"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261218-nav-45")/.test(readPub(f)); }),
+      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261218-nav-45"/.test(readPub(f)); }));
     t("every HTML that references privacy.js uses 20261025-pv-2",
       pvRefs.length >= 19 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
       pvRefs.filter(function (f) { return !/privacy\.js\?v=20261025-pv-2"/.test(readPub(f)); }));
@@ -3755,6 +3756,37 @@ section("System Daily Trading fills on the journal (sdt round seven)", function 
     var kept = tradeIn(lastPut(), "t_sdt1");
     t("saving another trade on the journal sends the sdt fill back whole (source · thb · signal untouched)",
       putCalls().length === n0 + 1 && !!kept && kept.source === "sdt" && kept.thb === 7500 && JSON.stringify(kept.signal) === JSON.stringify(SDT.signal), kept);
+    JOURNAL = freshJournal();
+    return freshLogPage();
+  }, function (e) { JOURNAL = freshJournal(); throw e; });
+});
+
+section("บันทึกว่าไม่ทำ from System Daily Trading (2026-12-18)", function () {
+  // หน้า /system-daily-trading บันทึกสัญญาณที่ผู้ใช้เลือกไม่ทำเป็น entry: source "sdt" + signal ที่ตอบ { kind, since, date, close }
+  //   (ถือต่อ / ไม่ทำอะไร · กฎ Model 7C ของวันนั้นแช่แข็ง) — บนหน้านี้: ชิป System Trading + ป้ายบอกว่าไม่ได้ทำตามสัญญาณอะไร
+  var SKIP = { id: "e_sdtskip1", createdAt: "2026-10-02T03:00:00.000Z", updatedAt: "2026-10-02T03:00:00.000Z", deletedAt: null, date: "2026-10-02", symbol: "NVDA", label: "",
+    context: { event: "สัญญาณ SELL ของ Model 7C (เงื่อนไขครบตั้งแต่ราคาปิด 2026-09-30) — บันทึกว่าไม่ทำ", feelings: [], note: "" }, view: { direction: "unsure", horizonDays: 30 },
+    action: { kind: "hold", plan: "อยากถือต่อ", tradeIds: [] },
+    rules: { model: "m7c", state: "sell", inList: true, grade: "B", aboveSma: false, emaUp: false, rocUp: false, roc63: -3, asOfDate: "2026-10-01", close: 108 },
+    verdict: { model: "m7c", compliance: "n/a", supports: [], opposes: [], rulesSay: "sell", why: "หลุด SMA200 → SELL" }, review: { reviewedAt: null, selfVerdict: null, lesson: "" },
+    source: "sdt", signal: { kind: "SELL", since: "2026-09-30", date: "2026-10-01", close: 108 } };
+  JOURNAL = freshJournal();
+  JOURNAL.entries.push(SKIP);
+  return freshLogPage().then(function () {
+    var c = cardOf("e_sdtskip1");
+    t("a skip from System Daily Trading carries the System Trading chip and says what it was: ไม่ทำตามสัญญาณ SELL (not ไม่เกี่ยว)",
+      /class="dj-sdt-chip" data-hue="blue">System Trading</.test(c) && /class="dj-pill is-bad">ไม่ทำตามสัญญาณ SELL</.test(c) && c.indexOf(">ไม่เกี่ยว<") < 0, c.slice(0, 1500));
+    var own = logIds().filter(function (id) { return id !== "e_sdtskip1"; })[0], oc = own ? cardOf(own) : "";
+    t("…an entry typed on the journal has no chip and its own pill", !!oc && oc.indexOf("dj-sdt-chip") < 0 && oc.indexOf("ไม่ทำตามสัญญาณ") < 0, own);
+    // independent review I1: /home and the menu read the skips this browser keeps (sdtSkips_v1) — this page keeps them too, from
+    // the journal it shows, so a skip deleted here brings the alert back everywhere at once (not on the next visit to System
+    // Daily Trading)
+    function keptSkips() { try { return JSON.parse(store.sdtSkips_v1 || "null").items.map(function (s) { return s.ticker + " " + s.kind + " " + s.since; }); } catch (e) { return null; } }
+    t("after the read, the skips kept for /home and the menu hold NVDA SELL since 2026-09-30", JSON.stringify(keptSkips()) === JSON.stringify(["NVDA SELL 2026-09-30"]), keptSkips());
+    return P._deleteEntry("e_sdtskip1").then(function () {
+      t("…deleted here → out of the skips kept at once (its alert counts again on /home and the menu)", JSON.stringify(keptSkips()) === "[]", keptSkips());
+    });
+  }).then(function () {
     JOURNAL = freshJournal();
     return freshLogPage();
   }, function (e) { JOURNAL = freshJournal(); throw e; });

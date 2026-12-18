@@ -53,7 +53,7 @@ var PM_DOC = { data: { currentQuarter: "2026-Q4", quarters: { "2026-Q4": { asset
 
 function env(o) {
   o = o || {};
-  var store = {}, big = {}, events = [], calls = [], pmCalls = [], pmOpts = [], fxCalls = [], fxOpts = [], clock = { now: o.now || SAT_ISO }, listeners = {};
+  var store = {}, big = {}, events = [], calls = [], jrCalls = [], pmCalls = [], pmOpts = [], fxCalls = [], fxOpts = [], clock = { now: o.now || SAT_ISO }, listeners = {};
   Object.keys(o.local || {}).forEach(function (k) { store[k] = typeof o.local[k] === "string" ? o.local[k] : JSON.stringify(o.local[k]); });
   Object.keys(o.big || {}).forEach(function (k) { big[k] = o.big[k]; });
   var D = function (a) { return arguments.length ? new Date(a) : new Date(clock.now); };
@@ -73,6 +73,14 @@ function env(o) {
         if (fa === "throw") return Promise.reject(new TypeError("Failed to fetch"));
         if (fa === "hang") return new Promise(function () {});   // never answers
         return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ amount: 1, base: "USD", date: "2026-12-11", rates: { THB: fa === undefined ? 34 : fa } }); } });
+      }
+      // 2026-12-18: Decision Journal's document (o.journal: a doc · null = none yet · a number = that HTTP status · "throw")
+      if (url === "/api/portfolio?doc=journal") {
+        jrCalls.push({ url: url, opts: opts });
+        var jv = typeof o.journal === "function" ? o.journal() : o.journal;
+        if (jv === "throw") return Promise.reject(new TypeError("Failed to fetch"));
+        if (typeof jv === "number") return Promise.resolve({ ok: false, status: jv, json: function () { return Promise.resolve({ error: "nope" }); } });
+        return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ data: jv === undefined ? null : JSON.parse(JSON.stringify(jv)) }); } });
       }
       if (url.indexOf("/api/portfolio") === 0) {
         var which = url.indexOf("/api/portfolio-holdings") === 0 ? "holdings" : "portfolio";
@@ -98,7 +106,7 @@ function env(o) {
   ["technical-indicators.js", "system-trading-engine.js", "foreign-sleeve.js", "system-trading-pm.js", "system-trading-store.js"].forEach(function (f) { vm.runInContext(read(f), ctx, { filename: f }); });
   // fire(type) → what each window listener of that type returned (the store's are promises)
   function fire(type) { return (listeners[type] || []).map(function (fn) { return fn({ type: type }); }); }
-  return { ctx: ctx, S: ctx.SystemTradingStore, ST: ctx.SystemTrading, store: store, big: big, events: events, calls: calls, pmCalls: pmCalls, pmOpts: pmOpts, fxCalls: fxCalls, fxOpts: fxOpts, clock: clock, fire: fire, listeners: listeners };
+  return { ctx: ctx, S: ctx.SystemTradingStore, ST: ctx.SystemTrading, store: store, big: big, events: events, calls: calls, jrCalls: jrCalls, pmCalls: pmCalls, pmOpts: pmOpts, fxCalls: fxCalls, fxOpts: fxOpts, clock: clock, fire: fire, listeners: listeners };
 }
 function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
 
@@ -281,6 +289,112 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   Eu.S.setPageScan(null);
   await Eu.S.onDataLoaded();
   t("none registered → the background scan", Eu.calls.length === 19);
+
+  // ---- 2026-12-18 · the user: "ให้เพิ่ม บันทึกว่าไม่ทำ ด้วย เผื่ออยากจะถือ หรือ อยากจะไม่ทำตามกฎ" — picked (ก): the card
+  // steps aside and its alert on /home and the menu goes, until the signal changes. A skip is a Decision Journal entry
+  // tagged source "sdt" with the signal it answers { kind, since, date, close }; every page reads the list kept here.
+  console.log("== 2026-12-18: signals the user chose not to act on (บันทึกว่าไม่ทำ) ==");
+  function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  function skipE(id, tk, kind, since, extra) {
+    var e = { id: id, createdAt: "2026-12-16T02:00:00.000Z", updatedAt: "2026-12-16T02:00:00.000Z", deletedAt: null, date: "2026-12-15", symbol: tk,
+      action: { kind: kind === "BUY" ? "none" : "hold", plan: "อยากถือต่อ", tradeIds: [] }, source: "sdt", signal: { kind: kind, since: since, date: "2026-12-14", close: 100.5 } };
+    Object.keys(extra || {}).forEach(function (k) { e[k] = extra[k]; });
+    return e;
+  }
+  var K1 = skipE("e_sk1", "META", "SELL", "2026-12-10"), K2 = skipE("e_sk2", "shop", "BUY", "2026-12-11");
+  var NOT = [
+    { id: "e_plain", createdAt: "x", updatedAt: "x", date: "2026-12-15", symbol: "META", action: { kind: "hold" } },     // the user's own entry
+    skipE("e_dead", "AMZN", "SELL", "2026-12-10", { deletedAt: "2026-12-17T00:00:00.000Z" }),                     // deleted
+    skipE("e_hold", "AMZN", "HOLD", "2026-12-10"),                                                               // not a kind that asks for a trade
+    skipE("e_nosince", "AMZN", "SELL", null),                                                                    // no first day: no run to match
+    skipE("e_other", "AMZN", "SELL", "2026-12-10", { source: "home-action" }),                                   // another source
+    skipE("e_badtk", "???", "SELL", "2026-12-10")                                                                // no ticker
+  ];
+  var Ek = env(), Sk = Ek.S;
+  t("the module says its keys: the skips kept (sdtSkips_v1) and the waiting queue it reads (sdtJournalPendingEntries_v1)",
+    Sk.KEYS.skips === "sdtSkips_v1" && Sk.KEYS.skipQueue === "sdtJournalPendingEntries_v1" && typeof Sk.skipsOf === "function" && typeof Sk.writeSkips === "function" && typeof Sk.readSkips === "function" && typeof Sk.refreshSkips === "function");
+  var L1 = Sk.skipsOf([K1, K2].concat(NOT), []);
+  t("skipsOf: live entries tagged sdt whose signal asks for a trade → { id, ticker, kind, since, date, close, at, why, pending } — anything else is not a skip (own entry · deleted · HOLD · no since · other source · bad ticker)",
+    L1.length === 2 && same(L1[0], { id: "e_sk1", ticker: "META", kind: "SELL", since: "2026-12-10", date: "2026-12-14", close: 100.5, at: "2026-12-15", why: "อยากถือต่อ", pending: false }) &&
+      L1[1].ticker === "SHOP" && L1[1].kind === "BUY", L1);
+  var tombK1 = { id: "e_sk1", createdAt: K1.createdAt, updatedAt: "2026-12-17T03:00:00.000Z", deletedAt: "2026-12-17T03:00:00.000Z", date: K1.date, symbol: "META" };
+  var K3 = skipE("e_sk3", "LLY", "REDUCE", "2026-12-16", { updatedAt: "2026-12-17T03:00:00.000Z" });
+  var L2 = Sk.skipsOf([K1, K2], [tombK1, K3]);
+  t("…the waiting queue lies over the server's entries (by id, the newer wins): an undo waiting takes META away · a skip waiting (LLY) is in, marked pending",
+    L2.map(function (s) { return s.ticker + ":" + s.pending; }).join(",") === "SHOP:false,LLY:true", L2);
+  t("…an older copy in the queue does not undo a newer one on the server", Sk.skipsOf([skipE("e_sk1", "META", "SELL", "2026-12-10", { updatedAt: "2026-12-18T00:00:00.000Z" })], [tombK1]).length === 1);
+  var kept = Sk.skipsOf([K1, K2], []);
+  t("…no journal read (entries null): what was kept stays, with the queue laid over it", same(Sk.skipsOf(null, [tombK1, K3], kept).map(function (s) { return s.ticker; }), ["SHOP", "LLY"]) &&
+    same(Sk.skipsOf(null, [], kept), kept) && same(Sk.skipsOf(null, [], null), []));
+  t("…input that is not a list → no skip, no throw", same(Sk.skipsOf("x", {}), []) && same(Sk.skipsOf([null, 3, "e", []], null), []));
+
+  var ev0 = Ek.events.length;
+  t("writeSkips of none when none was ever kept → nothing written, nothing said (a page opening with no skip tells the menu nothing)",
+    Sk.writeSkips([]) === false && !("sdtSkips_v1" in Ek.store) && Ek.events.length === ev0);
+  var w1 = Sk.writeSkips(L1);
+  t("writeSkips → localStorage sdtSkips_v1 (tickers, kinds, dates, the reason — no money) · says so once (sdt-alerts-changed: the menu and /home redraw)",
+    w1 === true && same(JSON.parse(Ek.store.sdtSkips_v1).items, L1) && Ek.events.length === ev0 + 1 && Ek.events[ev0] === "sdt-alerts-changed");
+  t("…the same list again → nothing written, nothing said", Sk.writeSkips(L1) === false && Ek.events.length === ev0 + 1);
+  t("readSkips → what was written · a broken store → none", same(Sk.readSkips(), L1) && (function () { Ek.store.sdtSkips_v1 = "{oops"; var r = Sk.readSkips(); Sk.writeSkips(L1); return same(r, []); })());
+
+  // alerts: kept as found (an undo brings them back) — every reader leaves out the skipped ones
+  var FAR = Date.parse("2026-12-20T00:00:00Z");
+  function skAl(tk, kind, since, last) { return { ticker: tk, kind: kind, grade: "A", since: since, last: last || "2026-12-11", bars: 1, expiresAt: FAR, unconfirmed: false }; }
+  Sk.writeAlerts([skAl("META", "SELL", "2026-12-10"), skAl("SHOP", "BUY", "2026-12-11"), skAl("AMZN", "SELL", "2026-12-10")], 5);
+  t("the alert list is kept whole (META · SHOP · AMZN) …", JSON.parse(Ek.store.sdtAlerts_v1).items.length === 3);
+  t("…readAlerts and alertsInfo (the page's banner, /home) leave out META SELL and SHOP BUY, which the user chose not to act on",
+    same(Sk.readAlerts().map(function (a) { return a.ticker; }), ["AMZN"]) && same(Sk.alertsInfo().items.map(function (a) { return a.ticker; }), ["AMZN"]) && Sk.alertsInfo().scanned === true);
+  Sk.writeAlerts([skAl("META", "SELL", "2026-12-16", "2026-12-17"), skAl("META", "REDUCE", "2026-12-10")], 6);
+  t("…a new run of the same signal (begun after the bar the user saw) or another kind is a new signal: not left out", Sk.readAlerts().length === 2);
+
+  // independent review C1 (2026-12-18): a run longer than the scan window's judged bars is cut at its first bar with SMA 200,
+  // and that first day moves on with every scan (420 days ≈ 289 bars → ~90 judged). The skip still covers it: the run in
+  // force now was already in force on the bar the user saw when skipping — a new run can only begin after that bar.
+  var RUN = { id: "e_run", ticker: "META", kind: "SELL", since: "2026-08-07", date: "2026-12-14" };
+  t("isSkipped: the same run seen through a later window (its first day moved 08-07 → 08-12, latest close 12-18) → still skipped (a row's date · an alert's last)",
+    Sk.isSkipped({ ticker: "META", kind: "SELL", since: "2026-08-12", date: "2026-12-18" }, [RUN]) === true &&
+      Sk.isSkipped({ ticker: "META", kind: "SELL", since: "2026-08-12", last: "2026-12-18" }, [RUN]) === true);
+  t("…a run begun after the bar the user saw is a new signal → not skipped (its first day the day after · or later)",
+    Sk.isSkipped({ ticker: "META", kind: "SELL", since: "2026-12-15", date: "2026-12-18" }, [RUN]) === false &&
+      Sk.isSkipped({ ticker: "META", kind: "SELL", since: "2026-12-17", last: "2026-12-18" }, [RUN]) === false);
+  t("…a run begun ON that bar (a skip of a brand-new signal) → the same run",
+    Sk.isSkipped({ ticker: "META", kind: "SELL", since: "2026-12-14", date: "2026-12-18" }, [{ id: "e_new", ticker: "META", kind: "SELL", since: "2026-12-14", date: "2026-12-14" }]) === true);
+  t("…a scan that has not reached that bar (latest close 12-11 < 12-14) cannot tell the runs apart → only the same first day counts",
+    Sk.isSkipped({ ticker: "META", kind: "SELL", since: "2026-08-12", date: "2026-12-11" }, [RUN]) === false &&
+      Sk.isSkipped({ ticker: "META", kind: "SELL", since: "2026-08-07", date: "2026-12-11" }, [RUN]) === true &&
+      Sk.isSkipped({ ticker: "META", kind: "SELL", since: "2026-08-12" }, [RUN]) === false);
+  t("…another kind or another stock → not skipped · a skip with no bar date → only the same first day",
+    Sk.isSkipped({ ticker: "META", kind: "REDUCE", since: "2026-08-12", date: "2026-12-18" }, [RUN]) === false &&
+      Sk.isSkipped({ ticker: "SHOP", kind: "SELL", since: "2026-08-12", date: "2026-12-18" }, [RUN]) === false &&
+      Sk.isSkipped({ ticker: "META", kind: "SELL", since: "2026-08-12", date: "2026-12-18" }, [{ id: "e_nd", ticker: "META", kind: "SELL", since: "2026-08-07", date: null }]) === false);
+
+  console.log("== /signals reads the skips from Decision Journal (GET only) ==");
+  var Ej = env({ journal: { v: 1, updatedAt: "x", entries: [K1, K2], trades: [] } });
+  var rs = await Ej.S.refreshSkips();
+  t("refreshSkips → one GET of ?doc=journal, no-store, nothing written to the server · the skips kept", rs.state === "ok" && Ej.jrCalls.length === 1 && (!Ej.jrCalls[0].opts || !Ej.jrCalls[0].opts.method || Ej.jrCalls[0].opts.method === "GET") &&
+    Ej.jrCalls[0].opts && Ej.jrCalls[0].opts.cache === "no-store" && same(Ej.S.readSkips().map(function (s) { return s.ticker; }), ["META", "SHOP"]), [rs, Ej.jrCalls]);
+  var Eq = env({ journal: { v: 1, updatedAt: "x", entries: [K1], trades: [] }, local: { sdtJournalPendingEntries_v1: [K3] } });
+  await Eq.S.refreshSkips();
+  t("…a skip still waiting in this browser's queue is in too", same(Eq.S.readSkips().map(function (s) { return s.ticker; }), ["META", "LLY"]));
+  var En = env({ journal: null, local: { sdtSkips_v1: { v: 1, items: L1 } } });
+  await En.S.refreshSkips();
+  t("…no journal on the server ({ data: null }) → no skip", same(En.S.readSkips(), []));
+  var Ex = env({ journal: 401, local: { sdtSkips_v1: { v: 1, items: L1 } } });
+  var rx = await Ex.S.refreshSkips();
+  var Et = env({ journal: "throw", local: { sdtSkips_v1: { v: 1, items: L1 } } });
+  var rt2 = await Et.S.refreshSkips();
+  t("…401 or offline → the skips kept stay, and it says it could not read", rx.state === "error" && rt2.state === "error" && same(Ex.S.readSkips(), L1) && same(Et.S.readSkips(), L1), [rx, rt2]);
+  var Eb = env({ journal: function () { return { v: 1, entries: "x" }; }, local: { sdtSkips_v1: { v: 1, items: L1 } } });
+  t("…an answer that is not a journal → kept as they were", (await Eb.S.refreshSkips()).state === "error" && same(Eb.S.readSkips(), L1));
+
+  // independent review I1 (2026-12-18): Decision Journal's page keeps the list too — a skip deleted there brings its alert back
+  // on /home and the menu at once. keepSkipsOf(entries) = the journal's entries + this browser's waiting queue → the list kept.
+  var Ed = env({ local: { sdtSkips_v1: { v: 1, items: L1 }, sdtJournalPendingEntries_v1: [K3] } });
+  var tombOfK1 = { id: "e_sk1", createdAt: K1.createdAt, updatedAt: "2026-12-17T03:00:00.000Z", deletedAt: "2026-12-17T03:00:00.000Z", date: K1.date, symbol: "META", source: "sdt", signal: K1.signal };
+  var kd = Ed.S.keepSkipsOf([tombOfK1, K2]);
+  t("keepSkipsOf: META's skip deleted in the journal (a tombstone) → out of the list · SHOP stays · LLY still waiting in this browser's queue stays · says it changed",
+    kd === true && same(Ed.S.readSkips().map(function (s) { return s.ticker + ":" + s.pending; }), ["SHOP:false", "LLY:true"]), Ed.S.readSkips());
+  t("…not a list → nothing written (the list stays)", Ed.S.keepSkipsOf(null) === false && Ed.S.keepSkipsOf("x") === false && Ed.S.readSkips().length === 2);
 
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);

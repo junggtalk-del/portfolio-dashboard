@@ -31,9 +31,18 @@
   //   fields in place).
   // Browser only: window.SystemDailyTradingTrades. ES5.
   // ============================================================
-  var VERSION = "sdtt-1";
+  // 2026-12-18 (sdtt-2) — บันทึกว่าไม่ทำ: a signal the user chose not to act on is a Decision Journal ENTRY (not a trade):
+  //   ถือต่อ (SELL · REDUCE · เติมกลับ) or ไม่ทำอะไร (BUY), the reason as its plan, Model 7C's judgment of the day frozen
+  //   like the journal's own, tagged source "sdt" with the signal it answers { kind, since, date, close }. It waits in a
+  //   queue of its own (sdtJournalPendingEntries_v1 · same rules as the fills') and goes up with the fills, in the same
+  //   PUT. The skips every page reads (system-trading-store.js sdtSkips_v1) are written from the journal read here and
+  //   the queue — the signals card leaves the skipped ones out, and the menu, /home and the banner their alerts. เอากลับมา
+  //   deletes the entry as the journal deletes (a tombstone).
+  var VERSION = "sdtt-2";
   var DOC_URL = "/api/portfolio?doc=journal";
   var PENDING_KEY = "sdtJournalPending_v1";
+  var PENDING_E_KEY = "sdtJournalPendingEntries_v1";   // = SystemTradingStore.KEYS.skipQueue
+  var SENT_E_KEY = "sdtJournalSentEntries_v1";
   var SENT_KEY = "sdtJournalSent_v1";   // fills the server confirmed — looked for again on the next open
   var SENT_MAX = 200;
   var LOCKED_ALL = "ปลดล็อกก่อนเติมจำนวนที่ถือ";
@@ -44,6 +53,16 @@
   var ACTION_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ" };
   var DOTS_MAX = 30;
   var LOCKED_EDIT = "ปลดล็อกก่อนแก้ไม้";
+  // บันทึกว่าไม่ทำ (2026-12-18): the reasons to tap — one at a time, none required (the label is the entry's plan, a note
+  //   typed goes after it) — a sell's (SELL · REDUCE 50%) and a buy's (BUY · เติมกลับ)
+  var SKIP_WHY = {
+    sell: [["keep", "อยากถือต่อ"], ["wait", "รอดูอีกสักวันสองวัน"], ["distrust", "ไม่เชื่อสัญญาณนี้"]],
+    buy: [["cash", "ไม่มีเงิน / ใช้เงินที่อื่น"], ["wait", "รอดูอีกสักวันสองวัน"], ["distrust", "ไม่เชื่อสัญญาณนี้"]]
+  };
+  // what not acting on it is, in the journal's words: a stock held stays held (ถือต่อ) · a buy not made is ไม่ทำอะไร
+  var SKIP_ACTION = { SELL: "hold", REDUCE: "hold", TOPUP: "hold", BUY: "none" };
+  var SKIP_DOES = { SELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ" };
+  var SKIP_KINDS = ["SELL", "REDUCE", "BUY", "TOPUP"];
 
   function L() { return window.SystemTradingLedger; }
   function DJ() { return window.DecisionJournal; }
@@ -63,6 +82,9 @@
     } catch (e) { /* a browser without time-zone data */ }
     return new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);   // New York's winter offset
   }
+  // now in Bangkok "YYYY-MM-DDTHH:MM" — what Model 7C's judge (DecisionJournal.judge7C) counts a bar as closed by (no
+  //   daylight saving there: UTC+7)
+  function bangkokNow() { return new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 16); }
   // the weekday before a YYYY-MM-DD (UTC calendar)
   function prevWeekday(ymd) {
     var t = Date.parse(ymd + "T00:00:00Z"), d;
@@ -169,15 +191,19 @@
     take(pending);
     return ids.map(function (id) { return by[id]; });
   }
-  function covered(doc, item) {
+  // the server's entries with the ones still waiting laid over them (the same rule)
+  function entriesOf(doc, pending) { return tradesOf({ trades: doc && Array.isArray(doc.entries) ? doc.entries : [] }, pending); }
+  // list = "trades" (a fill) | "entries" (a skip, 2026-12-18)
+  function covered(doc, item, list) {
     var found = null;
-    each(doc && doc.trades, function (x) { if (isObj(x) && x.id === item.id) found = x; });
+    each(doc && doc[list || "trades"], function (x) { if (isObj(x) && x.id === item.id) found = x; });
     return !!found && updatedOf(found) >= updatedOf(item);
   }
   // DecisionJournal.mergeDocs keeps v · updatedAt · entries · trades only: every other key of the server's copy goes back
-  function mergeKeep(server, pend) {
+  //   pendE = the entries waiting (2026-12-18 · none → [])
+  function mergeKeep(server, pend, pendE) {
     var D = DJ();
-    var merged = D.mergeDocs(server, { v: D.VERSION, updatedAt: nowIso(), entries: [], trades: pend });
+    var merged = D.mergeDocs(server, { v: D.VERSION, updatedAt: nowIso(), entries: Array.isArray(pendE) ? pendE : [], trades: pend });
     Object.keys(server).forEach(function (k) {
       if (k !== "v" && k !== "updatedAt" && k !== "entries" && k !== "trades") merged[k] = server[k];
     });
@@ -221,11 +247,14 @@
     if (m.read === "loading" && !m.hasDoc) out.push('<span class="sdt-tr-sync">กำลังอ่านไม้จาก Decision Journal…</span>');
     if (m.read === "error") out.push('<span class="sdt-tr-sync sdt-tr-bad">อ่าน Decision Journal ไม่ได้ — ' + esc(m.readError || "") + (m.hasDoc ? " · แสดงที่อ่านได้ครั้งล่าสุด" : "") + "</span>");
     if (m.saving) out.push('<span class="sdt-tr-sync">กำลังบันทึกขึ้นเซิร์ฟเวอร์…</span>');
-    if (m.pendingN && !m.saving) {
-      out.push('<span class="sdt-tr-sync sdt-tr-bad">ยังไม่ถึงเซิร์ฟเวอร์ ' + m.pendingN + " ไม้" + (m.saveError ? " — " + esc(m.saveError) : "") +
+    var waiting = [];
+    if (m.pendingN) waiting.push(m.pendingN + " ไม้");
+    if (m.pendingEN) waiting.push(m.pendingEN + " บันทึกว่าไม่ทำ");
+    if (waiting.length && !m.saving) {
+      out.push('<span class="sdt-tr-sync sdt-tr-bad">ยังไม่ถึงเซิร์ฟเวอร์ ' + waiting.join(" · ") + (m.saveError ? " — " + esc(m.saveError) : "") +
         ' <button type="button" class="gc-btn gc-btn-ghost sdt-tr-retry">ส่งอีกครั้ง</button></span>');
     }
-    if (m.pendingN && m.unkept) out.push('<span class="sdt-tr-sync sdt-tr-bad">เก็บไว้ในเบราว์เซอร์นี้ไม่ได้ (พื้นที่เต็มหรือถูกปิดไว้) — ถ้าปิดหน้านี้ก่อนส่งถึงเซิร์ฟเวอร์ ไม้ที่ค้างจะหาย</span>');
+    if (waiting.length && m.unkept) out.push('<span class="sdt-tr-sync sdt-tr-bad">เก็บไว้ในเบราว์เซอร์นี้ไม่ได้ (พื้นที่เต็มหรือถูกปิดไว้) — ถ้าปิดหน้านี้ก่อนส่งถึงเซิร์ฟเวอร์ ไม้ที่ค้างจะหาย</span>');
     if (m.msg) out.push('<span class="sdt-tr-sync sdt-tr-ok">' + esc(m.msg) + "</span>");
     return out.length ? '<p class="sdt-tr-syncs" role="status">' + out.join("") + "</p>" : "";
   }
@@ -359,9 +388,29 @@
   function canSellAll(f) { return f.side === "sell" && f.held != null && f.held > 0; }
   function allText(f, lock) { return canSellAll(f) ? "ขายหมด (" + qtyText(f.held, lock) + " หุ้น)" : "ขายหมด"; }
   function estText(v, lock) { return v == null ? "" : "≈ " + (lock ? "XXX" : Math.round(v).toLocaleString("en-US")); }
-  // f = the form's state { mode, id, date, ticker, side, qty, price, thb, note, signal, armed, confirmThb, held }
+  // บันทึกว่าไม่ทำ (2026-12-18) — f = { mode: "skip", ticker, kind, since, date, close, why, note, msg }. Nothing in it is
+  //   the user's money: it reads the same under the lock.
+  function skipSide(kind) { return kind === "SELL" || kind === "REDUCE" ? "sell" : "buy"; }
+  function skipFormHtml(f) {
+    var tk = esc(f.ticker);
+    var whys = SKIP_WHY[skipSide(f.kind)].map(function (w) {
+      return '<button type="button" class="gc-btn gc-btn-ghost sdt-skf-why" data-why="' + w[0] + '" aria-pressed="' + (f.why === w[0]) + '">' + w[1] + "</button>";
+    }).join("");
+    return '<section class="gc-card gc-neutral sdt-card sdt-trform sdt-skform" id="sdtSkipForm" aria-label="บันทึกว่าไม่ทำ ' + tk + '"><h2 class="sdt-tr-h">บันทึกว่าไม่ทำ <b>' + tk + "</b></h2>" +
+      '<p class="sdt-trf-from">สัญญาณ <b>' + esc(ACTION_NAME[f.kind] || f.kind) + "</b> · เงื่อนไขครบตั้งแต่ราคาปิด " + thDate(f.since) +
+      (f.close != null ? " · ราคาปิดล่าสุด" + (f.date ? " " + thDate(f.date) : "") + " " + px(f.close) : "") + " — บันทึกว่า<b>" + SKIP_DOES[f.kind] + "</b></p>" +
+      '<p class="sdt-skf-q">เพราะอะไร <small>(เลือกข้อเดียว · ไม่บังคับ)</small></p><div class="sdt-skf-whys" role="group" aria-label="เหตุผลที่ไม่ทำ">' + whys + "</div>" +
+      '<label class="sdt-field sdt-trf-f sdt-skf-note"><span>หมายเหตุ (ไม่บังคับ)</span><input class="gc-field" id="sdtSkNote" value="' + esc(f.note || "") + '" maxlength="' + NOTE_MAX + '" autocomplete="off"></label>' +
+      '<p class="sdt-tr-note">การ์ดของ ' + tk + " จะหลบไปจนกว่าสัญญาณจะเปลี่ยน และแจ้งเตือนของ " + tk + " บนเมนูกับหน้าแรกจะหายไปด้วย · เก็บเป็นบันทึกใน Decision Journal พร้อมสิ่งที่ Model 7C บอกวันนี้" +
+      " — ดูย้อนหลังได้ว่าราคาไปทางไหน · เอาการ์ดกลับมาได้ทุกเมื่อ</p>" +
+      '<p class="sdt-ed-msg" id="sdtSkMsg" role="status">' + esc(f.msg || "") + "</p>" +
+      '<p class="sdt-trf-btns"><button type="button" class="gc-btn sdt-skf-save">บันทึกว่าไม่ทำ</button><button type="button" class="gc-btn gc-btn-ghost sdt-skf-cancel">ยกเลิก</button></p></section>';
+  }
+  // f = the form's state { mode, id, date, ticker, side, qty, price, thb, note, signal, armed, confirmThb, held } · mode
+  //   "skip" = บันทึกว่าไม่ทำ (skipFormHtml)
   function formHtml(f, view) {
     if (!f) return "";
+    if (f.mode === "skip") return skipFormHtml(f);
     view = view || {};
     var lock = !!view.locked;
     var sig = f.signal ? '<p class="sdt-trf-from">จากสัญญาณ <b>' + esc(ACTION_NAME[f.signal.action] || f.signal.action || "") + "</b> ราคาปิด" + (f.signal.date ? " " + thDate(f.signal.date) : "") + " " + px(f.signal.close) +
@@ -389,22 +438,34 @@
       '<p class="sdt-trf-btns"><button type="button" class="gc-btn sdt-trf-save">' + (f.confirmThb ? "ยืนยันบันทึก" : "บันทึก") + '</button><button type="button" class="gc-btn gc-btn-ghost sdt-trf-cancel">ยกเลิก</button>' + all + del + "</p></section>";
   }
 
+  // the skips kept for every page (system-trading-store.js) — absent (a page without the store): none
+  function SS() { var s = window.SystemTradingStore; return s && typeof s.skipsOf === "function" ? s : null; }
+
   // ---------------------------------------------------------------- the controller (one per page)
-  // attach(root, ctx) — ctx() → { locked, series, fx, tickers } read fresh at every draw
+  // attach(root, ctx) — ctx() → { locked, series, fx, tickers, watchlist, onSkips } read fresh at every draw
+  //   watchlist = [{ ticker, grade }] Model 7C's list now (a skip freezes its judgment · null = not known) · onSkips() =
+  //   the skips changed (the page redraws its signals)
   function attach(root, ctx) {
     // sawItems: a journal with something in it was read here (a later "no journal" is then not believed) · unkept: the
-    //   waiting fills could not be written to localStorage (lost if the page is closed)
+    //   waiting fills could not be written to localStorage (lost if the page is closed) · pendingE / unkeptE: the same for
+    //   บันทึกว่าไม่ทำ · skips: the list the page hides signals by (the one kept for every page until the journal is read)
     var st = { doc: null, read: "idle", readError: null, saving: false, saveError: null, pending: readList(PENDING_KEY), msg: "",
-      form: null, openSet: {}, sig: null, chain: null, opened: false, sawItems: false, unkept: false };
+      form: null, openSet: {}, sig: null, chain: null, opened: false, sawItems: false, unkept: false,
+      pendingE: readList(PENDING_E_KEY), unkeptE: false, skips: SS() ? SS().readSkips() : [] };
+    st.skipsText = JSON.stringify(st.skips);
 
-    function context() { var c = ctx() || {}; return { locked: !!c.locked, series: c.series || {}, fx: c.fx || null, tickers: Array.isArray(c.tickers) ? c.tickers : [] }; }
+    function context() {
+      var c = ctx() || {};
+      return { locked: !!c.locked, series: c.series || {}, fx: c.fx || null, tickers: Array.isArray(c.tickers) ? c.tickers : [],
+        watchlist: Array.isArray(c.watchlist) ? c.watchlist : null, onSkips: typeof c.onSkips === "function" ? c.onSkips : null };
+    }
     function allTrades() { return tradesOf(st.doc, st.pending); }
     function sdtTrades() { return allTrades().filter(function (x) { return L().isSdt(x); }); }
     function model(c) {
       var fx = c.fx && typeof c.fx.thb === "number" ? c.fx.thb : null;
       return { res: L().cycles(sdtTrades(), { prices: pricesOf(c.series), fx: fx }), read: st.read, readError: st.readError, hasDoc: !!st.doc,
-        saving: st.saving, saveError: st.saveError, pendingN: st.pending.length, unkept: st.unkept, msg: st.msg, untagged: L().untagged(allTrades(), c.tickers),
-        openSet: st.openSet, formOpen: !!st.form };
+        saving: st.saving, saveError: st.saveError, pendingN: st.pending.length, pendingEN: st.pendingE.length, unkept: st.unkept || st.unkeptE, msg: st.msg,
+        untagged: L().untagged(allTrades(), c.tickers), openSet: st.openSet, formOpen: !!st.form };
     }
     // the card is rewritten only when what it shows could have changed (a weight typed in another card redraws the
     // results, not this)
@@ -412,7 +473,7 @@
       var el = root.querySelector("#sdtTrades");
       if (!el) return;
       var c = context(), m = model(c);
-      var sig = JSON.stringify([c.locked, c.fx, m.res, m.read, m.readError, m.saving, m.saveError, m.pendingN, m.unkept, m.msg, m.untagged.map(function (x) { return x.id + updatedOf(x); }), m.formOpen]);
+      var sig = JSON.stringify([c.locked, c.fx, m.res, m.read, m.readError, m.saving, m.saveError, m.pendingN, m.pendingEN, m.unkept, m.msg, m.untagged.map(function (x) { return x.id + updatedOf(x); }), m.formOpen]);
       if (!force && sig === st.sig) return;
       st.sig = sig;
       el.innerHTML = cardHtml(m, { locked: c.locked, fx: c.fx });
@@ -433,29 +494,48 @@
 
     // ---- the waiting queue: shared by every tab of this browser — always what is stored here and what this tab holds
     //   (by id, the newer wins), never one written over the other
-    function pendingNow() { return unionById(readList(PENDING_KEY), st.pending); }
-    function keepPending(list) {
-      st.pending = list;
-      st.unkept = !lsSet(PENDING_KEY, JSON.stringify(list)) && list.length > 0;
+    //   Two queues, one rule: the fills (QF · the journal's trades) and บันทึกว่าไม่ทำ (QE · its entries, 2026-12-18)
+    var QF = { key: PENDING_KEY, sent: SENT_KEY, list: "trades", field: "pending", unkept: "unkept" };
+    var QE = { key: PENDING_E_KEY, sent: SENT_E_KEY, list: "entries", field: "pendingE", unkept: "unkeptE" };
+    function pendingNow(q) { q = q || QF; return unionById(readList(q.key), st[q.field]); }
+    function keepPending(list, q) {
+      q = q || QF;
+      st[q.field] = list;
+      st[q.unkept] = !lsSet(q.key, JSON.stringify(list)) && list.length > 0;
     }
     // the server's copy has them (same or newer): out of the queue — what another tab queued meanwhile stays
     function dropCovered(doc) {
-      var all = pendingNow();
-      keepPending(all.filter(function (p) { return !covered(doc, p); }));
+      [QF, QE].forEach(function (q) { keepPending(pendingNow(q).filter(function (p) { return !covered(doc, p, q.list); }), q); });
     }
     // confirmed on the server → the sent list, looked for again on the next open (Decision Journal open in another tab
     //   may still write a copy it read before the fill arrived)
-    function markSent(list) {
+    function markSent(list, q) {
+      q = q || QF;
       if (!list.length) return;
-      var all = unionById(readList(SENT_KEY), list);
-      lsSet(SENT_KEY, JSON.stringify(all.slice(-SENT_MAX)));
+      var all = unionById(readList(q.sent), list);
+      lsSet(q.sent, JSON.stringify(all.slice(-SENT_MAX)));
     }
     function recheckSent(doc) {
-      var sent = readList(SENT_KEY);
-      if (!sent.length) return;
-      var lost = sent.filter(function (p) { return !covered(doc, p); });
-      if (lost.length) keepPending(unionById(pendingNow(), lost));
-      lsSet(SENT_KEY, "[]");
+      [QF, QE].forEach(function (q) {
+        var sent = readList(q.sent);
+        if (!sent.length) return;
+        var lost = sent.filter(function (p) { return !covered(doc, p, q.list); });
+        if (lost.length) keepPending(unionById(pendingNow(q), lost), q);
+        lsSet(q.sent, "[]");
+      });
+    }
+    // the skips every page reads: the journal read here (none read yet → the list kept before stands in) with this
+    //   browser's queue over it — kept for the menu, /home and /signals (sdtSkips_v1), and the page told when they changed
+    function publishSkips() {
+      if (!SS()) return false;
+      var list = SS().skipsOf(st.doc ? st.doc.entries : null, pendingNow(QE), st.doc ? null : st.skips);
+      SS().writeSkips(list);
+      var text = JSON.stringify(list);
+      if (text === st.skipsText) return false;
+      st.skips = list; st.skipsText = text;
+      var c = context();
+      if (c.onSkips) c.onSkips();
+      return true;
     }
 
     // ---- reading
@@ -470,15 +550,17 @@
         st.read = "ok"; st.readError = null;
         recheckSent(st.doc);
         dropCovered(st.doc);
+        publishSkips();
         drawCard();
         return true;
       });
     }
-    // ---- saving: one at a time · fresh GET → merge → PUT → GET to see it there
+    // ---- saving: one at a time · fresh GET → merge → PUT → GET to see it there (the fills and the skips waiting go up
+    //   together, in one PUT)
     function syncOnce(again) {
-      var pend = pendingNow();
-      st.pending = pend;
-      if (!pend.length) return Promise.resolve(true);
+      var pend = pendingNow(QF), pendE = pendingNow(QE);
+      st.pending = pend; st.pendingE = pendE;
+      if (!pend.length && !pendE.length) return Promise.resolve(true);
       var D = DJ();
       st.saving = true; st.saveError = null;
       drawCard();
@@ -490,7 +572,8 @@
         var server = got.doc;
         if (hasItems(server)) st.sawItems = true;
         for (var i = 0; i < pend.length; i++) if (D.itemProblems(pend[i]).length) return fail("ไม้ " + String(pend[i].symbol || pend[i].id) + " ข้อมูลไม่ครบ");
-        var merged = mergeKeep(server, pend);
+        for (var j = 0; j < pendE.length; j++) if (D.itemProblems(pendE[j]).length) return fail("บันทึกว่าไม่ทำ " + String(pendE[j].symbol || pendE[j].id) + " ข้อมูลไม่ครบ");
+        var merged = mergeKeep(server, pend, pendE);
         if (D.docBytes(merged) > D.MAX_DOC_BYTES) return fail("บันทึกใน Decision Journal เต็มขนาดที่เซิร์ฟเวอร์รับแล้ว");
         return sendJson(DOC_URL, "PUT", { data: merged }).then(function (w) {
           if (!w.ok) return fail(failReason(w));
@@ -498,13 +581,17 @@
           return getJson(DOC_URL).then(function (v) {
             var doc = v.ok && v.body && isDocShape(v.body.data) ? v.body.data : merged;
             st.doc = doc; st.read = "ok"; st.readError = null;
-            markSent(pend.filter(function (p) { return covered(doc, p); }));
+            markSent(pend.filter(function (p) { return covered(doc, p, "trades"); }), QF);
+            markSent(pendE.filter(function (p) { return covered(doc, p, "entries"); }), QE);
             dropCovered(doc);
-            var missing = pend.filter(function (p) { return !covered(doc, p); });
+            var missing = pend.filter(function (p) { return !covered(doc, p, "trades"); });
+            var missingE = pendE.filter(function (p) { return !covered(doc, p, "entries"); });
             st.saving = false;
+            publishSkips();
             // another device wrote at the same moment and its copy won: send ours once more
-            if (missing.length && !again) return syncOnce(true);
+            if ((missing.length || missingE.length) && !again) return syncOnce(true);
             if (missing.length) return fail("ยังไม่เห็นไม้ที่ส่งบนเซิร์ฟเวอร์");
+            if (missingE.length) return fail("ยังไม่เห็นบันทึกว่าไม่ทำที่ส่งบนเซิร์ฟเวอร์");
             drawCard();
             return true;
           });
@@ -679,6 +766,82 @@
       return queue(tomb, "ลบไม้ " + L().canonical(was.symbol) + " แล้ว");
     }
 
+    // ---- บันทึกว่าไม่ทำ (2026-12-18): an entry in Decision Journal, queued like a fill
+    function queueEntry(item, msg) {
+      keepPending(pendingNow(QE).filter(function (p) { return p.id !== item.id; }).concat([item]), QE);
+      st.msg = "";
+      if (st.form && st.form.mode === "skip") { st.form = null; drawForm(); }
+      publishSkips();     // aside at once (marked not on the server yet) — or back at once
+      drawCard(true);
+      return sayAfter(sync(), msg);
+    }
+    // a signal tile's บันทึกว่าไม่ทำ → the short form in the form's slot. row = the scan's row · kind = its signal (SELL ·
+    //   REDUCE · BUY · TOPUP). A signal with no first day cannot be told from the next run of it: nothing to record.
+    function skip(row, kind) {
+      if (!row || SKIP_KINDS.indexOf(kind) < 0 || typeof row.since !== "string" || !isYmd(row.since)) return;
+      st.form = { mode: "skip", ticker: L().canonical(row.ticker), kind: kind, since: row.since, date: isYmd(row.date) ? row.date : null,
+        close: typeof row.close === "number" && row.close > 0 ? row.close : null, why: null, note: "", msg: "" };
+      st.msg = "";
+      drawForm(); drawCard(true);
+      show("#sdtTrForm");
+      focus("#sdtSkNote");
+    }
+    // Model 7C's judgment of today, as Decision Journal freezes it (judge7C on the kept closes · ok and blocked are the
+    //   moment's, not the judgment's) — the journal then follows the price after it and never judges it again
+    function rulesNow(tk) {
+      var c = context(), D = DJ(), bars = [];
+      each(c.series[tk], function (b) { if (Array.isArray(b) && typeof b[0] === "string" && typeof b[1] === "number") bars.push({ date: b[0], close: b[1] }); });
+      var full = D.judge7C(bars, { date: today(), nowBangkok: bangkokNow(), symbol: tk, watchlist: c.watchlist });
+      var rules = {};
+      Object.keys(full).forEach(function (k) { if (k !== "ok" && k !== "blocked") rules[k] = full[k]; });
+      return clone(rules);
+    }
+    function saveSkip() {
+      var f = st.form;
+      if (!f || f.mode !== "skip") return null;
+      var n = root.querySelector("#sdtSkNote");
+      if (n) f.note = n.value;
+      var note = trim(f.note), label = "";
+      each(SKIP_WHY[skipSide(f.kind)], function (w) { if (w[0] === f.why) label = w[1]; });
+      var plan = label && note ? label + " · " + note : label || note;
+      if (plan.length > NOTE_MAX) { f.msg = "หมายเหตุยาวเกิน " + NOTE_MAX + " ตัวอักษร"; var m = root.querySelector("#sdtSkMsg"); if (m) m.textContent = f.msg; return null; }
+      var D = DJ(), rules = rulesNow(f.ticker), stamp = nowIso(), act = SKIP_ACTION[f.kind];
+      var entry = {
+        id: D.newId("e"), createdAt: stamp, updatedAt: stamp, deletedAt: null,
+        date: today(), symbol: f.ticker, label: "",
+        context: { event: "สัญญาณ " + (ACTION_NAME[f.kind] || f.kind) + " ของ Model 7C (เงื่อนไขครบตั้งแต่ราคาปิด " + f.since + ") — บันทึกว่าไม่ทำ", feelings: [], note: "" },
+        view: { direction: "unsure", horizonDays: 30 },
+        action: { kind: act, plan: plan, tradeIds: [] },
+        rules: rules,
+        verdict: D.verdict7C(act, rules),
+        review: { reviewedAt: null, selfVerdict: null, lesson: "" },
+        source: "sdt",
+        signal: { kind: f.kind, since: f.since, date: f.date, close: f.close }
+      };
+      return queueEntry(entry, "บันทึกว่าไม่ทำ " + f.ticker + " แล้ว");
+    }
+    // เอากลับมา: the entries of that signal deleted as the journal deletes (a tombstone) — one kept only in the list (the
+    //   journal not read here yet) is deleted by its id all the same
+    function unskip(ids) {
+      var list = String(ids == null ? "" : ids).split(",").filter(function (x) { return !!x; });
+      if (!list.length) return null;
+      var have = entriesOf(st.doc, pendingNow(QE)), stamp = nowIso(), tk = "", out = [];
+      list.forEach(function (id) {
+        var was = null;
+        each(have, function (x) { if (x.id === id) was = x; });
+        if (!was) each(st.skips, function (s) { if (s.id === id) was = { id: id, date: s.at || today(), symbol: s.ticker, createdAt: stamp }; });
+        if (!was || was.deletedAt) return;
+        tk = tk || L().canonical(was.symbol);
+        out.push(DJ().tombstone(clone(was), stamp));
+      });
+      if (!out.length) return null;
+      keepPending(pendingNow(QE).filter(function (p) { return list.indexOf(p.id) < 0; }).concat(out), QE);
+      st.msg = "";
+      publishSkips();
+      drawCard(true);
+      return sayAfter(sync(), "เอาการ์ด " + tk + " กลับมาแล้ว");
+    }
+
     // ---- wiring
     function wireCard() {
       each(root.querySelectorAll(".sdt-tr-new"), function (b) { b.addEventListener("click", function () { openForm(blank()); }); });
@@ -689,8 +852,28 @@
         d.addEventListener("toggle", function () { var k = d.getAttribute("data-cy"); if (d.open) st.openSet[k] = true; else delete st.openSet[k]; });
       });
     }
+    function wireSkipForm() {
+      var whys = root.querySelectorAll(".sdt-skf-why");
+      // one reason at a time, marked in place (rebuilding the form would drop what is half-typed in the note)
+      each(whys, function (b) {
+        b.addEventListener("click", function () {
+          if (!st.form || st.form.mode !== "skip") return;
+          var k = b.getAttribute("data-why");
+          st.form.why = st.form.why === k ? null : k;
+          each(whys, function (o) { o.setAttribute("aria-pressed", String(o.getAttribute("data-why") === st.form.why)); });
+        });
+      });
+      var n = root.querySelector("#sdtSkNote");
+      if (n) {
+        n.addEventListener("input", function () { if (st.form && st.form.mode === "skip") st.form.note = n.value; });
+        n.addEventListener("keydown", function (e) { if (e && e.key === "Enter") { if (e.preventDefault) e.preventDefault(); saveSkip(); } });
+      }
+      each(root.querySelectorAll(".sdt-skf-save"), function (b) { b.addEventListener("click", saveSkip); });
+      each(root.querySelectorAll(".sdt-skf-cancel"), function (b) { b.addEventListener("click", function () { st.form = null; drawForm(); drawCard(true); }); });
+    }
     function wireForm() {
       if (!st.form) return;
+      if (st.form.mode === "skip") { wireSkipForm(); return; }
       each(root.querySelectorAll(".sdt-trf-save"), function (b) { b.addEventListener("click", save); });
       each(root.querySelectorAll(".sdt-trf-cancel"), function (b) { b.addEventListener("click", function () { st.form = null; drawForm(); drawCard(true); }); });
       each(root.querySelectorAll(".sdt-trf-del"), function (b) { b.addEventListener("click", remove); });
@@ -730,7 +913,7 @@
           // arrived from Decision Journal's "แก้ที่หน้า System Daily Trading" (/system-daily-trading#sdtTrades): the card is drawn
           //   after the browser looked for the anchor, so it is brought into view here
           if (hashIsCard()) show("#sdtTrades");
-          return st.pending.length ? sync() : true;
+          return st.pending.length || st.pendingE.length ? sync() : true;
         });
         return st.opened;
       },
@@ -739,18 +922,23 @@
       draw: function () {
         var lk = context().locked;
         // locked meanwhile: a form opened before the lock goes, whatever it is — a stored fill's numbers or what was typed
-        //   would stay in its fields for anyone to see (one opened under the lock stays: it was drawn masked)
-        if (st.form && lk && !st.formLock) st.form = null;
+        //   would stay in its fields for anyone to see (one opened under the lock stays: it was drawn masked) · บันทึกว่าไม่ทำ
+        //   stays: there is no money in it
+        if (st.form && lk && !st.formLock && st.form.mode !== "skip") st.form = null;
         drawCard(true);
         if (st.drawnForm !== st.form || st.formLock !== lk) drawForm();
       },
       drawCard: function () { drawCard(false); },
       prefill: prefill,
+      skip: skip,
+      unskip: unskip,
+      // the signals the user chose not to act on — what the page leaves out of its signals card and banner
+      skips: function () { return st.skips; },
       sync: sync,
       _state: st
     };
   }
 
-  window.SystemDailyTradingTrades = { VERSION: VERSION, DOC_URL: DOC_URL, PENDING_KEY: PENDING_KEY, attach: attach, cardHtml: cardHtml, formHtml: formHtml,
+  window.SystemDailyTradingTrades = { VERSION: VERSION, DOC_URL: DOC_URL, PENDING_KEY: PENDING_KEY, PENDING_E_KEY: PENDING_E_KEY, attach: attach, cardHtml: cardHtml, formHtml: formHtml,
     signalOfRow: signalOfRow, closeBefore: closeBefore, pricesOf: pricesOf, mergeKeep: mergeKeep, tradesOf: tradesOf };
 })();

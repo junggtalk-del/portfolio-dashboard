@@ -1765,7 +1765,18 @@
   // ชิป "Model 7C บอกว่า" จาก rules ที่แช่แข็ง (2026-12-18) · สีตามคำตัดสินที่แช่แข็ง (condCls): สนับสนุนสิ่งที่ทำ = เขียว ·
   //   ค้าน = แดง · อื่น ๆ = เทา · บันทึกที่ rules ยังไม่ใช่ Model 7C (รอตัดสินใหม่) → ชิปสถานะชิปเดียว ไม่แสดงกฎเดิม
   function isM7c(x) { return obj(x).model === E().M7C_MODEL; }
+  // บันทึกว่าไม่ทำ จากหน้า System Daily Trading (2026-12-18 · ผู้ใช้: "เผื่ออยากจะถือ หรือ อยากจะไม่ทำตามกฎ"): entry ที่มี
+  //   source "sdt" + signal ที่ตอบ — ป้ายบอกตรง ๆ ว่าไม่ได้ทำตามสัญญาณอะไร (ไม่ใช่ "ไม่เกี่ยว") + ชิป System Trading ·
+  //   สถิติไม่เปลี่ยน (ถือต่อ / ไม่ทำอะไร = n/a เหมือนเดิม) · ลบที่นี่ = การ์ดสัญญาณกลับมาที่หน้านั้น
+  var SDT_SIGNAL_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ" };
+  function sdtSkipOf(e) {
+    var g = e && e.source === "sdt" ? obj(e.signal) : {};
+    return Object.prototype.hasOwnProperty.call(SDT_SIGNAL_NAME, g.kind) ? SDT_SIGNAL_NAME[g.kind] : null;
+  }
+  function sdtChipHtml(e) { return e && e.source === "sdt" ? '<span class="dj-sdt-chip" data-hue="blue">System Trading</span>' : ""; }
   function verdictView(verdict, e) {
+    var skip = sdtSkipOf(e);
+    if (skip) return { cls: "is-bad", text: "ไม่ทำตามสัญญาณ " + skip };
     if (!isM7c(verdict)) return { cls: "is-muted", text: rejudgeChipText(e) };
     return VERDICT_VIEW[verdict.compliance] || VERDICT_VIEW["n/a"];
   }
@@ -1934,7 +1945,7 @@
     return '<div class="dj-entry-head">' +
       '<span class="dj-entry-date">' + esc(e.date) + "</span>" +
       '<strong class="dj-entry-sym">' + esc(sym) + "</strong>" +
-      '<span class="dj-act" data-hue="' + (ACT_HUE[kind] || "slate") + '">' + esc(thaiOf(D.ACTIONS, kind) || "ไม่ระบุ") + "</span>" +
+      '<span class="dj-act" data-hue="' + (ACT_HUE[kind] || "slate") + '">' + esc(thaiOf(D.ACTIONS, kind) || "ไม่ระบุ") + "</span>" + sdtChipHtml(e) +
       (extra || "") + pill(vv.cls, vv.text) + "</div>";
   }
   function rulesSayHtml(rules, verdict, e) {
@@ -2019,7 +2030,7 @@
     return '<span class="dj-row-top"><span class="dj-row-id">' +
       '<span class="dj-entry-date">' + esc(e.date) + "</span>" +
       '<strong class="dj-entry-sym">' + esc(sym) + "</strong>" +
-      '<span class="dj-act" data-hue="' + (ACT_HUE[kind] || "slate") + '">' + esc(thaiOf(D.ACTIONS, kind) || "ไม่ระบุ") + "</span>" +
+      '<span class="dj-act" data-hue="' + (ACT_HUE[kind] || "slate") + '">' + esc(thaiOf(D.ACTIONS, kind) || "ไม่ระบุ") + "</span>" + sdtChipHtml(e) +
       (feel ? '<span class="dj-row-feels">' + feel + "</span>" : "") +
       (rv.reviewedAt ? '<span class="dj-row-rv">ทบทวนแล้ว</span>' : "") +
       "</span>" +
@@ -3547,6 +3558,15 @@
     refreshBackup();
   }
 
+  // บันทึกว่าไม่ทำ (2026-12-18 · ผู้ตรวจอิสระ I1): /home กับป้ายบนเมนูอ่านรายการ "ไม่ทำ" ที่เครื่องนี้จำไว้ (sdtSkips_v1) —
+  // หน้านี้จำให้ด้วยทุกครั้งที่วาด จาก journal ที่แสดงอยู่ ลบ entry "ไม่ทำ" ที่นี่ = แจ้งเตือนกลับมาทุกหน้าทันที
+  // (ไม่ต้องรอเปิด System Daily Trading) · ยังไม่ได้อ่าน journal หรือ journal ไม่มี entry เลย = ไม่แตะ (entry ที่ลบยังอยู่เป็น
+  // tombstone — journal ว่างจริง ๆ ไม่มีอะไรให้ลบ และกันอ่านผิดแล้วล้างรายการทิ้ง)
+  function keepSdtSkips() {
+    var S = window.SystemTradingStore;
+    if (!S || typeof S.keepSkipsOf !== "function" || !state.doc || !Array.isArray(state.doc.entries) || !state.doc.entries.length) return;
+    try { S.keepSkipsOf(state.doc.entries); } catch (e) { /* รายการเดิมยังอยู่ */ }
+  }
   function render() {
     var root = document.getElementById(ROOT_ID);
     if (!root) return;
@@ -3555,6 +3575,7 @@
       root.innerHTML = '<div class="dj-empty gc-card gc-neutral"><strong>โหลดส่วนคำนวณของหน้าไม่สำเร็จ</strong>ลองรีเฟรชหน้าอีกครั้ง</div>';
       return;
     }
+    keepSdtSkips();
     readForm();                                  // เก็บสิ่งที่พิมพ์ค้างไว้ก่อนวาดใหม่
     readReviewInputs();
     if (tradeFormFromState) tradeFormFromState = false;   // เพิ่งตั้งฟอร์มไม้จากโค้ด — ค่าใน state คือของจริง
