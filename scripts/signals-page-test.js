@@ -287,6 +287,30 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   t("own settings the same as the copy (the capital and savedAt are not settings of the copy) → no note, the alerts written as before",
     text(WS.root.innerHTML).indexOf("หน้าเต็มในเครื่องนี้") < 0 && !!WS.store.sdtAlerts_v1);
 
+  // ---- 2026-12-18 · the user: the full page showed "ไม่มีข้อมูลราคา" for CRWD MRVL ORCL DUOL ANET — the tickers only this
+  // browser's own settings watch. /signals scanned the copy's narrower list and kept it in the one scan slot the full page
+  // reads back on open (it fetches nothing on open), so those tickers had no price there ----
+  console.log("== the scan kept for the full page ==");
+  var STALE = Date.parse("2026-12-14T23:59:00Z");   // before Tuesday 00:00Z: Monday's close was not final → /signals scans again
+  var fullScan = keptScan(MINE.tickers, STALE);
+  var X = load({ remote: COPY, local: { sdtConfig_v2: MINE }, big: { sdt_scan_v1: fullScan } });
+  await X.P.open(X.root);
+  t("own settings watch CRWD, the copy does not: /signals still scans the copy's 6", X.calls.length === 6 && !X.calls.some(function (u) { return u.indexOf("CRWD") > 0; }), X.calls.length);
+  t("…and shows what it scanned (META's SELL)", /data-tk="META"/.test(X.root.innerHTML));
+  var xk = X.kept("sdt_scan_v1");
+  t("…but the scan the full page reads back is NOT replaced by the narrower one: CRWD's prices stay kept",
+    !!xk && xk.tickers.indexOf("CRWD") >= 0 && !!xk.series.CRWD && xk.scannedAt === STALE, xk && { tickers: xk.tickers, scannedAt: xk.scannedAt });
+  var XO = load({ remote: COPY, local: { sdtConfig_v2: Object.assign({}, MINE, { tickers: COPY_TK.slice(0, 5) }) }, big: { sdt_scan_v1: keptScan(COPY_TK.slice(0, 5), STALE) } });
+  await XO.P.open(XO.root);
+  var xok = XO.kept("sdt_scan_v1");
+  t("own settings watching fewer than the copy (no HOOD): the copy's scan covers them all → kept as before",
+    !!xok && xok.tickers.length === 6 && xok.scannedAt > STALE, xok && { n: xok.tickers.length, scannedAt: xok.scannedAt });
+  var XD = load({ remote: COPY, local: { sdtConfig_v2: { capitalThb: 500000 } }, big: { sdt_scan_v1: keptScan(null, STALE) } });
+  await XD.P.open(XD.root);
+  var xdk = XD.kept("sdt_scan_v1");
+  t("own settings that never named tickers watch Model 7C's 19: a scan of the copy's 6 is not kept for the full page",
+    !!xdk && xdk.scannedAt === STALE, xdk && xdk.scannedAt);
+
   // ---- escaping ----
   var K = load();
   var evil = K.P.html({ list: [{ kind: "SELL", ticker: "<img>", grade: "<b>", day: 1, total: 3, since: "2026-12-14", close: 1, date: "2026-12-14", cur: 1, target: 0 }], scannedAt: NOW, asOf: LAST, watchedN: 1, heldN: 1, notes: [] });

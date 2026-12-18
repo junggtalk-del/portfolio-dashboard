@@ -13,7 +13,8 @@
   //   2. meanwhile reads the copy (GET ?doc=sdt) and AI Portfolio Manager (its two GETs, read only)
   //   3. scans again (/api/ohlc per ticker) only when SystemTradingStore.needsScan says so: no scan kept, one fetched
   //      before the newest final close could exist (00:00 UTC after each weekday = 07:00 Thai), or the copy watches a
-  //      ticker the scan lacks · "สแกนใหม่" forces it
+  //      ticker the scan lacks · "สแกนใหม่" forces it · the scan is kept (sdt_scan_v1, the slot the full page reads back)
+  //      only when it covers every ticker this browser's own settings watch (2026-12-18)
   //   4. draws the signals and writes the alerts (sdtAlerts_v1), so /home and the menu badge on this phone agree — not
   //      when this browser keeps settings of its own that differ from the set used here (2026-12-18: a note says so)
   //   5. brought back on screen (a home-screen app resumes without a reload): draws again — the day count moves with the
@@ -181,12 +182,20 @@
       draw();
     });
   }
+  // The scan is kept in the one slot the full page reads back on open (it fetches nothing then) — so only when it covers
+  // every ticker this browser's own settings watch. One made with the copy's narrower list would leave the full page's
+  // other tickers with no price (2026-12-18: CRWD MRVL ORCL DUOL ANET "ไม่มีข้อมูลราคา"). No own settings (the phone) →
+  // the full page there judges with the copy too: kept.
+  function keepsScan(rec) {
+    var mine = S().ownConfig();
+    return !mine || mine.tickers.every(function (tk) { return rec.tickers.indexOf(tk) >= 0; });
+  }
   function scan() {
     state.scanning = true;
     state.scanError = null;
     draw();
     return S().fetchSeries(state.cfg.tickers.slice()).then(function (rec) {
-      if (rec.ok) { state.rec = rec; return S().saveScan(rec); }
+      if (rec.ok) { state.rec = rec; return keepsScan(rec) ? S().saveScan(rec) : null; }
       state.scanError = "ดึงราคาไม่ได้";
       return null;
     }, function () { state.scanError = "ดึงราคาไม่ได้"; }).then(function () { state.scanning = false; draw(); });
