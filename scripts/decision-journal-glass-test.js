@@ -19,7 +19,6 @@ var fs = require("fs");
 var path = require("path");
 var vm = require("vm");
 var E = require("../public/decision-journal-engine.js");
-var HA = require("../public/home-action-engine.js");
 
 var ROOT = path.join(__dirname, "..");
 var PUB = path.join(ROOT, "public");
@@ -43,19 +42,17 @@ var BARS = {
   NVDA: mkBarsEnding("2026-10-23", rep(100, 252).concat([101, 102, 103, 104, 105, 106, 107, 108])),
   "PTT.BK": mkBarsEnding("2026-10-23", rep(30, 260))
 };
+// 2026-12-18: entry เป็นรูปของ Model 7C (judge7C แช่แข็ง) — กฎ 3 ข้อเดิมยกเลิกแล้ว
 function mkEntry(o) {
   return {
     id: o.id, createdAt: o.createdAt, updatedAt: o.createdAt, deletedAt: null, date: o.date, symbol: o.symbol, label: "",
     context: { event: o.event || "", feelings: o.feelings || [], note: "" },
     view: { direction: o.direction, horizonDays: o.horizonDays },
-    action: { kind: o.action, plan: "", conviction: false, tradeIds: [] },
+    action: { kind: o.action, plan: "", tradeIds: [] },
     rules: {
-      version: "dj-rules-1", source: "yahoo:/api/ohlc", asOfBar: o.asOfBar, barsUsed: 500, partialBarDropped: false,
-      close: o.close, ema12: null, ema26: null, sma200: null, high1y: null, high1yDate: null, high1yWindowBars: null,
-      r1: { state: "bull", crossDir: null, crossBarsAgo: null, buy: true, sell: false },
-      r2: { state: "above", consecutive: 30, crossDir: null, crossBarsAgo: null, breakConfirmed: false, reclaimHeld: false,
-        touchBounce: { met: false, touchDate: null, touchLow: null, touchSma: null }, buy: false, sell: false },
-      r3: { dd1yPct: -5, dipMet: false, conviction: false, buy: false }
+      model: "m7c", version: "m7c-1", reason: null, inList: true, grade: "C", asOfDate: o.asOfBar, close: o.close,
+      sma200: o.close * 0.9, ema12: o.close * 0.98, ema26: o.close * 0.96, roc63: 5, bars: 500,
+      aboveSma: true, emaUp: true, rocUp: true, state: "entry", partialBarDropped: false, staleSource: false
     },
     verdict: o.verdict,
     review: { reviewedAt: null, selfVerdict: null, lesson: "" }
@@ -65,24 +62,20 @@ function mkTrade(id, date, symbol, side, qty, price, currency) {
   return { id: id, createdAt: date + "T03:00:00.000Z", updatedAt: date + "T03:00:00.000Z", deletedAt: null,
     date: date, symbol: symbol, side: side, qty: qty, price: price, currency: currency, fee: 0, note: "", entryId: null };
 }
-function haEntry() {
-  var ev = { symbol: "NVDA", rule: 2, side: "sell", date: "2026-10-20", close: 107, kind: "break", detail: { crossDate: "2026-10-19" } };
-  return HA.makeEntry(ev, { response: "done", nowIso: "2026-10-20T03:00:00.000Z", respondedAt: "2026-10-20T03:00:00.000Z",
-    execPrice: 107, positionValue: 50000, positionCurrency: "THB", amount: null, D: E });
-}
-// e_g1: แหกกฎ · ครบ +7 แล้ว → คิวทบทวน (แถบรอทบทวน) · e_g2: ตามกฎ · ยังไม่ครบ · + entry จากกล่อง Action
+// e_g1: แหกกฎ · ครบ +7 แล้ว → คิวทบทวน (แถบรอทบทวน) · e_g2: ตามกฎ · ยังไม่ครบ (กล่อง Action เดิมเอาออก 2026-12-18)
 // ไม้: NVDA ขายกำไร +$120 (USD) · PTT.BK ขายขาดทุน −฿500 (THB)
 function profitLossJournal() {
   return {
-    v: 1, updatedAt: "2026-10-20T10:00:00.000Z", haLaunchedAt: "2026-10-19",
+    v: 1, updatedAt: "2026-10-20T10:00:00.000Z",
     entries: [
       mkEntry({ id: "e_g1", createdAt: "2026-09-01T03:00:00.000Z", date: "2026-09-01", symbol: "NVDA", event: "ข่าวร้าย", feelings: ["fear"],
         direction: "down", horizonDays: 7, action: "sell", asOfBar: "2026-08-31", close: 100,
-        verdict: { compliance: "against", supports: [], opposes: ["r1"], rulesSay: "buy", why: "กฎ 1: EMA12 ยังเหนือ EMA26" } }),
+        verdict: { model: "m7c", compliance: "against", supports: [], opposes: ["uptrend"], rulesSay: "buy",
+          why: "เหนือ SMA200 · EMA12 เหนือ EMA26 · ROC 63 วันเป็นบวก → ENTRY · ยังเป็นขาขึ้น" } }),
       mkEntry({ id: "e_g2", createdAt: "2026-10-20T10:00:00.000Z", date: "2026-10-20", symbol: "PTT.BK", event: "ย่อมาแรง", feelings: ["calm"],
         direction: "up", horizonDays: 90, action: "buy", asOfBar: "2026-10-17", close: 30,
-        verdict: { compliance: "per-rule", supports: ["r1"], opposes: [], rulesSay: "buy", why: "กฎ 1: EMA12 เหนือ EMA26" } }),
-      haEntry()
+        verdict: { model: "m7c", compliance: "per-rule", supports: ["sma", "ema", "roc"], opposes: [], rulesSay: "buy",
+          why: "เหนือ SMA200 · EMA12 เหนือ EMA26 · ROC 63 วันเป็นบวก → ENTRY" } })
     ],
     trades: [
       mkTrade("t_g1", "2026-01-05", "NVDA", "buy", 10, 100, "USD"),
@@ -264,7 +257,7 @@ function lum(hex) {
   return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
 }
 
-var SECTIONS = ["djReview", "djNew", "djLog", "djStats", "djHaOut", "djTrades", "djMethod"];
+var SECTIONS = ["djReview", "djNew", "djLog", "djStats", "djTrades", "djMethod"];
 
 // ============================================================
 function runAll() {
@@ -275,8 +268,10 @@ function runAll() {
   t("HTML: glass-cards.css (gc-2) once, after mission-control.css, before decision-journal.css",
     (DJ_HTML.match(/\/glass-cards\.css\?v=/g) || []).length === 1 && iMc >= 0 && iMc < iGc && iGc < iDj, [iMc, iGc, iDj]);
   t("HTML: Inter 700 loaded", /fonts\.googleapis\.com\/css2\?family=Inter:wght@[^"&]*700/.test(DJ_HTML));
-  t("HTML: decision-journal.css 20261122-dj-8 · page script 20261217-dj-10 (sdt trades are read-only here)",
-    /decision-journal\.css\?v=20261122-dj-8"/.test(DJ_HTML) && /decision-journal-page\.js\?v=20261217-dj-10"/.test(DJ_HTML));
+  // dj-11 (2026-12-18): Model 7C แทนกฎ 3 ข้อ — CSS + page script ขยับพร้อมกัน
+  // dj-12 (2026-12-18): page script เท่านั้น — ผู้ตรวจรอบสุดท้าย (C1 ราคาอ้างอิง · I1 list-unknown) + ค่าตั้งสองชุด · CSS ไม่เปลี่ยน
+  t("HTML: decision-journal.css 20261218-dj-11 · page script 20261218-dj-12 (sdt trades are read-only here)",
+    /decision-journal\.css\?v=20261218-dj-11"/.test(DJ_HTML) && /decision-journal-page\.js\?v=20261218-dj-12"/.test(DJ_HTML));
   t("HTML: the loading placeholder is a neutral glass card",
     /<main id="djRoot" class="dj-page"><div class="dj-empty gc-card gc-neutral"><strong>กำลังโหลด Decision Journal…<\/strong><\/div><\/main>/.test(DJ_HTML));
 
@@ -284,13 +279,13 @@ function runAll() {
   privacyLocked = false;
   return load(profitLossJournal()).then(function () {
     var h = html();
-    t("fixture: review queue visible (due strip) and the home-action card has its table",
-      /class="dj-due[ "]/.test(h) && /data-dj-hao="followed:7"/.test(h) && !/<section id="djReview" class="[^"]*dj-hidden/.test(h));
+    t("fixture: review queue visible (due strip) · no home-action card any more",
+      /class="dj-due[ "]/.test(h) && h.indexOf('id="djHaOut"') < 0 && !/<section id="djReview" class="[^"]*dj-hidden/.test(h));
     var notGlass = SECTIONS.filter(function (id) {
       var cl = classesOf(sectionTag(id));
       return !(cl.indexOf("dj-block") === 0 && cl.indexOf("is-card") >= 0 && cl.indexOf("gc-card") >= 0 && toneOf(sectionTag(id)) === "neutral");
     });
-    t("every section (review · new · log · stats · home-action · trades · method) is ONE neutral glass card", notGlass.length === 0, notGlass);
+    t("every section (review · new · log · stats · trades · method) is ONE neutral glass card", notGlass.length === 0, notGlass);
     t("the summary section itself is not a card (its tiles are)", classesOf(sectionTag("djSummary")).indexOf("gc-card") < 0);
     var plain = ["บันทึกทั้งหมด", "ตามกฎ", "คาดถูก", "ไม้เปิดอยู่"].filter(function (l) {
       var cl = classesOf(tileTag(l));
@@ -307,7 +302,7 @@ function runAll() {
     t("due strip (รอทบทวน N รายการ) → gc-card gc-strip gc-warning", classesOf(due).indexOf("gc-strip") >= 0 && toneOf(due) === "warning", due);
     var tags = glassTags(h);
     var badTone = tags.filter(function (tg) { return toneOf(tg) === "none" || toneOf(tg) === "many"; });
-    t("every glass card has exactly one tone (" + tags.length + " cards)", tags.length >= 14 && badTone.length === 0, badTone);
+    t("every glass card has exactly one tone (" + tags.length + " cards)", tags.length >= 13 && badTone.length === 0, badTone);   // 14 → 13: การ์ดของกล่อง Action (djHaOut) เอาออก 2026-12-18
     t("no gc-normal anywhere (the page has no 'normal' status)", !/\bgc-normal\b/.test(h));
     t("no glass card inside a glass card", nestedGlass(h).length === 0, nestedGlass(h));
 

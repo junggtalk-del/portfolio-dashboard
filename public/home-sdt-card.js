@@ -10,8 +10,8 @@
   // every scan: System Daily Trading's own, or the background one Load Latest Data runs on any page) — the card, the badge
   // and the page's banner can never disagree. Fetches nothing. Order SELL → REDUCE 50% → BUY → เติมกลับ (the page's
   // labels and colours) · day N of 3 = SystemTrading.alertDayOf · no baht, no share counts.
-  // The first card of #mcRoot: mission-control-page.js rewrites #mcRoot on every draw and home-action-page.js mounts its
-  // box as the first child — a MutationObserver puts this card back above both.
+  // The first card of #mcRoot and, since 2026-12-18 (Model 7C only), the one alert on /home: mission-control-page.js
+  // rewrites #mcRoot on every draw — a MutationObserver puts this card back first, above anything mounted there.
   // Redraws on "sdt-alerts-changed" / "storage" (another tab) and by itself at the next 00:00 UTC or when the next alert
   // ends, whichever is first. window.HomeSdtCard. ES5.
   // ============================================================

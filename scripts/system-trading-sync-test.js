@@ -384,6 +384,97 @@ seq([
       var legacy = Object.assign({}, rec); delete legacy.oldestAt; legacy.scanAt = Date.parse(fresh);
       t("G8 a scan kept before this change (no oldestAt) is judged by scanAt as before", S.needsScan(legacy, ["AAA", "BBB", "NEW"], tue20) === false);
     });
+  },
+  // ---- H. two sets of settings (2026-12-18 · the user: "หน้าเวบ แสดง 3 สัญญาณ แต่หน้า mobile แสดง 2 สัญญาณ") ----
+  //   This browser's own settings (CRWD added) are not newer than the copy on the server (another browser's · or a tie),
+  //   so publishConfig answers 'older' and /signals keeps judging with the copy — two pages, two lists, nothing said.
+  //   conflictOf names the difference · lastCopy is what publishConfig read · pushMine sends this browser's settings
+  //   stamped newer than the copy · adoptCopy takes the copy's settings (keeping this browser's capital) · ownConfig
+  function () {
+    console.log("== H. two sets of settings ==");
+    ["conflictOf", "lastCopy", "pushMine", "adoptCopy", "ownConfig"].forEach(function (k) { t("H0 SystemTradingStore." + k + " exists", typeof S[k] === "function"); });
+    if (typeof S.conflictOf !== "function") return;
+    store = {};
+    at(1797000000000);
+    var base = S.cleanConfig(null);
+    var mine = S.cleanConfig(null); mine.capitalThb = 500000;
+    S.TickerOps.add(mine, "CRWD", 2);
+    var theirsCfg = S.copyOf(base); theirsCfg.savedAt = 1798000000000;
+    var c = S.conflictOf(mine, theirsCfg);
+    t("H1 CRWD only here → { onlyHere: [CRWD], onlyThere: [], other: false, savedAt of the copy }",
+      !!c && JSON.stringify(c.onlyHere) === '["CRWD"]' && c.onlyThere.length === 0 && c.other === false && c.savedAt === 1798000000000, c);
+    t("H2 the same settings → null (the capital and savedAt are not settings of the copy)", S.conflictOf(S.cleanConfig({ capitalThb: 1 }), S.copyOf(base)) === null);
+    t("H2 …no copy (null / undefined) → null", S.conflictOf(mine, null) === null && S.conflictOf(mine, undefined) === null);
+    var g = S.copyOf(base); g.grades[0].cap = 12; g.grades[0].min = 9; g.grades[0].max = 12;
+    var cg = S.conflictOf(base, g);
+    t("H3 only a grade differs → { onlyHere: [], onlyThere: [], other: true }", !!cg && cg.onlyHere.length === 0 && cg.onlyThere.length === 0 && cg.other === true, cg);
+    var x = S.copyOf(base); x.tickers = x.tickers.concat(["CRWD", "NET"]); x.gradeOf.CRWD = "C"; x.gradeOf.NET = "C";
+    var cx = S.conflictOf(base, x);
+    t("H4 tickers only on the copy → onlyThere [CRWD, NET] · nothing else differs", !!cx && JSON.stringify(cx.onlyThere) === '["CRWD","NET"]' && cx.onlyHere.length === 0 && cx.other === false, cx);
+    var cw = S.conflictOf(base, Object.assign(S.copyOf(base), { source: "manual" }));
+    t("H5 where the holdings come from differs → other", !!cw && cw.other === true, cw);
+    var junk = S.conflictOf(mine, { tickers: "x", grades: 5 });
+    t("H5 a copy that is not one (junk) → judged as Model 7C's defaults after cleaning, never a throw", !!junk && JSON.stringify(junk.onlyHere) === '["CRWD"]', junk);
+    t("H6 ownConfig: nothing saved in this browser → null", S.ownConfig() === null);
+    S.saveConfig(mine);
+    var own = S.ownConfig();
+    t("H6 …saved → the cleaned own settings (CRWD, capital kept)", !!own && own.tickers.indexOf("CRWD") >= 0 && own.capitalThb === 500000, own && own.tickers);
+    // publishConfig: the copy is newer → 'older' · lastCopy() hands the copy it read
+    var copyDoc = { v: 1, updatedAt: "2026-12-18T00:00:00.000Z", config: theirsCfg };
+    answer = function (url, init) { return (init && init.method === "PUT") ? json(200, { ok: true }) : json(200, { data: copyDoc }); };
+    calls = [];
+    return fn("publishConfig")().then(function (r) {
+      var lc = S.lastCopy();
+      t("H7 publishConfig → 'older' (the copy is newer) · lastCopy() = that copy's settings", r === "older" && !!lc && lc.savedAt === 1798000000000 && lc.tickers.indexOf("CRWD") < 0, { r: r, lc: lc && lc.savedAt });
+      t("H7 …and the two sets differ: CRWD only here", JSON.stringify((S.conflictOf(S.loadConfig(), lc) || {}).onlyHere) === '["CRWD"]');
+      calls = [];
+      return S.pushMine(S.loadConfig());
+    }).then(function (r) {
+      var put = calls.filter(function (q) { return q.method === "PUT"; })[0];
+      t("H8 pushMine → GET then PUT ('sent')", r === "sent" && calls.length === 2 && calls[0].method === "GET" && !!put, { r: r, calls: calls.map(function (q) { return q.method; }) });
+      t("H8 …stamped newer than the copy even on a slow clock (copy 1798000000000 · clock 1797000000000 → 1798000000001)", !!put && put.body.data.config.savedAt === 1798000000001, put && put.body.data.config.savedAt);
+      t("H8 …carries CRWD, never the capital", !!put && put.body.data.config.tickers.indexOf("CRWD") >= 0 && JSON.stringify(put.body).indexOf("capitalThb") < 0 && JSON.stringify(put.body).indexOf("500000") < 0);
+      t("H8 …and this browser's settings carry the same stamp (so it is not 'older' next time)", JSON.parse(store.sdtConfig_v2).savedAt === 1798000000001 && JSON.parse(store.sdtConfig_v2).capitalThb === 500000);
+      var V = require("../lib/sdt-settings-validation.js");
+      t("H8 …what is PUT passes the server's validator", !!put && V.isValidSdtSettingsDoc(put.body.data) === true);
+      var sent = put.body.data;
+      answer = function (url, init) { return (init && init.method === "PUT") ? json(200, { ok: true }) : json(200, { data: sent }); };
+      calls = [];
+      return fn("publishConfig")();
+    }).then(function (r) {
+      t("H8 …then publishConfig finds the same settings ('same', no PUT)", r === "same" && calls.length === 1, { r: r, calls: calls.length });
+      // pushMine when the copy cannot be read → nothing sent, this browser's stamp untouched
+      var before = store.sdtConfig_v2;
+      answer = function () { return json(500, { error: "x" }); };
+      calls = [];
+      return S.pushMine(S.loadConfig()).then(function (r2) {
+        t("H9 pushMine: the copy cannot be read → 'error', no PUT, own settings untouched", r2 === "error" && calls.length === 1 && store.sdtConfig_v2 === before, { r: r2, calls: calls.length });
+      });
+    }).then(function () {
+      // adoptCopy: the copy's settings replace this browser's — the capital stays (it is never in the copy)
+      var other = S.copyOf(S.cleanConfig(null)); other.savedAt = 1799000000000; other.grades[2].cap = 4; other.grades[2].min = 3; other.grades[2].max = 6;
+      answer = function (url, init) { return (init && init.method === "PUT") ? json(200, { ok: true }) : json(200, { data: { v: 1, updatedAt: "2026-12-18T01:00:00.000Z", config: other } }); };
+      calls = [];
+      return S.adoptCopy(S.loadConfig());
+    }).then(function (r) {
+      var raw = JSON.parse(store.sdtConfig_v2);
+      t("H10 adoptCopy → { ok: true, cfg }: the copy's tickers (no CRWD) and grades, this browser's capital", !!r && r.ok === true && r.cfg.tickers.indexOf("CRWD") < 0 && r.cfg.grades[2].cap === 4 && r.cfg.capitalThb === 500000, r && r.cfg && r.cfg.tickers);
+      t("H10 …stored with the copy's savedAt (equal → publishConfig says 'same', sends nothing)", raw.savedAt === 1799000000000 && raw.capitalThb === 500000 && !raw.tickers, raw);
+      t("H10 …no PUT", calls.every(function (q) { return q.method === "GET"; }));
+      calls = [];
+      return fn("publishConfig")();
+    }).then(function (r) {
+      t("H10 …and the next publish finds them the same", r === "same" && calls.length === 1, { r: r, calls: calls.length });
+      var before = store.sdtConfig_v2;
+      answer = function () { return json(200, { data: null }); };
+      return S.adoptCopy(S.loadConfig()).then(function (r2) {
+        t("H11 adoptCopy when the server has no copy → { ok: false }, own settings untouched", !!r2 && r2.ok === false && store.sdtConfig_v2 === before, r2);
+        answer = function () { return json(401, { error: "x" }); };
+        return S.adoptCopy(S.loadConfig());
+      }).then(function (r3) {
+        t("H11 …or cannot be read → { ok: false, error }", !!r3 && r3.ok === false && typeof r3.error === "string" && store.sdtConfig_v2 === before, r3);
+      });
+    });
   }
 ]).catch(function (e) {
   fail++;

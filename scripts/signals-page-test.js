@@ -256,6 +256,37 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   t("pageshow from the back-forward cache → scans again too", Q.calls.length === nq + COPY_TK.length, Q.calls.length - nq);
   t("…and the day count moved: META SELL is now day 2/3", /วันที่ 2\/3/.test(card(Q.root.innerHTML, "META")), card(Q.root.innerHTML, "META"));
 
+  // ---- 2026-12-18 · the user: "หน้าเวบ แสดง 3 สัญญาณ แต่หน้า mobile แสดง 2 สัญญาณ" — this browser keeps settings of its
+  // own (the full page judges with them) that differ from the copy this page judges with ----
+  console.log("== two sets of settings ==");
+  var MINE = { capitalThb: 500000, grades: GRADES, gradeOf: COPY.config.gradeOf, tickers: COPY_TK.concat(["CRWD"]), holdings: COPY.config.holdings, weights: COPY.config.weights, source: "manual" };
+  var W = load({ remote: COPY, local: { sdtConfig_v2: MINE } });
+  await W.P.open(W.root);
+  var wh = W.root.innerHTML;
+  t("own settings that differ from the copy: still judged with the copy (its 6 tickers scanned · META's SELL shown)", W.calls.length === 6 && /data-tk="META"/.test(wh), W.calls.length);
+  t("…a yellow note says the full page on this browser uses another set, and how they differ: หน้าเต็มมี CRWD · ชุดนี้ไม่มี",
+    /sg-note-warn/.test(wh) && text(wh).indexOf("หน้าเต็มในเครื่องนี้ใช้ค่าตั้งอีกชุด") >= 0 && text(wh).indexOf("หน้าเต็มมี CRWD · ชุดนี้ไม่มี") >= 0, text(wh).slice(0, 500));
+  t("…and sends the user to the full page to pick", text(wh).indexOf("เปิดหน้าเต็มเพื่อเลือกชุดที่จะใช้") >= 0);
+  t("…no alert list is written from it: /home and the menu keep what the full page wrote", !W.store.sdtAlerts_v1, W.store.sdtAlerts_v1);
+  t("…nothing written to the server, and this browser's settings untouched", W.log.every(function (l) { return l.indexOf("GET ") === 0; }) && W.store.sdtConfig_v2 === JSON.stringify(MINE));
+  // the user picks on the full page (another tab): brought back on screen, the note goes and the alerts are written again
+  W.store.sdtConfig_v2 = JSON.stringify(Object.assign({}, COPY.config, { capitalThb: 500000 }));
+  W.doc.visibilityState = "visible";
+  fire(W.doc.listeners.visibilitychange, { type: "visibilitychange" });
+  await settle(W);
+  t("…the user picks the same set on the full page → brought back, the note is gone and the alerts are written",
+    text(W.root.innerHTML).indexOf("หน้าเต็มในเครื่องนี้") < 0 && !!W.store.sdtAlerts_v1, text(W.root.innerHTML).slice(0, 300));
+  var WO = load({ remote: COPY, local: { sdtConfig_v2: Object.assign({}, MINE, { tickers: COPY_TK.slice(0, 5) }) } });
+  await WO.P.open(WO.root);
+  t("own settings lacking a ticker of the copy → ชุดนี้มี HOOD · หน้าเต็มไม่มี", text(WO.root.innerHTML).indexOf("ชุดนี้มี HOOD · หน้าเต็มไม่มี") >= 0, text(WO.root.innerHTML).slice(0, 400));
+  var WG = load({ remote: COPY, local: { sdtConfig_v2: Object.assign({}, MINE, { tickers: COPY_TK, source: "pm" }) } });
+  await WG.P.open(WG.root);
+  t("the same tickers, another setting differs → รายชื่อหุ้นตรงกัน แต่ค่าอื่นต่างกัน", text(WG.root.innerHTML).indexOf("รายชื่อหุ้นตรงกัน แต่ค่าอื่นต่างกัน") >= 0, text(WG.root.innerHTML).slice(0, 400));
+  var WS = load({ remote: COPY, local: { sdtConfig_v2: Object.assign({}, COPY.config, { capitalThb: 500000, savedAt: 5 }) } });
+  await WS.P.open(WS.root);
+  t("own settings the same as the copy (the capital and savedAt are not settings of the copy) → no note, the alerts written as before",
+    text(WS.root.innerHTML).indexOf("หน้าเต็มในเครื่องนี้") < 0 && !!WS.store.sdtAlerts_v1);
+
   // ---- escaping ----
   var K = load();
   var evil = K.P.html({ list: [{ kind: "SELL", ticker: "<img>", grade: "<b>", day: 1, total: 3, since: "2026-12-14", close: 1, date: "2026-12-14", cur: 1, target: 0 }], scannedAt: NOW, asOf: LAST, watchedN: 1, heldN: 1, notes: [] });

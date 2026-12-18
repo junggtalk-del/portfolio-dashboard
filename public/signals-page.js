@@ -14,7 +14,8 @@
   //   3. scans again (/api/ohlc per ticker) only when SystemTradingStore.needsScan says so: no scan kept, one fetched
   //      before the newest final close could exist (00:00 UTC after each weekday = 07:00 Thai), or the copy watches a
   //      ticker the scan lacks · "สแกนใหม่" forces it
-  //   4. draws the signals and writes the alerts (sdtAlerts_v1), so /home and the menu badge on this phone agree
+  //   4. draws the signals and writes the alerts (sdtAlerts_v1), so /home and the menu badge on this phone agree — not
+  //      when this browser keeps settings of its own that differ from the set used here (2026-12-18: a note says so)
   //   5. brought back on screen (a home-screen app resumes without a reload): draws again — the day count moves with the
   //      clock — reads the copy again, and scans when needsScan says so (independent review, round eight)
   // The settings: the copy on the server → the copy kept on this phone → Model 7C's defaults (a yellow note says so).
@@ -59,6 +60,20 @@
         (st.cfgState === "error-default" && st.cfgError ? " · อ่านค่าตั้งไม่ได้: " + st.cfgError : "") });
     } else if (st.cfgState === "error-kept") {
       notes.push({ tone: "quiet", text: "อ่านค่าตั้งล่าสุดไม่ได้" + (st.cfgError ? " (" + st.cfgError + ")" : "") + " — ใช้ชุดที่จำไว้ในเครื่องนี้" });
+    }
+    // 2026-12-18 (the user: "หน้าเวบ แสดง 3 สัญญาณ แต่หน้า mobile แสดง 2 สัญญาณ"): this browser keeps settings of its own —
+    // the full page judges with them — and they differ from the set used here. Said in words; the user picks on the full
+    // page (its two-sets card). Meanwhile no alerts are written from here (keepAlerts): /home and the menu keep the full
+    // page's, the set this browser's own page judged with.
+    var split = st.own && cfg ? S().conflictOf(st.own, cfg) : null;
+    m.split = !!split;
+    if (split) {
+      var diff = [];
+      if (split.onlyHere.length) diff.push("หน้าเต็มมี " + split.onlyHere.join(", ") + " · ชุดนี้ไม่มี");
+      if (split.onlyThere.length) diff.push("ชุดนี้มี " + split.onlyThere.join(", ") + " · หน้าเต็มไม่มี");
+      if (split.other) diff.push(diff.length ? "ค่าอื่นก็ต่างกันด้วย" : "รายชื่อหุ้นตรงกัน แต่ค่าอื่นต่างกัน (เกรด · หุ้นที่ถือ · น้ำหนัก · ที่มาของหุ้นที่ถือ)");
+      notes.push({ tone: "warn", text: "หน้าเต็มในเครื่องนี้ใช้ค่าตั้งอีกชุด (" + diff.join(" · ") + ") — สัญญาณสองหน้าจึงไม่ตรงกัน: เปิดหน้าเต็มเพื่อเลือกชุดที่จะใช้ · " +
+        "ระหว่างนี้หน้านี้ไม่ส่งแจ้งเตือนไปหน้า Home" });
     }
     if (!rec) {
       if (st.scanning) m.waiting = "กำลังสแกนครั้งแรก… (ราว 5–10 วินาที)";
@@ -131,7 +146,8 @@
   }
 
   // ---------------------------------------------------------------- the controller
-  var state = { cfg: null, cfgState: "default", cfgError: null, rec: null, pm: { state: "idle", view: null, at: null, error: null }, scanning: false, scanError: null, opened: null, busy: null };
+  // own = this browser's own settings (the full page's · SystemTradingStore.ownConfig) · null = it has none (a phone)
+  var state = { cfg: null, cfgState: "default", cfgError: null, own: null, rec: null, pm: { state: "idle", view: null, at: null, error: null }, scanning: false, scanError: null, opened: null, busy: null };
   var rootEl = null;
   function draw() {
     if (!rootEl) return null;
@@ -141,7 +157,7 @@
   }
   // the alerts of what is on screen — only when it was judged (a list) from a scan
   function keepAlerts(m) {
-    if (!m || !Array.isArray(m.list) || !m.res || !state.rec) return;
+    if (!m || m.split || !Array.isArray(m.list) || !m.res || !state.rec) return;   // two sets: the full page's alerts stand
     try { S().writeAlerts(ST().alertsOf(m.res), state.rec.scannedAt); } catch (e) { /* not kept: the page still shows them */ }
   }
   function finish() { keepAlerts(draw()); }
@@ -158,6 +174,7 @@
     // a copy in hand (kept on this phone, or read earlier — the page brought back on screen reads it again) stays in use
     var hadKept = state.cfgState === "kept" || state.cfgState === "remote" || state.cfgState === "error-kept";
     return S().readRemoteConfig().then(function (r) {
+      state.own = S().ownConfig();   // read again too: the user may have picked a set on the full page meanwhile
       if (r.state === "ok") { state.cfg = r.config; state.cfgState = "remote"; state.cfgError = null; }
       else if (r.state === "none") { state.cfg = S().cleanConfig(null); state.cfgState = "none"; state.cfgError = null; }
       else { state.cfgState = hadKept ? "error-kept" : "error-default"; state.cfgError = r.error || null; }
@@ -207,6 +224,7 @@
     var kept = S().keptRemoteConfig();
     state.cfg = kept ? kept.config : S().cleanConfig(null);
     state.cfgState = kept ? "kept" : "default";
+    state.own = S().ownConfig();
     state.pm = { state: "loading", view: null, at: null, error: null };
     draw();
     var pmRead = readPm();

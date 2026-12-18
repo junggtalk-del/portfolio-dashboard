@@ -10,7 +10,8 @@
  *   · ค่าดิบไม่ปัด ปัดเฉพาะตอนแสดงผลในหน้าเว็บ
  *   · สิ่งที่แช่แข็งไว้ในบันทึก (rules / verdict / context / view / action) ห้ามคำนวณซ้ำ
  *     ผลจริงภายหลังเท่านั้นที่คิดใหม่ได้จากราคาจริง
- *   · ไม่ใช่คำแนะนำการลงทุน — เอนจินบอกแค่ว่ากฎที่ผู้ใช้ตั้งเองพูดว่าอะไร
+ *   · ไม่ใช่คำแนะนำการลงทุน — เอนจินบอกแค่ว่า Model 7C (ระบบเทรดของผู้ใช้) พูดว่าอะไรในวันนั้น
+ *   · 2026-12-18: กฎเดิม (dj-rules-1) ถูกยกเลิก ผู้ใช้สั่ง "ต่อไปใช้ model7c เท่านั้น" — judge7C / verdict7C แทน
  *
  * ราคาและแท่ง as-of (สเปก §5.2): วันที่ของแท่งเป็นวันท้องถิ่นของตลาด
  * ส่วน "ปิดตลาดแล้วหรือยัง" คิดจากเวลากรุงเทพตาม market ของสัญลักษณ์
@@ -23,14 +24,10 @@
 
   // ---------- ค่าคงที่ (ส่งออกทั้งหมด เพื่อให้หน้าเว็บพิมพ์ "วิธีคิด" จากค่าจริง) ----------
   var VERSION = 1;
-  var RULES_VERSION = "dj-rules-1";
+  var M7C_MODEL = "m7c";        // ป้ายของ rules / verdict ที่ Model 7C ตัดสิน (2026-12-18)
+  var M7C_VERSION = "m7c-1";
   var HORIZONS = [7, 30, 90];
   var FLAT_BAND_PCT = 2;     // |pct| <= 2 = ทรงตัว (ผู้ใช้ยืนยัน 2026-10-26 "ขยับ ±2% ถือว่าทรงตัว" · เดิม 1)
-  var DIP_PCT = -20;
-  var TOUCH_BAND_PCT = 3;    // แตะหรือเข้าใกล้ SMA200 ในระยะ ±3% แล้วเด้ง (ผู้ใช้ยืนยัน 2026-10-26 · เดิม 2)
-  var TOUCH_LOOKBACK_BARS = 5;
-  var RECLAIM_MAX_BARS_AGO = 9;
-  var CONFIRM_BARS = 2;
   var MIN_STAT_N = 3;
   var MAX_STALE_DAYS = 7;
   var MAX_GAP_DAYS = 7;
@@ -38,9 +35,7 @@
   // ความคลาดเคลื่อนตอนเทียบเกณฑ์เปอร์เซ็นต์ (สเปก §3 ขอบเขตตัวเลข) เข้าข้างเกณฑ์:
   // 100.05 → 80.04 คิดได้ −19.999999999999993 · 5.5 → 5.61 (+2% พอดี) ได้ 2.0000000000000058 · 10 → 10.05 ได้ 0.5000000000000115
   var EPS_PCT = 1e-9;
-  var MIN_EMA_BARS = 26;
   var MIN_SMA_BARS = 200;
-  var HIGH1Y_BARS = 252;
   var QTY_EPS = 1e-9;   // เศษจำนวนที่เล็กกว่านี้ถือว่าศูนย์ (เลขทศนิยมลอย: 0.0157 − 0.0057 − 0.01 ≈ −1.7e-18 ไม่ใช่ 0 พอดี)
 
   var FEELINGS = [
@@ -197,20 +192,23 @@
     return isFinite(n) ? n : null;
   }
 
-  // ---------- ตัวคำนวณ EMA/SMA กลางของเว็บ (สเปก §5.3: ห้ามเขียนสูตรใหม่ที่นี่) ----------
-  // เบราว์เซอร์อ่านจาก window.AITechnicalIndicators · Node ใช้ require แบบเดียวกับ sma200-reclaim.js
-  // หาไม่เจอ = กฎ 1 และ 2 เป็น na ไม่ใช่คำนวณเอง
-  function indicators() {
-    var src = null;
-    if (typeof window !== "undefined" && window.AITechnicalIndicators) {
-      src = window.AITechnicalIndicators;
-    } else if (typeof module !== "undefined" && module.exports && typeof require === "function") {
-      try { src = require("./technical-indicators.js"); } catch (e) { src = null; }
-    }
-    if (src && typeof src.calculateEMA === "function" && typeof src.calculateSMA === "function") {
-      return { calculateEMA: src.calculateEMA, calculateSMA: src.calculateSMA };
+  // ---------- Model 7C: ตัวคำนวณของหน้า System Daily Trading (ห้ามเขียนสูตรใหม่ที่นี่) ----------
+  // เบราว์เซอร์อ่านจาก window.SystemTrading / window.SystemTradingStore · Node ใช้ require แบบเดียวกับ technical-indicators
+  // หาไม่เจอ = judge7C ไม่ตัดสิน (blocked "no-engine") ไม่ใช่คิดเอง
+  function resolveGlobal(name, file) {
+    if (typeof window !== "undefined" && window[name]) return window[name];
+    if (typeof module !== "undefined" && module.exports && typeof require === "function") {
+      try { return require(file); } catch (e) { return null; }
     }
     return null;
+  }
+  function m7cEngine() {
+    var st = resolveGlobal("SystemTrading", "./system-trading-engine.js");
+    return st && typeof st.indicatorsOf === "function" ? st : null;
+  }
+  function m7cStore() {
+    var s = resolveGlobal("SystemTradingStore", "./system-trading-store.js");
+    return s && typeof s.parseTicker === "function" ? s : null;
   }
 
   // ---------- แท่ง as-of (สเปก §5.2) ----------
@@ -267,332 +265,141 @@
     return out;
   }
 
-  // ---------- ตัวช่วยกฎ ----------
-  // การตัดครั้งล่าสุดของเส้น a เทียบเส้น b (นิยามเดียวกับ data-snapshot.js crossDays/smaReclaimDays):
-  //   ขึ้น = prev <= && now >  ·  ลง = prev >= && now <  · ไม่มีตัวกรอง anti-glitch
-  // barsAgo นับจากแท่งสุดท้าย (0 = ตัดบนแท่ง as-of) · ไม่พบ → null
-  function lastCross(aArr, bArr) {
-    if (!Array.isArray(aArr) || !Array.isArray(bArr)) return null;
-    var n = Math.min(aArr.length, bArr.length);
-    for (var i = n - 1; i >= 1; i--) {
-      var a = toNum(aArr[i]), b = toNum(bArr[i]), pa = toNum(aArr[i - 1]), pb = toNum(bArr[i - 1]);
-      if (a === null || b === null || pa === null || pb === null) continue;
-      if (pa <= pb && a > b) return { dir: "up", barsAgo: n - 1 - i };
-      if (pa >= pb && a < b) return { dir: "down", barsAgo: n - 1 - i };
-    }
-    return null;
-  }
-
-  function stateVsLine(close, line) {
-    if (close === null || line === null) return null;
-    if (close > line) return "above";
-    if (close < line) return "below";
-    return "at";
-  }
-
-  // สถานะของแท่งสุดท้ายเทียบ SMA และจำนวนแท่งติดต่อกันที่สถานะเดียวกัน (แท่ง at ตัดสตรีคของ above/below)
-  function trailingState(closes, sma) {
-    var out = { state: null, consecutive: null };
-    if (!Array.isArray(closes) || !Array.isArray(sma)) return out;
-    var n = Math.min(closes.length, sma.length);
-    if (n === 0) return out;
-    var st = stateVsLine(toNum(closes[n - 1]), toNum(sma[n - 1]));
-    if (st === null) return out;
-    var c = 0;
-    for (var i = n - 1; i >= 0; i--) {
-      if (stateVsLine(toNum(closes[i]), toNum(sma[i])) !== st) break;
-      c++;
-    }
-    out.state = st;
-    out.consecutive = c;
-    return out;
-  }
-
-  // แตะหรือเข้าใกล้แล้วเด้ง (สเปก §3 แก้ 2026-10-26) — ต้องครบทั้ง 3 ข้อ:
-  //   (ก) มีแท่ง t ใน asOf−5 … asOf−1 ที่ sma200[t] × 0.97 <= low[t] <= sma200[t] × 1.03 (แถบ ±TOUCH_BAND_PCT ทั้งสองฝั่ง)
-  //       low ที่ลงมาไม่ถึงเส้นแต่เข้าใกล้ในระยะ 3% (เข้าใกล้จากด้านบน) นับเหมือนแตะ
-  //       low ที่ไม่มี / ไม่ใช่ตัวเลข / <= 0 ใช้ close แทน
-  //   (ข) ก่อนแท่ง as-of ไม่ได้อยู่ในภาวะหลุดยืนยัน: จำนวนแท่งปิดใต้ SMA200 ติดต่อกันที่จบที่ asOf−1 < CONFIRM_BARS
-  //       (ถ้าหลุดยืนยันแล้ว การกลับขึ้นต้องผ่านกฎ "ยืนได้" 2 แท่ง ไม่ใช่ "เด้ง" แท่งเดียว)
-  //   (ค) แท่ง as-of close > sma200 และ close > close[t]
-  // ถ้าแตะหลายแท่ง รายงานแท่งที่ลึกสุด (low/sma ต่ำสุด) ที่เข้าเงื่อนไข · ถ้าแตะแต่ไม่นับว่าเด้ง met=false แต่ยังบอกว่าแตะเมื่อไร
-  // ขอบแถบเทียบเป็นเปอร์เซ็นต์พร้อม EPS_PCT (สเปก §3 ขอบเขตตัวเลข · แก้ review-2): ผลคูณดิบ sma × 1.03 ตัดราคาทศนิยม 2 ตำแหน่ง
-  //   ที่อยู่บนขอบพอดีทิ้ง เช่น sma 10.04 → 10.04 × 1.03 = 10.341199999999999 < low 10.3412 (+3.0000000000000147%)
-  function touchBounce(bars, sma) {
-    var out = { met: null, touchDate: null, touchLow: null, touchSma: null };
-    if (!Array.isArray(bars) || !Array.isArray(sma)) return out;
-    var n = Math.min(bars.length, sma.length);
-    if (n === 0 || !bars[n - 1]) return out;
-    var asOf = n - 1;
-    var sAsOf = toNum(sma[asOf]);
-    var cAsOf = toNum(bars[asOf].close);
-    if (sAsOf === null || cAsOf === null) return out;
-    // (ข) นับแท่งปิดใต้เส้นติดต่อกันย้อนจาก asOf−1 ("at" หรือข้อมูลขาด ตัดสตรีค)
-    var belowStreakBeforeAsOf = 0;
-    for (var k = asOf - 1; k >= 0; k--) {
-      if (!bars[k] || stateVsLine(toNum(bars[k].close), toNum(sma[k])) !== "below") break;
-      belowStreakBeforeAsOf++;
-    }
-    var deepest = null;        // แตะลึกสุดในหน้าต่าง
-    var deepestCleared = null; // แตะลึกสุดที่แท่ง as-of ปิดสูงกว่า close ของแท่งนั้น
-    for (var t = Math.max(0, asOf - TOUCH_LOOKBACK_BARS); t < asOf; t++) {
-      var bar = bars[t];
-      if (!bar) continue;
-      var s = toNum(sma[t]);
-      var c = toNum(bar.close);
-      if (s === null || c === null || !(s > 0)) continue;
-      var low = barLow(bar.low, c);
-      var dev = (low - s) * 100 / s;     // ห่างจากเส้นกี่ % (ลบ = ใต้เส้น)
-      if (dev < -TOUCH_BAND_PCT - EPS_PCT || dev > TOUCH_BAND_PCT + EPS_PCT) continue;
-      var cand = { date: bar.date, low: low, sma: s, depth: low / s, cleared: cAsOf > c };
-      if (deepest === null || cand.depth < deepest.depth) deepest = cand;
-      if (cand.cleared && (deepestCleared === null || cand.depth < deepestCleared.depth)) deepestCleared = cand;
-    }
-    var met = cAsOf > sAsOf && belowStreakBeforeAsOf < CONFIRM_BARS && deepestCleared !== null;
-    var pick = met ? deepestCleared : deepest;
-    out.met = met;
-    if (pick) {
-      out.touchDate = pick.date;
-      out.touchLow = pick.low;
-      out.touchSma = pick.sma;
-    }
-    return out;
-  }
-
-  // ---------- evaluateRules (สเปก §3 + §5.3) ----------
-  var RULES_SOURCE = "yahoo:/api/ohlc";
-  var MIN_DIP_BARS = 5;
-
-  function naRule1() {
-    return { state: "na", crossDir: null, crossBarsAgo: null, buy: null, sell: null };
-  }
-  function naRule2() {
-    return {
-      state: "na", consecutive: null, crossDir: null, crossBarsAgo: null,
-      breakConfirmed: null, reclaimHeld: null,
-      touchBounce: { met: null, touchDate: null, touchLow: null, touchSma: null },
-      buy: null, sell: null
-    };
-  }
-  function naRule3(conviction) {
-    return { dd1yPct: null, dipMet: null, conviction: conviction, buy: null, high1y: null, high1yDate: null, high1yWindowBars: null };
-  }
-
-  // opts = { date, nowBangkok, symbol, conviction }
-  // ผลลัพธ์ = §5.3 ทั้งก้อน + { ok, blocked, staleSource }
-  //   blocked (ตรวจตามลำดับนี้ · ทุกตัว ok=false → หน้าห้ามบันทึก ยกเว้น "no-bars" ที่หน้าบันทึกได้เป็น unknown):
-  //     "bad-input" = nowBangkok ผิดรูป (parseNow ไม่ผ่าน) หรือ date ไม่ใช่วันที่จริงรูป YYYY-MM-DD → ทุกกฎ na
-  //     "future"    = date > วันนี้ (กรุงเทพ) → ทุกกฎ na
-  //     "no-bars"   = คำขอถูกต้องแต่ไม่มีแท่งใช้ได้เลย (ทุกกฎ na)
-  //     "stale"     = แท่ง as-of เก่ากว่าวันบันทึกเกิน MAX_STALE_DAYS (ยังรายงานข้อเท็จจริงของแท่ง as-of ให้ดู)
-  //   staleSource เป็นของหน้าเว็บ (จาก /api/ohlc sourceType) เอนจินตั้ง false เสมอ
-  function evaluateRules(bars, opts) {
+  // ---------- Model 7C (2026-12-18 · สเปก docs/superpowers/specs/2026-12-18-model7c-only-design.md §3) ----------
+  // แทนกฎชุดเดิม (dj-rules-1) — ผู้ใช้: "ยกเลิกกฎ … ให้ใช้ model7C แทนไปเลย … ต่อไปใช้ model7c เท่านั้น"
+  // judge7C ตัดแท่งด้วย asOfBars (แท่งนับเมื่อปิดตลาดแล้วตามเวลากรุงเทพ ไม่มองไปข้างหน้า) แล้วให้ SystemTrading.indicatorsOf
+  //   คิด — ตัวเลขและการเทียบชุดเดียวกับหน้า System Daily Trading:
+  //     sell    Close <= SMA 200
+  //     reduce  EMA 12 <= EMA 26 และ Close > SMA 200
+  //     entry   EMA 12 > EMA 26 และ Close > SMA 200 และ ROC 63 > 0
+  //     hold    เหนือ SMA 200 · EMA ขึ้น · ROC 63 <= 0
+  //   ตัดสินหุ้นตัวเดียว ไม่มีเงินสด/ช่วงน้ำหนัก (ไม่มีใครรู้ว่าวันนั้นถืออะไรเท่าไร)
+  // opts = { date, nowBangkok, symbol, watchlist }
+  //   watchlist = [{ ticker, grade }] รายชื่อ Model 7C วันนี้ · null = อ่านรายชื่อไม่ได้ → ไม่ตัดสิน (reason "list-unknown")
+  //   สมาชิกภาพใช้ parseTicker ของ SystemTradingStore (GOOGL → GOOG) ตัวเดียวกับหน้า Model 7C
+  // ผลลัพธ์ = { ok, blocked, model, version, reason, inList, grade, asOfDate, close, sma200, ema12, ema26, roc63, bars,
+  //             aboveSma, emaUp, rocUp, state, partialBarDropped }
+  //   blocked: "bad-input" · "future" · "no-engine" (ไม่ได้คิดเลย) · "no-bars" · "stale" (ยังรายงานตัวเลขของแท่งที่มี) · null
+  //   state ตามลำดับ: bad-input/future/no-engine → unjudged · ไม่อยู่ในรายชื่อ → outside · รายชื่อไม่รู้ → unjudged ·
+  //     no-bars/stale → unjudged · ไม่มี SMA200 (< 200 แท่ง) → unjudged (reason "short") · sell · reduce · entry · hold
+  //   ค่าที่คิดไม่ได้ = null เสมอ ไม่ใช่ 0
+  function judge7C(bars, opts) {
     var o = opts || {};
-    var conviction = o.conviction === true;
-    var now = parseNow(o.nowBangkok);
-    var inputBad = now === null || !isYmd(o.date);
-    var future = !inputBad && o.date > now.ymd;
-    var cut = (inputBad || future) ? { bars: [], asOfBar: null, partialBarDropped: false, staleDays: null } : asOfBars(bars, o.date, o.nowBangkok, o.symbol);
-    var n = cut.bars.length;
     var res = {
-      ok: false,
-      blocked: null,
-      staleSource: false,
-      version: RULES_VERSION,
-      source: RULES_SOURCE,
-      asOfBar: cut.asOfBar,
-      barsUsed: n,
-      partialBarDropped: cut.partialBarDropped,
-      close: null, ema12: null, ema26: null, sma200: null,
-      high1y: null, high1yDate: null, high1yWindowBars: null,
-      r1: naRule1(),
-      r2: naRule2(),
-      r3: naRule3(conviction)
+      ok: false, blocked: null, model: M7C_MODEL, version: M7C_VERSION, reason: null,
+      inList: null, grade: null, asOfDate: null, close: null, sma200: null, ema12: null, ema26: null, roc63: null, bars: 0,
+      aboveSma: null, emaUp: null, rocUp: null, state: "unjudged", partialBarDropped: false
     };
-    if (inputBad) {
-      res.blocked = "bad-input";
-      return res;
-    }
-    if (future) {
-      res.blocked = "future";
-      return res;
-    }
-    if (n === 0) {
-      res.blocked = "no-bars";
-      return res;
-    }
-    if (cut.staleDays !== null && cut.staleDays > MAX_STALE_DAYS) res.blocked = "stale";
-    else res.ok = true;
+    var now = parseNow(o.nowBangkok);
+    if (now === null || !isYmd(o.date)) { res.blocked = "bad-input"; return res; }
+    if (o.date > now.ymd) { res.blocked = "future"; return res; }
+    var ST = m7cEngine(), S = m7cStore();
+    if (!ST || !S) { res.blocked = "no-engine"; return res; }
 
-    var closes = [];
     var i;
-    for (i = 0; i < n; i++) closes.push(cut.bars[i].close);
-    var last = n - 1;
-    res.close = closes[last];
-    var ti = indicators();
-
-    // กฎ 1 — EMA12/26 บนแท่ง as-of
-    if (ti && n >= MIN_EMA_BARS) {
-      var ema12 = ti.calculateEMA(closes, 12);
-      var ema26 = ti.calculateEMA(closes, 26);
-      var e12 = toNum(ema12[last]);
-      var e26 = toNum(ema26[last]);
-      if (e12 !== null && e26 !== null) {
-        res.ema12 = e12;
-        res.ema26 = e26;
-        var st1 = e12 > e26 ? "bull" : (e12 < e26 ? "bear" : "flat");
-        var x1 = lastCross(ema12, ema26);
-        res.r1 = {
-          state: st1,
-          crossDir: x1 ? x1.dir : null,
-          crossBarsAgo: x1 ? x1.barsAgo : null,
-          buy: st1 === "bull",
-          sell: st1 === "bear"
-        };
+    if (Array.isArray(o.watchlist)) {
+      var tk = S.parseTicker(String(o.symbol == null ? "" : o.symbol));
+      res.inList = false;
+      for (i = 0; tk && i < o.watchlist.length; i++) {
+        var w = o.watchlist[i];
+        if (w && typeof w === "object" && S.parseTicker(w.ticker) === tk) {
+          res.inList = true;
+          res.grade = typeof w.grade === "string" ? w.grade : null;
+          break;
+        }
       }
     }
 
-    // กฎ 2 — close เทียบ SMA200: หลุด (ยืนยัน 2 แท่ง) · ยืนได้ · แตะแล้วเด้ง
-    if (ti && n >= MIN_SMA_BARS) {
-      var sma = ti.calculateSMA(closes, 200);
-      var sAsOf = toNum(sma[last]);
-      if (sAsOf !== null) {
-        res.sma200 = sAsOf;
-        var ts = trailingState(closes, sma);
-        var x2 = lastCross(closes, sma);
-        var tb = touchBounce(cut.bars, sma);
-        var breakConfirmed = ts.state === "below" && ts.consecutive >= CONFIRM_BARS;
-        var reclaimHeld = ts.state === "above" && ts.consecutive >= CONFIRM_BARS &&
-          x2 !== null && x2.dir === "up" && x2.barsAgo <= RECLAIM_MAX_BARS_AGO;
-        res.r2 = {
-          state: ts.state,
-          consecutive: ts.consecutive,
-          crossDir: x2 ? x2.dir : null,
-          crossBarsAgo: x2 ? x2.barsAgo : null,
-          breakConfirmed: breakConfirmed,
-          reclaimHeld: reclaimHeld,
-          touchBounce: tb,
-          buy: reclaimHeld || tb.met === true,
-          sell: breakConfirmed
-        };
+    var cut = asOfBars(bars, o.date, o.nowBangkok, o.symbol);
+    var n = cut.bars.length;
+    res.bars = n;
+    res.partialBarDropped = cut.partialBarDropped;
+    if (n === 0) res.blocked = "no-bars";
+    else if (cut.staleDays !== null && cut.staleDays > MAX_STALE_DAYS) res.blocked = "stale";
+    res.ok = res.blocked === null;
+
+    var runs = null;
+    if (n > 0) {
+      var series = [];
+      for (i = 0; i < n; i++) series.push([cut.bars[i].date, cut.bars[i].close]);
+      var ind = ST.indicatorsOf(series);
+      if (ind && typeof ind === "object") {
+        res.asOfDate = typeof ind.date === "string" ? ind.date : null;
+        res.close = toNum(ind.close);
+        res.sma200 = toNum(ind.sma200);
+        res.ema12 = toNum(ind.ema12);
+        res.ema26 = toNum(ind.ema26);
+        res.roc63 = toNum(ind.roc63);
+        res.aboveSma = res.close === null || res.sma200 === null ? null : res.close > res.sma200;
+        res.emaUp = res.ema12 === null || res.ema26 === null ? null : res.ema12 > res.ema26;
+        res.rocUp = res.roc63 === null ? null : res.roc63 > 0;
+        runs = ind.runs && typeof ind.runs === "object" ? ind.runs : null;
       }
     }
 
-    // กฎ 3 — ย่อจาก high 1 ปี (252 แท่งล่าสุดรวม as-of · น้อยกว่านั้นใช้เท่าที่มีและบันทึกจำนวน)
-    if (n >= MIN_DIP_BARS) {
-      var w = Math.min(HIGH1Y_BARS, n);
-      var hi = null;
-      var hiIdx = -1;
-      for (i = n - w; i < n; i++) {
-        if (hi === null || closes[i] >= hi) { hi = closes[i]; hiIdx = i; }   // >= → วันที่ล่าสุดที่ทำ high
-      }
-      // (close/high1y − 1) × 100 ตามสเปก เขียนเป็น (close − high1y) × 100 / high1y
-      // ค่าเท่ากันทางคณิตศาสตร์ แต่รูปนี้ให้ −20 พอดีเมื่อ close/high = 0.8 (รูปแรกได้ −19.999999999999996)
-      var dd = (res.close - hi) * 100 / hi;
-      var dipMet = dd <= DIP_PCT + EPS_PCT;
-      res.high1y = hi;
-      res.high1yDate = cut.bars[hiIdx].date;
-      res.high1yWindowBars = w;
-      res.r3 = {
-        dd1yPct: dd,
-        dipMet: dipMet,
-        conviction: conviction,
-        buy: dipMet && conviction,
-        high1y: hi,
-        high1yDate: res.high1yDate,
-        high1yWindowBars: w
-      };
-    }
-
+    if (res.inList === false) res.state = "outside";
+    else if (res.inList === null) { res.state = "unjudged"; res.reason = "list-unknown"; }
+    else if (res.blocked) { res.state = "unjudged"; res.reason = res.blocked; }
+    else if (res.sma200 === null || !runs) { res.state = "unjudged"; res.reason = "short"; }
+    else if (runs.sell) res.state = "sell";
+    else if (runs.reduce) res.state = "reduce";
+    else if (runs.entry) res.state = "entry";
+    else res.state = "hold";
     return res;
   }
 
-  // ---------- verdictFor (สเปก §4) — คำตัดสิน "ตามกฎ / แหกกฎ" คิดตอนบันทึกแล้วแช่แข็ง ----------
-  // รับ rules ของเต็มจาก evaluateRules หรือย่อ { r1:{buy,sell,state}, r2:{buy,sell,state}, r3:{buy} }
-  //   buy  : supports = r1.buy r2.buy r3.buy · opposes = r1.sell r2.sell
-  //   sell : supports = r1.sell r2.sell      · opposes = r1.buy r2.buy   (กฎ 3 เป็นเรื่องซื้อเท่านั้น ไม่นับค้านการขาย)
-  //   hold / none / ค่าอื่น : compliance "n/a" (ไม่ตัดสินการกระทำ) แต่ rulesSay และ why ยังบันทึกไว้ดูย้อนหลัง
-  //   buy/sell ที่กฎ 1 และ 2 na ทั้งคู่ (ข้อมูลราคาไม่พอ) → "unknown" · na ข้อเดียวยังตัดสินจากข้ออื่นได้
-  // ธง buy/sell ของแต่ละกฎใช้ตามที่ส่งมา ไม่คิดใหม่จาก state (บันทึกเก่าต้องได้คำตัดสินเดิมเสมอ)
-  // why = ไทย หนึ่งวลีต่อกฎ คั่นด้วย " · " · ไม่มีตัวเลขที่คำนวณ (ปัดเฉพาะในหน้าเว็บ) · บอกข้อเท็จจริง ไม่ใช่คำแนะนำ
-  function flag(rule, key) {
-    return !!(rule && typeof rule === "object" && rule[key] === true);
-  }
-
-  // กฎถือว่า na เมื่อไม่มี object · state "na" · หรือไม่มีธง buy/sell เลย (ของย่อที่ไม่ส่ง state)
-  function ruleIsNa(rule) {
-    if (!rule || typeof rule !== "object") return true;
-    if (rule.state === "na") return true;
-    return rule.buy == null && rule.sell == null;
-  }
-
-  function rule1Phrase(r1, kind) {
-    if (ruleIsNa(r1)) return "ข้อมูลไม่พอ";
-    var st = r1.state;
-    if (st === "bull" || (st == null && flag(r1, "buy"))) return kind === "sell" ? "EMA12 ยังเหนือ EMA26" : "EMA12 เหนือ EMA26";
-    if (st === "bear" || (st == null && flag(r1, "sell"))) return kind === "buy" ? "EMA12 ยังใต้ EMA26" : "EMA12 ใต้ EMA26";
-    if (st === "flat") return "EMA12 เท่ากับ EMA26";
-    return "ไม่เข้านิยามข้อใด";
-  }
-
-  function rule2Phrase(r2, kind) {
-    if (ruleIsNa(r2)) return "ข้อมูลไม่พอ";
-    if (flag(r2, "sell")) return "หลุด SMA200 ยืนยันแล้ว";
-    if (flag(r2, "buy")) {
-      if (r2.reclaimHeld === true) return "กลับขึ้นยืนเหนือ SMA200 ได้";
-      if (r2.touchBounce && r2.touchBounce.met === true) return "แตะหรือเข้าใกล้ SMA200 (±" + TOUCH_BAND_PCT + "%) แล้วเด้ง";
-      return "ยืนเหนือ SMA200 ได้";
+  // ---------- verdict7C — "ตามกฎ / แหกกฎ" ของ Model 7C (สเปก §3 ตาราง) — คิดตอนบันทึกแล้วแช่แข็ง ----------
+  //   buy  : entry → per-rule (supports sma ema roc) · sell / reduce / hold → against (opposes = เงื่อนไขที่ไม่ผ่าน)
+  //   sell : sell / reduce → per-rule (supports สถานะนั้น) · entry / hold → against (opposes "uptrend" · ยังเป็นขาขึ้น)
+  //   unjudged → unknown · outside → "outside" (ไม่นับในสถิติ) · hold / none / อื่น ๆ → n/a (ยังเก็บว่า Model 7C บอกอะไร)
+  //   rulesSay: entry → buy · sell / reduce → sell · อื่น ๆ → none
+  var M7C_UNJUDGED_WHY = {
+    "no-bars": "ข้อมูลราคาไม่พอในวันนั้น",
+    stale: "ข้อมูลราคาไม่พอในวันนั้น",
+    short: "ราคาย้อนหลังไม่ถึง 200 วัน คิด SMA200 ไม่ได้",
+    "list-unknown": "อ่านรายชื่อ Model 7C ไม่ได้"
+  };
+  function m7cWhy(r) {
+    switch (r.state) {
+      case "outside": return "ไม่อยู่ในรายชื่อ Model 7C";
+      case "sell": return "หลุด SMA200 → SELL";
+      case "reduce": return "เหนือ SMA200 · EMA12 ไม่เหนือ EMA26 → REDUCE 50%";
+      case "entry": return "เหนือ SMA200 · EMA12 เหนือ EMA26 · ROC 63 วันเป็นบวก → ENTRY";
+      case "hold": return "เหนือ SMA200 · EMA12 เหนือ EMA26 · ROC 63 วันไม่เป็นบวก → HOLD";
+      default: return Object.prototype.hasOwnProperty.call(M7C_UNJUDGED_WHY, r.reason) ? M7C_UNJUDGED_WHY[r.reason] : "ข้อมูลไม่พอให้ Model 7C ตัดสิน";
     }
-    var st = r2.state;
-    if (st === "below") return "ปิดใต้ SMA200 ยังไม่ครบ " + CONFIRM_BARS + " แท่ง ยังไม่นับว่าหลุด";
-    if (st === "at") return "ปิดเท่ากับ SMA200 พอดี";
-    if (st === "above" || st == null) return kind === "buy" ? "เหนือ SMA200 แต่ไม่เข้านิยามยืนได้หรือแตะแล้วเด้ง" : "ยังไม่หลุด SMA200";
-    return "ไม่เข้านิยามข้อใด";
   }
-
-  function rule3Phrase(r3) {
-    if (!r3 || typeof r3 !== "object") return "ข้อมูลไม่พอ";
-    if (r3.dipMet == null && r3.buy == null) return "ข้อมูลไม่พอ";
-    var dip = r3.dipMet === true || (r3.dipMet == null && r3.buy === true);
-    var depth = Math.abs(DIP_PCT) + "%";
-    if (!dip) return "ย่อจาก high 1 ปียังไม่ถึง " + depth;
-    if (r3.buy === true) return "ย่อจาก high 1 ปีอย่างน้อย " + depth + " และติ๊กว่าศึกษามาดี";
-    return "ย่อจาก high 1 ปีอย่างน้อย " + depth + " แต่ไม่ได้ติ๊กว่าศึกษามาดี";
-  }
-
-  function verdictFor(actionKind, rules) {
-    var r = (rules && typeof rules === "object") ? rules : {};
-    var r1 = r.r1, r2 = r.r2, r3 = r.r3;
-    var kind = typeof actionKind === "string" ? actionKind : "";
-    var buySide = [];
-    var sellSide = [];
-    if (flag(r1, "buy")) buySide.push("r1");
-    if (flag(r2, "buy")) buySide.push("r2");
-    if (flag(r3, "buy")) buySide.push("r3");
-    if (flag(r1, "sell")) sellSide.push("r1");
-    if (flag(r2, "sell")) sellSide.push("r2");
-    var rulesSay = (buySide.length && sellSide.length) ? "mixed" : buySide.length ? "buy" : sellSide.length ? "sell" : "none";
-
-    var supports = [];
-    var opposes = [];
-    var i;
-    if (kind === "buy") {
-      supports = buySide;
-      opposes = sellSide;
-    } else if (kind === "sell") {
-      supports = sellSide;
-      for (i = 0; i < buySide.length; i++) if (buySide[i] !== "r3") opposes.push(buySide[i]);
+  function verdict7C(actionKind, rules) {
+    var r = rules && typeof rules === "object" && !Array.isArray(rules) ? rules : {};
+    var st = r.state;
+    var judged = st === "entry" || st === "sell" || st === "reduce" || st === "hold";
+    var out = {
+      model: M7C_MODEL, compliance: "unknown", supports: [], opposes: [],
+      rulesSay: st === "entry" ? "buy" : (st === "sell" || st === "reduce" ? "sell" : "none"),
+      why: m7cWhy(r)
+    };
+    if (actionKind !== "buy" && actionKind !== "sell") { out.compliance = "n/a"; return out; }
+    if (st === "outside") { out.compliance = "outside"; return out; }
+    if (!judged) return out;
+    if (actionKind === "buy") {
+      if (st === "entry") {
+        out.compliance = "per-rule";
+        out.supports = ["sma", "ema", "roc"];
+      } else {
+        out.compliance = "against";
+        if (r.aboveSma !== true) out.opposes.push("sma");
+        if (r.emaUp !== true) out.opposes.push("ema");
+        if (r.rocUp !== true) out.opposes.push("roc");
+      }
+    } else if (st === "sell" || st === "reduce") {
+      out.compliance = "per-rule";
+      out.supports = [st];
+    } else {
+      out.compliance = "against";
+      out.opposes = ["uptrend"];
+      out.why += " · ยังเป็นขาขึ้น";
     }
-
-    var compliance;
-    if (kind !== "buy" && kind !== "sell") compliance = "n/a";
-    else if (ruleIsNa(r1) && ruleIsNa(r2)) compliance = "unknown";
-    else compliance = supports.length > 0 ? "per-rule" : "against";
-
-    var parts = ["กฎ 1: " + rule1Phrase(r1, kind), "กฎ 2: " + rule2Phrase(r2, kind)];
-    if (kind !== "sell") parts.push("กฎ 3: " + rule3Phrase(r3));
-
-    return { compliance: compliance, supports: supports, opposes: opposes, rulesSay: rulesSay, why: parts.join(" · ") };
+    return out;
   }
 
   // ---------- ผลจริงภายหลัง (สเปก §5.4) — คิดตอนแสดงผลจากราคาจริง ไม่เก็บใน doc ----------
@@ -699,6 +506,14 @@
     return false;
   }
 
+  // วันของแท่งที่ใช้ตัดสิน: rules แบบเดิมเก็บ asOfBar · Model 7C (judge7C) เก็บ asOfDate (2026-12-18)
+  function refDateOf(rules) {
+    var r = rules && typeof rules === "object" && !Array.isArray(rules) ? rules : {};
+    if (isYmd(r.asOfBar)) return r.asOfBar;
+    if (isYmd(r.asOfDate)) return r.asOfDate;
+    return null;
+  }
+
   function outcomes(entry, bars, nowBangkok) {
     var e = (entry && typeof entry === "object") ? entry : {};
     var view = (e.view && typeof e.view === "object") ? e.view : {};
@@ -719,8 +534,9 @@
     if (frozenClose !== null && frozenClose <= 0) frozenClose = null;
     var refClose = null;
     var refSource = null;
-    if (isYmd(rules.asOfBar) && Object.prototype.hasOwnProperty.call(byDate, rules.asOfBar)) {
-      refClose = byDate[rules.asOfBar];
+    var refDate = refDateOf(rules);
+    if (refDate !== null && Object.prototype.hasOwnProperty.call(byDate, refDate)) {
+      refClose = byDate[refDate];
       refSource = "fresh";
     } else if (frozenClose !== null) {
       refClose = frozenClose;
@@ -1353,22 +1169,16 @@
   // ---------- ส่งออก ----------
   var DecisionJournal = {
     VERSION: VERSION,
-    RULES_VERSION: RULES_VERSION,
+    M7C_MODEL: M7C_MODEL,
+    M7C_VERSION: M7C_VERSION,
     HORIZONS: HORIZONS,
     FLAT_BAND_PCT: FLAT_BAND_PCT,
-    DIP_PCT: DIP_PCT,
-    TOUCH_BAND_PCT: TOUCH_BAND_PCT,
-    TOUCH_LOOKBACK_BARS: TOUCH_LOOKBACK_BARS,
-    RECLAIM_MAX_BARS_AGO: RECLAIM_MAX_BARS_AGO,
-    CONFIRM_BARS: CONFIRM_BARS,
     MIN_STAT_N: MIN_STAT_N,
     MAX_STALE_DAYS: MAX_STALE_DAYS,
     MAX_GAP_DAYS: MAX_GAP_DAYS,
     BASIS_TOLERANCE_PCT: BASIS_TOLERANCE_PCT,
     EPS_PCT: EPS_PCT,
-    MIN_EMA_BARS: MIN_EMA_BARS,
     MIN_SMA_BARS: MIN_SMA_BARS,
-    HIGH1Y_BARS: HIGH1Y_BARS,
     QTY_EPS: QTY_EPS,
     FEELINGS: FEELINGS,
     ACTIONS: ACTIONS,
@@ -1384,8 +1194,9 @@
     closedBarCutoff: closedBarCutoff,
     newId: newId,
     asOfBars: asOfBars,
-    evaluateRules: evaluateRules,
-    verdictFor: verdictFor,
+    refDateOf: refDateOf,
+    judge7C: judge7C,
+    verdict7C: verdict7C,
     actualAt: actualAt,
     outcomes: outcomes,
     reviewDue: reviewDue,
@@ -1405,11 +1216,6 @@
     _internal: {
       parseNow: parseNow,
       toNum: toNum,
-      indicators: indicators,
-      lastCross: lastCross,
-      trailingState: trailingState,
-      touchBounce: touchBounce,
-      ruleIsNa: ruleIsNa,
       usableBars: usableBars,
       pctChange: pctChange,
       judgePrediction: judgePrediction,

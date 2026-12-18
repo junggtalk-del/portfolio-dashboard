@@ -58,21 +58,34 @@ var BARS = {
 };
 
 // ---------- fixture: เอกสารบันทึก (2 entries + 2 trades ตามแผน Task 8/10/12) ----------
+// 2026-12-18: entry ปกติเป็นรูปของ Model 7C (judge7C แช่แข็ง) · rules แบบกฎ 3 ข้อเดิม (dj-rules-1) ใช้ legacyRules() เฉพาะเทสต์ตัดสินใหม่
+function m7cRules(o) {
+  return {
+    model: "m7c", version: "m7c-1", reason: null, inList: true, grade: o.grade || null,
+    asOfDate: o.asOfBar, close: o.close, sma200: o.close * 0.9, ema12: o.close * 0.98, ema26: o.close * 0.96, roc63: 5,
+    bars: 500, aboveSma: true, emaUp: true, rocUp: true, state: "entry", partialBarDropped: false, staleSource: false
+  };
+}
+function legacyRules(o) {
+  return {
+    version: "dj-rules-1", source: "yahoo:/api/ohlc", asOfBar: o.asOfBar, barsUsed: 500, partialBarDropped: false,
+    close: o.close, ema12: null, ema26: null, sma200: null, high1y: null, high1yDate: null, high1yWindowBars: null,
+    r1: { state: "bull", crossDir: null, crossBarsAgo: null, buy: true, sell: false },
+    r2: { state: "above", consecutive: 30, crossDir: null, crossBarsAgo: null, breakConfirmed: false, reclaimHeld: false,
+      touchBounce: { met: false, touchDate: null, touchLow: null, touchSma: null }, buy: false, sell: false },
+    r3: { dd1yPct: -5, dipMet: false, conviction: !!o.conviction, buy: false }
+  };
+}
 function mkEntry(o) {
+  var action = { kind: o.action, plan: "", tradeIds: [] };
+  if (o.legacy) action.conviction = !!o.conviction;
   return {
     id: o.id, createdAt: o.createdAt, updatedAt: o.createdAt, deletedAt: o.deletedAt || null,
     date: o.date, symbol: o.symbol, label: "",
     context: { event: o.event || "", feelings: o.feelings || [], note: "" },
     view: { direction: o.direction, horizonDays: o.horizonDays },
-    action: { kind: o.action, plan: "", conviction: !!o.conviction, tradeIds: [] },
-    rules: {
-      version: "dj-rules-1", source: "yahoo:/api/ohlc", asOfBar: o.asOfBar, barsUsed: 500, partialBarDropped: false,
-      close: o.close, ema12: null, ema26: null, sma200: null, high1y: null, high1yDate: null, high1yWindowBars: null,
-      r1: { state: "bull", crossDir: null, crossBarsAgo: null, buy: true, sell: false },
-      r2: { state: "above", consecutive: 30, crossDir: null, crossBarsAgo: null, breakConfirmed: false, reclaimHeld: false,
-        touchBounce: { met: false, touchDate: null, touchLow: null, touchSma: null }, buy: false, sell: false },
-      r3: { dd1yPct: -5, dipMet: false, conviction: !!o.conviction, buy: false }
-    },
+    action: action,
+    rules: o.legacy ? legacyRules(o) : m7cRules(o),
     verdict: o.verdict,
     review: { reviewedAt: null, selfVerdict: null, lesson: "" }
   };
@@ -90,13 +103,15 @@ function freshJournal() {
     entries: [
       mkEntry({ id: "e_fix1", createdAt: "2026-09-01T03:00:00.000Z", date: "2026-09-01", symbol: "NVDA",
         event: "ข่าวร้าย ตลาดลง", feelings: ["fear"], direction: "down", horizonDays: 7, action: "sell",
-        asOfBar: "2026-08-31", close: 100,
-        verdict: { compliance: "against", supports: [], opposes: ["r1"], rulesSay: "buy",
-          why: "กฎ 1: EMA12 ยังเหนือ EMA26 · กฎ 2: ยังไม่หลุด SMA200" } }),
+        asOfBar: "2026-08-31", close: 100, grade: "C",
+        verdict: { model: "m7c", compliance: "against", supports: [], opposes: ["uptrend"], rulesSay: "buy",
+          why: "เหนือ SMA200 · EMA12 เหนือ EMA26 · ROC 63 วันเป็นบวก → ENTRY · ยังเป็นขาขึ้น" } }),
+      // แช่แข็งไว้ตอนที่ PTT.BK ยังอยู่ในรายชื่อ (ผู้ใช้เพิ่ม/ลบหุ้นได้) — คำตัดสินที่ล็อกแล้วไม่เปลี่ยนตามรายชื่อวันนี้
       mkEntry({ id: "e_fix2", createdAt: "2026-10-20T10:00:00.000Z", date: "2026-10-20", symbol: "PTT.BK",
         event: "ย่อมาแรง", feelings: ["calm"], direction: "up", horizonDays: 90, action: "buy",
-        asOfBar: "2026-10-17", close: 32, conviction: true,
-        verdict: { compliance: "per-rule", supports: ["r1"], opposes: [], rulesSay: "buy", why: "กฎ 1: EMA12 เหนือ EMA26" } })
+        asOfBar: "2026-10-17", close: 32, grade: "B",
+        verdict: { model: "m7c", compliance: "per-rule", supports: ["sma", "ema", "roc"], opposes: [], rulesSay: "buy",
+          why: "เหนือ SMA200 · EMA12 เหนือ EMA26 · ROC 63 วันเป็นบวก → ENTRY" } })
     ],
     trades: [
       mkTrade({ id: "t_fix1", createdAt: "2026-01-05T03:00:00.000Z", date: "2026-01-05", symbol: "NVDA", side: "buy", qty: 10, price: 100, currency: "USD" }),
@@ -222,6 +237,17 @@ var failHoldings = null;
 var getDelays = [];        // หน่วงคำตอบ GET journal ทีละครั้ง (ms) — ใช้เทสต์คำตอบเก่ามาทีหลัง
 var unrouted = [];
 var privacyLocked = false;
+// Model 7C (2026-12-18): the server copy of the Model 7C settings (GET /api/portfolio?doc=sdt) · null = none there
+var SDT_COPY = null;
+var failSdt = null;
+var sdtGets = 0;
+// BigCache (IndexedDB) stand-in — big-cache.js is skipped below; backups before the purge / re-judge land here
+var bigStore = {};
+var bigSets = [];
+// purge / re-judge (2026-12-18): PUT updates the served journal when echoPut · journalGetBodies = queued answers for the next journal GETs
+//   (null = the normal answer · { status, body } = that answer instead)
+var echoPut = false;
+var journalGetBodies = [];
 function resp(status, body) {
   return Promise.resolve({
     ok: status >= 200 && status < 300, status: status,
@@ -242,7 +268,9 @@ var win = {
   localStorage: {
     getItem: function (k) { return store[k] === undefined ? null : store[k]; },
     setItem: function (k, v) { store[k] = String(v); },
-    removeItem: function (k) { delete store[k]; }
+    removeItem: function (k) { delete store[k]; },
+    key: function (i) { var ks = Object.keys(store); return i >= 0 && i < ks.length ? ks[i] : null; },
+    get length() { return Object.keys(store).length; }
   },
   sessionStorage: {
     getItem: function (k) { return sessionStore[k] === undefined ? null : sessionStore[k]; },
@@ -252,15 +280,29 @@ var win = {
   addEventListener: function () {},
   CustomEvent: function (type, init) { this.type = type; this.detail = init && init.detail; },
   PortfolioPrivacy: { isLocked: function () { return privacyLocked; } },
+  BigCache: {
+    get: function (k) { return Promise.resolve(Object.prototype.hasOwnProperty.call(bigStore, k) ? JSON.parse(JSON.stringify(bigStore[k])) : null); },
+    set: function (k, v) { bigSets.push(k); bigStore[k] = JSON.parse(JSON.stringify(v)); return Promise.resolve(true); }
+  },
   fetch: function (url, init) {
     var u = String(url);
     var method = String((init && init.method) || "GET").toUpperCase();
     fetchCalls.push({ url: u, method: method, body: init && init.body });
+    if (/^\/api\/portfolio\?doc=sdt(&|$)/.test(u)) {
+      sdtGets++;
+      if (failSdt) return failResp(failSdt);
+      return resp(200, { data: SDT_COPY == null ? null : JSON.parse(JSON.stringify(SDT_COPY)) });
+    }
     if (/^\/api\/portfolio\?doc=journal(&|$)/.test(u)) {
       if (method === "PUT") {
         if (failPut) return failResp(failPut);
         puts.push(JSON.parse(init.body));
+        if (echoPut) JOURNAL = JSON.parse(init.body).data;
         return resp(200, { ok: true });
+      }
+      if (journalGetBodies.length) {
+        var queued = journalGetBodies.shift();
+        if (queued) return resp(queued.status, queued.body);
       }
       if (failGet) return failResp(failGet);
       var body = { data: JOURNAL == null ? null : JSON.parse(JSON.stringify(JOURNAL)), mode: "supabase" };
@@ -374,8 +416,9 @@ function section(name, fn) { SECTIONS.push({ name: name, fn: fn }); }
 section("boot (Task 8)", function () {
   t("boots", bootOk);
   // dj-7 (2026-11-19): เอนจินของกล่อง Action (pure) โหลดก่อนหน้า — การ์ดสรุปผลใช้ summary() ตัวเดียวกับกล่องบนหน้าแรก
-  t("scripts from HTML: technical-indicators → engine → home-action engine → page",
-    HTML_SCRIPTS.join() === "technical-indicators.js,decision-journal-engine.js,home-action-engine.js,decision-journal-page.js", HTML_SCRIPTS);
+  // dj-11 (2026-12-18): Model 7C — เอนจิน + store ของ System Daily Trading โหลดก่อนเอนจินของ journal
+  t("scripts from HTML: technical-indicators → system-trading engine → store → journal engine → page (no home-action engine)",
+    HTML_SCRIPTS.join() === "technical-indicators.js,system-trading-engine.js,system-trading-store.js,decision-journal-engine.js,decision-journal-page.js", HTML_SCRIPTS);
   t("globals", !!win.DecisionJournal && !!win.DecisionJournalPage && !!win.AITechnicalIndicators);
   t("page API: render / load / _nowBangkok are functions, _state is an object",
     !!P && typeof P.render === "function" && typeof P.load === "function" &&
@@ -400,14 +443,14 @@ section("load + skeleton (Task 8)", function () {
     t("no unrouted fetch", unrouted.length === 0, unrouted);
 
     // dj-3: จอกว้างสองคอลัมน์ — ฟอร์มบันทึกใหม่ซ้าย · บันทึกทั้งหมด + สถิติขวา → ใน DOM สถิติจึงมาก่อนไม้จริง
-    // dj-7: การ์ด "ผลของการทำตามกฎ (จากกล่อง Action)" (djHaOut) ต่อจากสถิติในคอลัมน์ขวา → 8 section
-    var order = ["djSummary", "djReview", "djNew", "djLog", "djStats", "djHaOut", "djTrades", "djMethod"].map(function (id) { return html().indexOf('id="' + id + '"'); });
-    t("sections in order: summary → review → new | log + stats + home-action card → trades → method", order.every(function (p, i) { return p >= 0 && (i === 0 || p > order[i - 1]); }), order);
+    // dj-7 เพิ่มการ์ดของกล่อง Action (djHaOut) · 2026-12-18 เอาออกพร้อมกล่อง → 7 section
+    var order = ["djSummary", "djReview", "djNew", "djLog", "djStats", "djTrades", "djMethod"].map(function (id) { return html().indexOf('id="' + id + '"'); });
+    t("sections in order: summary → review → new | log + stats → trades → method · no home-action card", order.every(function (p, i) { return p >= 0 && (i === 0 || p > order[i - 1]); }) && html().indexOf('id="djHaOut"') < 0, order);
     var heads = { djSummary: "ภาพรวม", djReview: "ถึงกำหนดทบทวน", djNew: "บันทึกใหม่", djLog: "บันทึกทั้งหมด", djTrades: "ไม้จริง", djStats: "สถิติ", djMethod: "วิธีคิด" };
     t("each section has its Thai heading", Object.keys(heads).every(function (id) {
       return new RegExp("<h2[^>]*>[^<]*" + heads[id]).test(sec(id));
     }), Object.keys(heads).filter(function (id) { return !new RegExp("<h2[^>]*>[^<]*" + heads[id]).test(sec(id)); }));
-    t("sections are <section> elements with dj-block", countOf(/<section id="dj[A-Za-z]+" class="dj-block/g) === 8);
+    t("sections are <section> elements with dj-block", countOf(/<section id="dj[A-Za-z]+" class="dj-block/g) === 7);
     // dj-3: หน้าวาดหัวของตัวเอง (ชื่อ · ค้นหา · ธีม · บันทึกใหม่) และเอา PAGE_META ออก → ไม่มีหัว shell ซ้ำ
     t("own page header before the summary: one h1, search box, jump to the form · no hero",
       countOf(/<header class="dj-head">/g) === 1 && countOf(/<h1[ >]/g) === 1 && /<h1 class="dj-head-t">Decision Journal<\/h1>/.test(html()) &&
@@ -480,7 +523,7 @@ section("load: failures are honest (Task 8)", function () {
   }).then(function () {
     var S = P._state;
     t("data null → empty doc, idle, counts 0", S.syncState === "idle" && S.doc && S.doc.entries.length === 0 && entriesN() === "0", [S.syncState, entriesN()]);
-    t("empty doc still renders all sections without leaks", countOf(/<section id="dj/g) === 8 && !LEAK.test(html()));
+    t("empty doc still renders all sections without leaks", countOf(/<section id="dj/g) === 7 && !LEAK.test(html()));
     // เอกสารผิดรูปจากเซิร์ฟเวอร์ → ไม่เอามาแสดง บอกว่าผิดรูป
     JOURNAL = { v: 1, entries: "x", trades: [] };
     return P.load(true);
@@ -563,15 +606,18 @@ section("_nowBangkok (Task 8)", function () {
   return null;
 });
 
-section("method copy reads engine constants (Task 8)", function () {
+section("method copy reads engine constants (Task 8 · Model 7C 2026-12-18)", function () {
   P.render();
   var D = win.DecisionJournal;
   var m = sec("djMethod");
-  t("method shows touch band ±TOUCH_BAND_PCT%", m.indexOf("±" + D.TOUCH_BAND_PCT + "%") >= 0 && D.TOUCH_BAND_PCT === 3);
+  t("method explains Model 7C: ENTRY · SELL · REDUCE 50% · HOLD from SMA200 · EMA12/EMA26 · ROC 63 วัน",
+    /Model 7C/.test(m) && /ENTRY/.test(m) && /SELL/.test(m) && /REDUCE 50%/.test(m) && /HOLD/.test(m) &&
+    /SMA200/.test(m) && /EMA12/.test(m) && /EMA26/.test(m) && /ROC 63 วัน/.test(m));
   t("method shows flat band ±FLAT_BAND_PCT% for both prediction and action result",
     m.indexOf("±" + D.FLAT_BAND_PCT + "%") >= 0 && D.FLAT_BAND_PCT === 2 && /คาดถูก/.test(m) && /ผลของ/.test(m));
-  t("method shows dip |DIP_PCT|%", m.indexOf(Math.abs(D.DIP_PCT) + "%") >= 0);
-  t("method shows ≥ CONFIRM_BARS วัน", m.indexOf("≥ " + D.CONFIRM_BARS + " วัน") >= 0);
+  t("method shows the minimum history MIN_SMA_BARS แท่ง", m.indexOf(D.MIN_SMA_BARS + " แท่ง") >= 0 && D.MIN_SMA_BARS === 200);
+  t("method has none of the cancelled three-rule copy", !/กฎ 1|กฎ 2|กฎ 3|ย่อ ≥|ศึกษามาดี|แตะเส้น|ยืนยัน ≥/.test(m));
+  t("method says System Daily Trading counts a day's bar at 00:00 UTC of the next day", /00:00 UTC/.test(m));
   t("method shows every horizon", D.HORIZONS.every(function (h) { return m.indexOf("+" + h) >= 0; }));
   t("method shows stale limit and min-n", m.indexOf(D.MAX_STALE_DAYS + " วัน") >= 0 && m.indexOf(String(D.MIN_STAT_N)) >= 0);
   t("method shows closed-bar hours derived from closedBarCutoff (TH 17:00 · US 05:00 · CRYPTO 07:00)",
@@ -580,9 +626,9 @@ section("method copy reads engine constants (Task 8)", function () {
   t("method has the disclaimer", /ไม่ใช่คำแนะนำการลงทุน/.test(m));
 
   // พิสูจน์ว่าไม่ได้พิมพ์ตัวเลขตาย: เปลี่ยนค่าคงที่ใน sandbox แล้วตัวเลขบนจอต้องเปลี่ยนตาม
-  var saved = { TOUCH_BAND_PCT: D.TOUCH_BAND_PCT, FLAT_BAND_PCT: D.FLAT_BAND_PCT, DIP_PCT: D.DIP_PCT, CONFIRM_BARS: D.CONFIRM_BARS,
+  var saved = { MIN_SMA_BARS: D.MIN_SMA_BARS, FLAT_BAND_PCT: D.FLAT_BAND_PCT,
     HORIZONS: D.HORIZONS, MAX_STALE_DAYS: D.MAX_STALE_DAYS, MIN_STAT_N: D.MIN_STAT_N, closedBarCutoff: D.closedBarCutoff };
-  D.TOUCH_BAND_PCT = 7; D.FLAT_BAND_PCT = 4.5; D.DIP_PCT = -33; D.CONFIRM_BARS = 5; D.HORIZONS = [5, 60];
+  D.MIN_SMA_BARS = 150; D.FLAT_BAND_PCT = 4.5; D.HORIZONS = [5, 60];
   D.MAX_STALE_DAYS = 11; D.MIN_STAT_N = 9;
   D.closedBarCutoff = function (market, now) {
     var h = Number(String(now).slice(11, 13)), ymd = String(now).slice(0, 10);
@@ -591,13 +637,13 @@ section("method copy reads engine constants (Task 8)", function () {
   };
   P.render();
   var m2 = sec("djMethod");
-  t("mutated constants flow into the copy", m2.indexOf("±7%") >= 0 && m2.indexOf("±4.5%") >= 0 && m2.indexOf("33%") >= 0 &&
-    m2.indexOf("≥ 5 วัน") >= 0 && m2.indexOf("+5") >= 0 && m2.indexOf("+60") >= 0 && m2.indexOf("11 วัน") >= 0 && /16:00/.test(m2));
-  t("old numbers gone after mutation", m2.indexOf("±3%") < 0 && m2.indexOf("±2%") < 0 && m2.indexOf("20%") < 0 &&
-    m2.indexOf("≥ 2 วัน") < 0 && m2.indexOf("+90") < 0 && !/17:00/.test(m2));
+  t("mutated constants flow into the copy", m2.indexOf("150 แท่ง") >= 0 && m2.indexOf("±4.5%") >= 0 &&
+    m2.indexOf("+5") >= 0 && m2.indexOf("+60") >= 0 && m2.indexOf("11 วัน") >= 0 && /16:00/.test(m2));
+  t("old numbers gone after mutation", m2.indexOf("200 แท่ง") < 0 && m2.indexOf("±2%") < 0 &&
+    m2.indexOf("+90") < 0 && !/17:00/.test(m2));
   Object.keys(saved).forEach(function (k) { D[k] = saved[k]; });
   P.render();
-  t("constants restored", sec("djMethod").indexOf("±3%") >= 0);
+  t("constants restored", sec("djMethod").indexOf("±2%") >= 0 && sec("djMethod").indexOf("200 แท่ง") >= 0);
 
   var code = stripComments(readPub("decision-journal-page.js"));
   t("page source has no typed copies of the band/dip numbers",
@@ -635,7 +681,8 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
   // dj-7 (2026-11-19): ช่อง "ทำอะไร" = สิ่งที่ทำจริง + การ์ดผลของการทำตามกฎ (โหลด home-action-engine.js เพิ่ม)
   // dj-8 (2026-11-22): journal โหลด glass-cards.css เหมือน thai-dr-monitor → เทียบหัวเข้มเต็มที่ (บังคับด้วยว่าต้องมีไฟล์นั้นในหัว)
   var djHasGlass = headRefs(dj).some(function (r) { return r.indexOf("/glass-cards.css") === 0; });
-  var want = headRefs(dr).map(function (r) { return r.indexOf("/thai-dr-monitor.css") === 0 ? "/decision-journal.css?v=20261122-dj-8" : r; });
+  // dj-11 (2026-12-18): Model 7C — CSS ของชิป/แถวสถานะใหม่
+  var want = headRefs(dr).map(function (r) { return r.indexOf("/thai-dr-monitor.css") === 0 ? "/decision-journal.css?v=20261218-dj-11" : r; });
   t("head = thai-dr-monitor head with the page CSS swapped", djHasGlass && headRefs(dj).join("|") === want.join("|"), headRefs(dj));
   t("title", /<title>Decision Journal · AI Investment Mission Control<\/title>/.test(dj));
   t("nothing after privacy.js in head", /privacy\.js\?v=[^"]+"><\/script>\s*<\/head>/.test(dj));
@@ -644,10 +691,12 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     var body = dj.slice(dj.indexOf("<body"));
     var re = /<script src="([^"]+)"/g, m, out = [];
     while ((m = re.exec(body)) !== null) out.push(m[1]);
-    return out.join("|") === ["/technical-indicators.js?v=20260617-action-priority", "/decision-journal-engine.js?v=20261030-dj-5",
-      "/home-action-engine.js?v=20261119-ha-2", "/decision-journal-page.js?v=20261217-dj-10", "/big-cache.js?v=20261110-bc-2",
-      "/app-navigation.js?v=20261217-nav-43"].join("|");
-  })());
+    return out.join("|") === ["/technical-indicators.js?v=20260617-action-priority",
+      "/system-trading-engine.js?v=20261218-r8b-sdt-7", "/system-trading-store.js?v=20261218-r8b-sdt-7",
+      "/decision-journal-engine.js?v=20261218-dj-11",
+      "/decision-journal-page.js?v=20261218-dj-12", "/big-cache.js?v=20261110-bc-2",
+      "/app-navigation.js?v=20261218-nav-44"].join("|");
+  })(), dj.slice(dj.indexOf("<body")).match(/<script src="[^"]+"/g));
   t("lang th + viewport", /<html lang="th">/.test(dj) && /name="viewport"[^>]*width=device-width/.test(dj));
 
   var css = readPub("decision-journal.css");
@@ -793,9 +842,10 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     // nav-41 (2026-12-16): ย้าย System Daily Trading ไปกลุ่ม Portfolio ใต้ AI Portfolio Manager (ผู้ใช้สั่ง)
     // nav-42 (2026-12-17): ป้ายนับสัญญาณใหม่ของ System Daily Trading บนเมนู + Load Latest Data สแกนสัญญาณให้ด้วย (รอบหก)
     // nav-43 (2026-12-17): SDT_SCRIPTS โหลด system-trading-store.js sdt-8 (รอบแปด: สำเนาค่าตั้งให้หน้ามือถือ /signals + การ์ดบน /home)
-    t("every HTML that references app-navigation.js uses 20261217-nav-43",
-      navRefs.length >= 19 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261217-nav-43"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261217-nav-43")/.test(readPub(f)); }),
-      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261217-nav-43"/.test(readPub(f)); }));
+    // nav-44 (2026-12-18): SDT_SCRIPTS โหลด engine · pm · store แท็ก 20261218-r8b-sdt-7 (ค่าตั้งสองชุด: หน้าเต็มบอกว่าต่างจากชุดของ /signals ยังไง ให้ผู้ใช้เลือก)
+    t("every HTML that references app-navigation.js uses 20261218-nav-44",
+      navRefs.length >= 19 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261218-nav-44"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261218-nav-44")/.test(readPub(f)); }),
+      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261218-nav-44"/.test(readPub(f)); }));
     t("every HTML that references privacy.js uses 20261025-pv-2",
       pvRefs.length >= 19 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
       pvRefs.filter(function (f) { return !/privacy\.js\?v=20261025-pv-2"/.test(readPub(f)); }));
@@ -815,7 +865,6 @@ function fillForm(o) {
   setVal("djEvent", o.event || ""); setVal("djDirection", o.direction || "");
   setVal("djHorizon", o.horizon || ""); setVal("djAction", o.action || "");
   setVal("djPlan", o.plan || "");
-  doc.getElementById("djConviction").checked = !!o.conviction;
   doc.getElementById("djWithTrade").checked = !!o.withTrade;
   setVal("djQty", o.qty || ""); setVal("djPrice", o.price || ""); setVal("djFee", o.fee || ""); setVal("djCurrency", o.currency || "");
 }
@@ -875,7 +924,7 @@ section("form + preview + save (Task 9)", function () {
     /id="djDate"[^>]*value="2026-10-25"/.test(html()) && /id="djDate"[^>]*max="2026-10-25"/.test(html()));
   t("save disabled before preview", saveDisabled());
   t("panel invites the preview first", /id="djRulePanel"/.test(html()) && /ดูว่ากฎบอกอะไร/.test(sec("djNew")));
-  t("conviction box hidden until action = buy", /id="djConvictionWrap" class="[^"]*dj-hidden/.test(html()));
+  t("no conviction box on the form (Model 7C has no ศึกษามาดี)", !/djConvictionWrap/.test(html()));
   t("trade fields hidden until ticked", /id="djTradeFields" class="[^"]*dj-hidden/.test(html()));
 
   fillForm({ symbol: "nvda", date: "2026-10-24", event: "ข่าวร้าย ตลาดลง", direction: "down", horizon: "30", action: "sell" });
@@ -899,13 +948,14 @@ section("form + preview + save (Task 9)", function () {
     var ls = null;
     try { ls = JSON.parse(store.decision_journal_ohlc_v1); } catch (e) { ls = null; }
     t("localStorage ohlc cache keyed by canonical with Bangkok day", !!ls && !!ls.NVDA && ls.NVDA.at === "2026-10-25");
-    t("panel shows as-of bar and three rules", /ใช้ราคาปิด 2026-10-23/.test(html()) && /กฎ 1/.test(html()) && /กฎ 2/.test(html()) && /กฎ 3/.test(html()));
+    t("panel shows as-of bar and the three Model 7C conditions",
+      /ใช้ราคาปิด 2026-10-23/.test(html()) && /เหนือ SMA200/.test(sec("djNew")) && /EMA12 เหนือ EMA26/.test(sec("djNew")) && /ROC 63 วัน/.test(sec("djNew")));
     t("panel lives in #djRulePanel inside djNew", /id="djRulePanel"/.test(sec("djNew")) && /ใช้ราคาปิด 2026-10-23/.test(sec("djNew")));
     t("panel shows the as-of close for an eyeball check", /108\.00/.test(sec("djNew")));
-    t("user case → แหกกฎ with why", /แหกกฎ/.test(html()) && /EMA12 ยังเหนือ EMA26/.test(html()));
+    t("user case (sell while Model 7C says ENTRY) → แหกกฎ with why", /แหกกฎ/.test(html()) && /→ ENTRY · ยังเป็นขาขึ้น/.test(sec("djNew")));
     t("แหกกฎ pill is red", /class="dj-pill is-bad">แหกกฎ</.test(sec("djNew")));
-    t("rules 1 and 2 show สนับสนุน ซื้อ, marked as opposing this sell",
-      countOf(/class="dj-pill is-bad">สนับสนุน ซื้อ</g) === 2);
+    t("SMA200 and EMA conditions pass and are marked as opposing this sell · ROC stays grey",
+      countOf(/class="dj-pill is-bad">✓ ผ่าน</g) === 2 && countOf(/class="dj-pill is-muted">✓ ผ่าน</g) === 1);
     t("no partial-bar note when nothing was dropped", !/แท่งวันนี้ยังไม่ปิด/.test(html()));
     t("save enabled after preview", !/data-dj-save[^>]*disabled/.test(html()));
     t("preview never writes", putCalls().length === putsBefore);
@@ -921,17 +971,18 @@ section("form + preview + save (Task 9)", function () {
     var e = body.entries[0];
     t("merged doc keeps fixture entries + new one", body.entries.length === 3 && body.trades.length === 2);
     t("new entry frozen fields", e.symbol === "NVDA" && e.date === "2026-10-24" && e.context.feelings.join() === "fear" &&
-      e.view.direction === "down" && e.view.horizonDays === 30 && e.action.kind === "sell" && e.rules.version === "dj-rules-1" &&
-      e.rules.asOfBar === "2026-10-23" && e.verdict.compliance === "against" && e.review.reviewedAt === null, e);
+      e.view.direction === "down" && e.view.horizonDays === 30 && e.action.kind === "sell" && e.rules.model === "m7c" && e.rules.version === "m7c-1" &&
+      e.rules.asOfDate === "2026-10-23" && e.verdict.compliance === "against" && e.review.reviewedAt === null, e);
     t("entry stamps, id and the rest of the §5.1 shape",
       /^e_[0-9a-z]{8}$/.test(e.id) && isIso(e.createdAt) && e.updatedAt === e.createdAt && e.deletedAt === null && e.label === "" &&
-      e.context.event === "ข่าวร้าย ตลาดลง" && e.context.note === "" && e.action.plan === "" && e.action.conviction === false &&
+      e.context.event === "ข่าวร้าย ตลาดลง" && e.context.note === "" && e.action.plan === "" && !("conviction" in e.action) &&
       e.action.tradeIds.length === 0 && e.review.selfVerdict === null && e.review.lesson === "", e);
-    var direct = E.evaluateRules(BARS.NVDA, { date: "2026-10-24", nowBangkok: "2026-10-25T12:00", symbol: "NVDA", conviction: false });
+    var direct = E.judge7C(BARS.NVDA, { date: "2026-10-24", nowBangkok: "2026-10-25T12:00", symbol: "NVDA", watchlist: m7cDefaultList() });
     delete direct.ok; delete direct.blocked;
-    t("rules = engine evaluateRules output minus ok/blocked", JSON.stringify(e.rules) === JSON.stringify(direct) &&
+    direct.staleSource = false;
+    t("rules = engine judge7C output minus ok/blocked", JSON.stringify(e.rules) === JSON.stringify(direct) &&
       !("ok" in e.rules) && !("blocked" in e.rules) && e.rules.staleSource === false && e.rules.close === 108);
-    t("verdict = verdictFor(action, frozen rules)", JSON.stringify(e.verdict) === JSON.stringify(E.verdictFor("sell", e.rules)));
+    t("verdict = verdict7C(action, frozen rules)", JSON.stringify(e.verdict) === JSON.stringify(E.verdict7C("sell", e.rules)));
     t("doc-level updatedAt is the save stamp", body.updatedAt === e.createdAt && body.v === 1);
     t("new entry passes the server rules (itemProblems)", D.itemProblems(e).length === 0);
     t("sync note says saved on server", /บันทึกบนเซิร์ฟเวอร์แล้ว/.test(html()));
@@ -945,14 +996,13 @@ section("form + preview + save (Task 9)", function () {
   });
 });
 
-section("buy with conviction + real trade (Task 9)", function () {
+section("buy outside the Model 7C list + real trade (Task 9)", function () {
   var D = win.DecisionJournal;
   fillForm({ symbol: "btc", date: "2026-10-24", event: "ราคาย่อ", direction: "up", horizon: "90", action: "buy",
-    conviction: true, withTrade: true, qty: "0.0123", price: "80,000", fee: "2" });
+    withTrade: true, qty: "0.0123", price: "80,000", fee: "2" });
   return P._previewRules().then(function () {
     t("BTC fetched with provider symbol BTC-USD", ohlcCalls("BTC-USD").length === 1, ohlcCalls("BTC-USD"));
-    t("buy while rules 1+2 support → ตามกฎ green", /class="dj-pill is-good">ตามกฎ</.test(sec("djNew")));
-    t("conviction box visible for buy", !/id="djConvictionWrap" class="[^"]*dj-hidden/.test(html()));
+    t("BTC is not in the Model 7C list → นอกรายชื่อ grey (not judged)", /class="dj-pill is-muted">นอกรายชื่อ</.test(sec("djNew")));
     t("trade fields visible when ticked for buy", !/id="djTradeFields" class="[^"]*dj-hidden/.test(html()));
     return P._save();
   }).then(function (ok) {
@@ -960,8 +1010,8 @@ section("buy with conviction + real trade (Task 9)", function () {
     var e = newEntryOf(b, function (x) { return x.symbol === "BTCUSD"; });
     var tr = b ? b.trades.filter(function (x) { return e && x.entryId === e.id; })[0] : null;
     t("saved", ok === true && !!e && !!tr);
-    t("entry canonical BTCUSD, conviction frozen, per-rule",
-      !!e && e.action.conviction === true && e.rules.r3.conviction === true && e.view.horizonDays === 90 && e.verdict.compliance === "per-rule", e && e.verdict);
+    t("entry canonical BTCUSD, no conviction key, outside the list",
+      !!e && !("conviction" in e.action) && e.rules.state === "outside" && e.view.horizonDays === 90 && e.verdict.compliance === "outside", e && e.verdict);
     t("trade saved canonical symbol, decimals kept, USD, comma stripped from price",
       !!tr && tr.symbol === "BTCUSD" && tr.qty === 0.0123 && tr.price === 80000 && tr.fee === 2 && tr.currency === "USD" &&
       tr.side === "buy" && tr.date === "2026-10-24", tr);
@@ -970,13 +1020,14 @@ section("buy with conviction + real trade (Task 9)", function () {
     t("trade passes itemProblems", !!tr && D.itemProblems(tr).length === 0);
     t("trade fields hidden again after reset", /id="djTradeFields" class="[^"]*dj-hidden/.test(html()) && getVal("djQty") === "");
 
-    // ขาย + ติ๊กมั่นใจไว้ → ช่องนั้นใช้กับซื้อเท่านั้น จึงไม่ถูกบันทึก
-    fillForm({ symbol: "NVDA", date: "2026-10-24", direction: "down", horizon: "7", action: "sell", conviction: true });
+    // ขาย NVDA ตอน Model 7C บอก ENTRY → แหกกฎ (ไม่มีช่องมั่นใจให้ติ๊กแล้ว)
+    fillForm({ symbol: "NVDA", date: "2026-10-24", direction: "down", horizon: "7", action: "sell" });
     return P._previewRules().then(function () { return P._save(); });
   }).then(function (ok) {
     var add = addedEntries();
     var e = add[0];
-    t("conviction ignored for sell", ok === true && add.length === 1 && e.action.kind === "sell" && e.action.conviction === false && e.rules.r3.conviction === false);
+    t("sell saves against the uptrend, no conviction key", ok === true && add.length === 1 && e.action.kind === "sell" && !("conviction" in e.action) &&
+      e.verdict.compliance === "against" && e.verdict.opposes.join() === "uptrend");
 
     // ถือต่อ + ติ๊กไม้จริงค้างไว้ → ไม่มีไม้ ไม่ตัดสิน
     var nTrades = lastPut().trades.length;
@@ -1017,12 +1068,22 @@ section("blocked states (Task 9)", function () {
   fillForm({ symbol: "K-GTECHRMF", date: "2026-10-24", direction: "up", horizon: "30", action: "buy" });
   return P._previewRules().then(function () {
     t("0 bars → unknown notice and save enabled", /ไม่มีราคาย้อนหลังพอ/.test(html()) && !/data-dj-save[^>]*disabled/.test(html()));
-    t("0 bars → ตัดสินไม่ได้ grey pill", /class="dj-pill is-muted">ตัดสินไม่ได้</.test(sec("djNew")));
+    t("0 bars, outside the list → นอกรายชื่อ grey pill", /class="dj-pill is-muted">นอกรายชื่อ</.test(sec("djNew")));
     return P._save();
   }).then(function (ok) {
     var e = newEntryOf(lastPut(), function (x) { return x.symbol === "K-GTECHRMF"; });
-    t("0-bar entry saved as unknown with every rule na", ok === true && !!e && e.verdict.compliance === "unknown" &&
-      e.rules.barsUsed === 0 && e.rules.asOfBar === null && e.rules.r1.state === "na" && e.rules.r2.state === "na" && e.rules.r3.dd1yPct === null, e && e.rules);
+    t("0-bar entry outside the list saved as outside, nothing judged", ok === true && !!e && e.verdict.compliance === "outside" &&
+      e.rules.state === "outside" && e.rules.bars === 0 && e.rules.asOfDate === null && e.rules.aboveSma === null && e.rules.emaUp === null && e.rules.rocUp === null, e && e.rules);
+    // ในรายชื่อแต่ไม่มีราคาเลย (fixture ไม่มีแท่งของ INTC) → ตัดสินไม่ได้ แต่ยังบันทึกได้
+    fillForm({ symbol: "INTC", date: "2026-10-24", direction: "up", horizon: "30", action: "buy" });
+    return P._previewRules();
+  }).then(function () {
+    t("0 bars, in the list → ตัดสินไม่ได้ grey pill and save enabled", /class="dj-pill is-muted">ตัดสินไม่ได้</.test(sec("djNew")) && !saveDisabled());
+    return P._save();
+  }).then(function (ok) {
+    var e = newEntryOf(lastPut(), function (x) { return x.symbol === "INTC"; });
+    t("…saved unjudged (no-bars) · verdict unknown", ok === true && !!e && e.rules.state === "unjudged" && e.rules.reason === "no-bars" &&
+      e.rules.bars === 0 && e.verdict.compliance === "unknown", e && e.rules);
 
     BARS.STALE = mkBars("2025-01-06", rep(100, 260)).slice(0, 200);   // จบก่อน 2026-10-24 นานมาก
     fillForm({ symbol: "STALE", date: "2026-10-24", direction: "up", horizon: "30", action: "buy" });
@@ -1225,7 +1286,7 @@ section("draft retried on load and by button (Task 9)", function () {
     store.decision_journal_draft_v1 = "{bad json";
     var n = putCalls().length;
     return P.load(true).then(function () {
-      t("unreadable draft ignored: no PUT, page idle", putCalls().length === n && S.syncState === "idle" && countOf(/<section id="dj/g) === 8);
+      t("unreadable draft ignored: no PUT, page idle", putCalls().length === n && S.syncState === "idle" && countOf(/<section id="dj/g) === 7);
       t("_readDraft() returns null for it", P._readDraft() === null);
       P._clearDraft();
       t("_clearDraft() removes it", !store.decision_journal_draft_v1 && S.draft === null);
@@ -1256,26 +1317,29 @@ section("client-side server rules before PUT (Task 9)", function () {
   });
 });
 
-section("panel copy reads engine constants (Task 9)", function () {
+section("panel copy reads engine constants (Task 9 · Model 7C 2026-12-18)", function () {
   var D = win.DecisionJournal;
-  // action ขาย: คำอธิบาย why ของเอนจินสำหรับขายไม่มีกฎ 3 (ข้อความ why เป็นของเอนจิน ใช้ค่าคงที่ภายในของเอนจินเอง
-  // ซึ่งการแก้ property ใน sandbox ไม่กระทบ) — ตัวเลขที่เหลือในส่วนนี้จึงต้องมาจากหน้าเว็บอ่านค่าคงที่เท่านั้น
-  fillForm({ symbol: "NVDA", date: "2026-10-24", direction: "down", horizon: "30", action: "sell" });
+  // HOOD อยู่ในรายชื่อ · ราคา 150 แท่ง < MIN_SMA_BARS → คิด SMA200 ไม่ได้ · ข้อความ "ต้องมีอย่างน้อย N แท่ง" ต้องอ่านค่าคงที่
+  BARS.HOOD = mkBarsEnding("2026-10-23", rep(50, 150));
+  fillForm({ symbol: "HOOD", date: "2026-10-24", direction: "up", horizon: "30", action: "buy" });
   return P._previewRules().then(function () {
     var m = sec("djNew");
-    t("rule 2 hint shows ±TOUCH_BAND_PCT% and ≥ CONFIRM_BARS วัน", m.indexOf("±" + D.TOUCH_BAND_PCT + "%") >= 0 && m.indexOf("≥ " + D.CONFIRM_BARS + " วัน") >= 0 && D.TOUCH_BAND_PCT === 3);
-    t("rule 3 hint + conviction label show |DIP_PCT|%", (m.match(new RegExp(Math.abs(D.DIP_PCT) + "%", "g")) || []).length >= 2);
+    t("short history: condition row says ต้องมีอย่างน้อย MIN_SMA_BARS แท่ง · ตัดสินไม่ได้",
+      m.indexOf("ต้องมีอย่างน้อย " + D.MIN_SMA_BARS + " แท่ง") >= 0 && D.MIN_SMA_BARS === 200 && /class="dj-pill is-muted">ตัดสินไม่ได้</.test(m));
+    t("condition hints say what a failing condition means (SELL / REDUCE 50%)",
+      /ปิดไม่เกิน SMA200 = SELL ขายทั้งหมด/.test(m) && /REDUCE 50%/.test(m));
     t("horizon labels derived from HORIZONS", /1 สัปดาห์/.test(selectHtml("djHorizon")) && /3 เดือน/.test(selectHtml("djHorizon")));
-    var saved = { TOUCH_BAND_PCT: D.TOUCH_BAND_PCT, CONFIRM_BARS: D.CONFIRM_BARS, DIP_PCT: D.DIP_PCT, HORIZONS: D.HORIZONS };
-    D.TOUCH_BAND_PCT = 7; D.CONFIRM_BARS = 5; D.DIP_PCT = -33; D.HORIZONS = [5, 60];
+    var saved = { MIN_SMA_BARS: D.MIN_SMA_BARS, HORIZONS: D.HORIZONS };
+    D.MIN_SMA_BARS = 150; D.HORIZONS = [5, 60];
     P.render();
     var m2 = sec("djNew");
-    t("mutated constants flow into the form/panel copy", m2.indexOf("±7%") >= 0 && m2.indexOf("≥ 5 วัน") >= 0 && m2.indexOf("33%") >= 0 &&
+    t("mutated constants flow into the form/panel copy", m2.indexOf("ต้องมีอย่างน้อย 150 แท่ง") >= 0 &&
       /value="5"/.test(selectHtml("djHorizon")) && /value="60"/.test(selectHtml("djHorizon")));
-    t("old numbers gone after mutation", m2.indexOf("±3%") < 0 && m2.indexOf("≥ 2 วัน") < 0 && m2.indexOf("20%") < 0 && !/value="90"/.test(selectHtml("djHorizon")));
+    t("old numbers gone after mutation", m2.indexOf("ต้องมีอย่างน้อย 200 แท่ง") < 0 && !/value="90"/.test(selectHtml("djHorizon")));
     Object.keys(saved).forEach(function (k) { D[k] = saved[k]; });
     P.render();
-    t("constants restored", sec("djNew").indexOf("±3%") >= 0);
+    t("constants restored", sec("djNew").indexOf("ต้องมีอย่างน้อย 200 แท่ง") >= 0);
+    delete BARS.HOOD;
     return null;
   });
 });
@@ -1512,11 +1576,11 @@ section("async completions do not rebuild the form while typing (Task 9 review f
     t("save completion while typing: status updated in place", ok === true && html().indexOf(MARK) >= 0 &&
       /บันทึกบนเซิร์ฟเวอร์แล้ว/.test(els.djSaveStatus.innerHTML) && /บันทึกบนเซิร์ฟเวอร์แล้ว/.test(els.djSummary.innerHTML) &&
       els.djSaveBtn.disabled === true && els.djFormMsgBox.innerHTML === "");
-    t("…form chrome follows the reset form (conviction hidden)", /dj-hidden/.test(els.djConvictionWrap.className || ""));
+    t("…form chrome follows the reset form (trade option hidden)", /dj-hidden/.test(els.djWithTradeWrap.className || ""));
     cleanup();
     P.render();
     t("focus left the form → full render again", html().indexOf(MARK) < 0 && /บันทึกบนเซิร์ฟเวอร์แล้ว/.test(sec("djSummary")) &&
-      countOf(/<section id="dj/g) === 8);
+      countOf(/<section id="dj/g) === 7);
   }).then(null, function (e) { cleanup(); throw e; });
 });
 
@@ -1710,11 +1774,13 @@ section("log: timeline cards + outcomes (Task 10)", function () {
       /คาดว่า/.test(c1) && /ลง/.test(c1) && /1 สัปดาห์/.test(c1) && /3 เดือน/.test(c2) &&
       /ข่าวร้าย ตลาดลง/.test(c1) && /class="dj-tag" data-hue="rose"><svg[^>]*>[\s\S]*?<\/svg>กลัว</.test(c1) &&
       /class="dj-tag" data-hue="teal"><svg[^>]*>[\s\S]*?<\/svg>นิ่ง</.test(c2));
-    t("กฎบอกว่า: three chips (กฎ 1 EMA · กฎ 2 SMA200 · กฎ 3 −x.x%)",
-      /กฎบอกว่า/.test(c1) && /กฎ 1 [^<]*ขาขึ้น/.test(c1) && /กฎ 2 [^<]*เหนือ SMA200/.test(c1) && /กฎ 3 −5\.0%/.test(c1));
-    t("rule chip colours follow the frozen verdict (r1 opposed this sell = red, supported that buy = green)",
-      /class="dj-rchip is-bad">กฎ 1/.test(c1) && /class="dj-rchip is-good">กฎ 1/.test(c2) && /class="dj-rchip is-muted">กฎ 2/.test(c1));
-    t("frozen why shown", /EMA12 ยังเหนือ EMA26/.test(c1));
+    t("Model 7C บอกว่า: three condition chips + state + grade",
+      /Model 7C บอกว่า/.test(c1) && /เหนือ SMA200</.test(c1) && /EMA12 เหนือ EMA26</.test(c1) && /ROC 63 วัน \+5\.0%</.test(c1) &&
+      /dj-rchip is-good">ENTRY</.test(c1) && /เกรด C</.test(c1) && /จากราคาปิด 2026-08-31/.test(c1));
+    t("condition chip colours follow the frozen verdict (sell on an uptrend: SMA200 + EMA red, ROC grey · buy on ENTRY: all green)",
+      /class="dj-rchip is-bad">เหนือ SMA200</.test(c1) && /class="dj-rchip is-bad">EMA12 เหนือ EMA26</.test(c1) && /class="dj-rchip is-muted">ROC 63 วัน/.test(c1) &&
+      /class="dj-rchip is-good">เหนือ SMA200</.test(c2) && /class="dj-rchip is-good">EMA12 เหนือ EMA26</.test(c2) && /class="dj-rchip is-good">ROC 63 วัน/.test(c2));
+    t("frozen why shown", /→ ENTRY · ยังเป็นขาขึ้น/.test(c1));
     t("ref close + as-of bar shown for an eyeball check", /ราคาตั้งต้น 100\.00 \(2026-08-31\)/.test(c1) && /ราคาถึง 2026-10-23/.test(c1));
     // fixture ไม่มีราคา PTT.BK (0 แท่ง) → บอกตรง ๆ ว่ายังไม่มีราคา ไม่ปล่อยให้ "—" โผล่มาเงียบ ๆ ทีหลัง
     t("symbol with no price data says so on its card (only there)", /ยังไม่มีราคาปิดของ PTT\.BK/.test(c2) && !/ยังไม่มีราคาปิดของ/.test(c1));
@@ -2022,7 +2088,7 @@ section("review (Task 11)", function () {
       /2026-09-01/.test(r) && /NVDA/.test(r) && /class="dj-act" data-hue="violet">ขาย</.test(r) && /class="dj-pill is-bad">แหกกฎ</.test(r) && /2026-09-08/.test(rt));
     t("card: what was thought (direction + horizon, event, feelings)",
       /คาดว่าราคาจะลง ภายใน 1 สัปดาห์/.test(rt) && /ข่าวร้าย ตลาดลง/.test(r) && /class="dj-tag" data-hue="rose"><svg[^>]*>[\s\S]*?<\/svg>กลัว</.test(r));
-    t("card: กฎบอกว่า chips + frozen why", /กฎบอกว่า/.test(r) && /class="dj-rchip is-bad">กฎ 1/.test(r) && /EMA12 ยังเหนือ EMA26/.test(r));
+    t("card: Model 7C บอกว่า chips + frozen why", /Model 7C บอกว่า/.test(r) && /class="dj-rchip is-bad">เหนือ SMA200/.test(r) && /ยังเป็นขาขึ้น/.test(r));
     // ref = ปิด 2026-08-31 = 100 · ที่กำหนด = ปิด 2026-09-08 = 103 · (103 − 100) × 100 / 100 = +3.0
     t("price line: ราคาตอนนั้น 100.00 → ที่กำหนด 103.00 (+3.0%)", /ราคาตอนนั้น 100\.00 → ที่กำหนด 103\.00 \(\+3\.0%\)/.test(rt), rt);
     t("price line names both bars (2026-08-31 → 2026-09-08)", /2026-08-31/.test(rt) && /2026-09-08/.test(rt));
@@ -2058,7 +2124,7 @@ section("review (Task 11)", function () {
       return flush();
     }).then(function () {
       var e1 = lastPut().entries.filter(function (x) { return x.id === "e_fix1"; })[0];
-      t("review saved with stamp, verdict, lesson; frozen fields untouched", e1.review.reviewedAt && e1.review.selfVerdict === "wrong" && e1.review.lesson === "ขายเพราะกลัว แล้วเด้ง" && e1.rules.asOfBar === "2026-08-31" && e1.verdict.compliance === "against");
+      t("review saved with stamp, verdict, lesson; frozen fields untouched", e1.review.reviewedAt && e1.review.selfVerdict === "wrong" && e1.review.lesson === "ขายเพราะกลัว แล้วเด้ง" && e1.rules.asOfDate === "2026-08-31" && e1.verdict.compliance === "against");
       t("queue empties and log card shows the lesson", countOf(/data-dj-review="/g) === 0 && /ขายเพราะกลัว แล้วเด้ง/.test(cardOf("e_fix1")));
       // ช่องที่แช่แข็งตามสเปก §5.1 ต้องเหมือนเดิมทุกตัวอักษร
       var frozen = ["id", "createdAt", "date", "symbol", "label", "context", "view", "action", "rules", "verdict"];
@@ -2557,10 +2623,9 @@ section("summary · stats · method · export/import — plan checks (Task 13)",
     // แผนเขียน /2%/ ตอนแถบแตะยังเป็น 2 — ผู้ใช้ยืนยัน 2026-10-26: แตะ ±3 · ทรงตัว ±2 → เช็กทั้งสองแถบ และเลขต้องตรงกับค่าคงที่ของเอนจิน
     var m = sec("djMethod");
     t("method shows constants, not hardcoded copies",
-      /≥ 2 วัน/.test(m) && /2%/.test(m) && /20%/.test(m) && /แตกพาร์/.test(m) &&
-      m.indexOf("≥ " + D.CONFIRM_BARS + " วัน") >= 0 && m.indexOf("±" + D.TOUCH_BAND_PCT + "%") >= 0 &&
-      m.indexOf("±" + D.FLAT_BAND_PCT + "%") >= 0 && m.indexOf(Math.abs(D.DIP_PCT) + "%") >= 0 &&
-      D.TOUCH_BAND_PCT === 3 && D.FLAT_BAND_PCT === 2 && D.DIP_PCT === -20 && D.CONFIRM_BARS === 2);
+      /2%/.test(m) && /200 แท่ง/.test(m) && /แตกพาร์/.test(m) &&
+      m.indexOf("±" + D.FLAT_BAND_PCT + "%") >= 0 && m.indexOf(D.MIN_SMA_BARS + " แท่ง") >= 0 &&
+      D.FLAT_BAND_PCT === 2 && D.MIN_SMA_BARS === 200);
     var payload = P._exportPayload();
     t("export payload has doc with entries and trades", payload.v === 1 && payload.doc && payload.doc.entries.length >= 1 && E.isYmd(payload.exportedAt.slice(0, 10)));
     return P._importPayload({ v: 1, doc: { v: 1, entries: [{ id: "e_imp", date: "2026-10-01", symbol: "AMD", createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z", context: { feelings: [] }, view: { direction: "up", horizonDays: 7 }, action: { kind: "none" }, rules: {}, verdict: { compliance: "n/a" }, review: {} }], trades: [] } });
@@ -2653,7 +2718,7 @@ section("stats: three tables from stats() · hand-computed · ยังน้อ
   function sx(id, date, asOf, action, dir, comp, feelings) {
     return mkEntry({ id: id, createdAt: date + "T03:00:00.000Z", date: date, symbol: "STATX", feelings: feelings, direction: dir,
       horizonDays: 7, action: action, asOfBar: asOf, close: 100,
-      verdict: { compliance: comp, supports: comp === "per-rule" ? ["r1"] : [], opposes: comp === "against" ? ["r1"] : [], rulesSay: "buy", why: "" } });
+      verdict: { model: "m7c", compliance: comp, supports: comp === "per-rule" ? ["sma", "ema", "roc"] : [], opposes: comp === "against" ? ["uptrend"] : [], rulesSay: "buy", why: "" } });
   }
   // ขาย/คาดลง (แหกกฎ · กลัว):  a +5 คาดผิด/ไม่ดี · b +3 คาดผิด/ไม่ดี · c −4 คาดถูก/ดี · d +2.0 ทรงตัว (|2| ≤ FLAT 2)
   // ซื้อ/คาดขึ้น (ตามกฎ · นิ่ง): e +6 คาดถูก/ดี · f −1 ทรงตัว · g −3 คาดผิด/ไม่ดี
@@ -3018,7 +3083,7 @@ section("restyle dj-3: layout · tiles · section icons · steps · colour hooks
     }
     t("every field sits in its step",
       stepOf("djSymbol") === "blue" && stepOf("djDate") === "blue" && stepOf("djEvent") === "green" && stepOf("djFeel_fear") === "green" &&
-      stepOf("djDirection") === "sky" && stepOf("djHorizon") === "sky" && stepOf("djAction") === "sky" && stepOf("djConviction") === "sky" &&
+      stepOf("djDirection") === "sky" && stepOf("djHorizon") === "sky" && stepOf("djAction") === "sky" && stepOf("djConviction") === null &&
       stepOf("djWithTrade") === "sky" && stepOf("djQty") === "sky" && stepOf("djCurrency") === "sky" && stepOf("djPlan") === "amber" &&
       stepOf("djRulePanel") === "violet",
       [stepOf("djSymbol"), stepOf("djEvent"), stepOf("djAction"), stepOf("djQty"), stepOf("djPlan"), stepOf("djRulePanel")]);
@@ -3094,8 +3159,9 @@ section("restyle dj-3: header search · theme buttons · jump to the form", func
     t("typing searches the log (event text)", typeSearch("ข่าวร้าย") && logIds().join() === "e_fix1" &&
       /แสดง 1 จาก 2/.test(sec("djLog")) && /ค้นหา “ข่าวร้าย”/.test(sec("djLog")), logIds());
     t("…the typed text is kept in the header box", /<input id="djSearch"[^>]*value="ข่าวร้าย"/.test(headerHtml()));
-    typeSearch("sma200");
-    t("search reaches the frozen rule reason (SMA200), case-insensitive", logIds().join() === "e_fix1", logIds());
+    // 2026-12-18: ทั้งสองบันทึกมี "SMA200" ในเหตุผลแล้ว → ค้นส่วนที่มีเฉพาะ e_fix1 ("ENTRY · ยังเป็นขาขึ้น") ด้วยตัวพิมพ์เล็ก
+    typeSearch("entry · ยังเป็น");
+    t("search reaches the frozen rule reason (ENTRY · ยังเป็นขาขึ้น), case-insensitive", logIds().join() === "e_fix1", logIds());
     typeSearch("ptt   ซื้อ");
     t("several words must all match (symbol + action)", logIds().join() === "e_fix2", logIds());
     // แยก "ทุกคำ" ออกจาก "คำไหนก็ได้": NVDA เป็นไม้ขาย · ซื้อเป็นของ PTT → ทุกคำ = ไม่เจอ (คำไหนก็ได้ = เจอทั้งคู่)
@@ -3194,7 +3260,7 @@ section("log as a list: compact rows · tap to expand (dj-4)", function () {
     t("row is short: no rule chips, event text, horizon cells or delete button in the summary",
       r1.length > 0 && !/dj-rchip|ข่าวร้าย|data-hz=|data-dj-del/.test(r1));
     t("details stay in the DOM under the row (rules · event · horizon cells · delete)",
-      /กฎบอกว่า/.test(cardOf("e_fix1")) && /ข่าวร้าย ตลาดลง/.test(cardOf("e_fix1")) && /data-hz="7"/.test(cardOf("e_fix1")) && /data-dj-del="e_fix1"/.test(cardOf("e_fix1")));
+      /Model 7C บอกว่า/.test(cardOf("e_fix1")) && /ข่าวร้าย ตลาดลง/.test(cardOf("e_fix1")) && /data-hz="7"/.test(cardOf("e_fix1")) && /data-dj-del="e_fix1"/.test(cardOf("e_fix1")));
     t("summary has an id (keyboard focus survives a re-render)", /<summary class="dj-entry-sum" id="djRow-e_fix1">/.test(cardOf("e_fix1")));
     t("log header says rows open on tap", /แตะรายการเพื่อดูรายละเอียด/.test(sec("djLog")));
     // กาง → จำไว้ · วาดใหม่แล้วยังกาง · พับ → ลืม
@@ -3219,1181 +3285,443 @@ section("log as a list: compact rows · tap to expand (dj-4)", function () {
 });
 
 // ============================================================
-// dj-6 (2026-11-06) — entry จาก "กล่อง Action ประจำวัน" บนหน้าแรก (source "home-action")
-//   ไม่มี view / verdict → แถวแสดงชิป "จากกล่อง Action · กฎ N · ทำแล้ว|ไม่ทำ|ไม่ได้ตอบ" แทนป้ายตามกฎ/แหกกฎ
-//   · ไม่นับในสถิติ (D.stats ได้เฉพาะบันทึกที่เขียนเอง) · ไม่เข้าคิวทบทวน · ลบได้เหมือนบันทึกอื่น
-//   · haLaunchedAt ระดับเอกสาร (กล่อง Action เขียน) ต้องรอดการบันทึกจากหน้านี้ (mergeDocs ทิ้งคีย์ที่ไม่รู้จัก)
+// Model 7C (2026-12-18 · สเปก §4) — ล้างบันทึกของกล่อง "ต้องทำอะไรวันนี้" เดิม (source "home-action")
+//   ผู้ใช้: "ลบออกไปด้วยเลย เริ่มใหม่กับ model7C" → ทุก entry ของกล่องเป็น tombstone + ลบ haLaunchedAt ระดับเอกสาร
+//   · สำรองก่อนลบครั้งเดียว (BigCache dj_purge_home_action_v1) · บันทึกของผู้ใช้ + ไม้จริงไม่ถูกแตะ
+//   · คำตอบ GET ที่น่าสงสัย ({} · data ผิดรูป · data null หลังเคยเห็นของ) → ไม่ PUT · ของกล่องเดิมไม่ขึ้นบนหน้าเลย
 // ============================================================
-var HA = require("../public/home-action-engine.js");
-var HA_ID = "ha_NVDA_2_sell_2026-10-28";
-function haEntryOf(response, execPrice) {
-  var ev = { symbol: "NVDA", rule: 2, side: "sell", date: "2026-10-28", close: 90, kind: "break", detail: { crossDate: "2026-10-27" } };
-  return HA.makeEntry(ev, { response: response, nowIso: "2026-10-28T03:00:00.000Z", respondedAt: response === "unanswered" ? null : "2026-10-28T03:00:00.000Z",
-    execPrice: execPrice, positionValue: 50000, positionCurrency: "THB", amount: null, D: E });
+function es5ok(f) { return es5Problems(stripComments(readPub(f))).length === 0; }
+var OLD_NVDA = "ha_NVDA_2_sell_2026-10-21", OLD_PTT = "ha_PTT.BK_1_buy_2026-10-22";
+function oldBoxEntry(id, sym, date, extra) {
+  var e = {
+    id: id, createdAt: date + "T03:00:00.000Z", updatedAt: date + "T03:00:00.000Z", deletedAt: null, date: date, symbol: sym,
+    source: "home-action", label: "", context: { event: "หลุด SMA200 ยืนยัน 2 วัน", feelings: [], note: "" },
+    action: { kind: "sell", plan: "", tradeIds: [] }, rules: { version: "dj-rules-1", asOfBar: date, close: 90 },
+    ha: { rule: 2, side: "sell", response: "done", execPrice: 91, positionValue: 50000, positionCurrency: "THB" },
+    review: { reviewedAt: null, selfVerdict: null, lesson: "" }
+  };
+  var k;
+  for (k in (extra || {})) if (Object.prototype.hasOwnProperty.call(extra, k)) e[k] = extra[k];
+  return e;
 }
-// บันทึกที่เขียนเอง 1 ตัว (e_fix1 · แหกกฎ · ครบ +7 แล้ว → อยู่ในคิวทบทวน) + entry จากกล่อง Action 1 ตัว
-function haJournal(response, execPrice) {
+function purgeJournal() {
   var j = freshJournal();
-  j.entries = [j.entries[0], haEntryOf(response || "done", execPrice === undefined ? 91 : execPrice)];
-  j.haLaunchedAt = "2026-10-29";
+  j.entries = [j.entries[0], oldBoxEntry(OLD_NVDA, "NVDA", "2026-10-21"),
+    oldBoxEntry(OLD_PTT, "PTT.BK", "2026-10-22", { action: { kind: "buy", plan: "", tradeIds: [] } })];
+  j.haLaunchedAt = "2026-10-19";
   return j;
 }
-function es5ok(f) { return es5Problems(stripComments(readPub(f))).length === 0; }
-function haRow() { return rowOfEntry(HA_ID); }
+function entryIn(body, id) { return (body ? body.entries : []).filter(function (x) { return x.id === id; })[0] || null; }
+function purgeSets() { return bigSets.filter(function (k) { return k === "dj_purge_home_action_v1"; }).length; }
 
-section("home-action entries on the journal (dj-6)", function () {
-  var D = win.DecisionJournal;
+section("purge the old home box's entries (Model 7C 2026-12-18)", function () {
   var S = P._state;
-  var origStats = D.stats;
-  var statsSeen = { n: null, calls: 0 };
-  D.stats = function (entries) {
-    statsSeen.n = Array.isArray(entries) ? entries.length : null;
-    statsSeen.calls++;
-    return origStats.apply(this, arguments);
-  };
-  function restore() { D.stats = origStats; }
-  var thrown = null;
+  var before = JSON.parse(JSON.stringify(purgeJournal()));
+  JOURNAL = purgeJournal();
+  echoPut = true;
+  bigStore = {}; bigSets.length = 0;
+  store.home_action_launched_v1 = "2026-10-19";
+  store.home_action_recent_v1 = "[]";
+  store.keep_me_v1 = "1";
   S.openEntries = {};
-  JOURNAL = haJournal("done", 91);
-  t("fixture: makeEntry built the home-action entry (no view / verdict)", !!JOURNAL.entries[1] && JOURNAL.entries[1].id === HA_ID &&
-    JOURNAL.entries[1].source === "home-action" && JOURNAL.entries[1].view === undefined && JOURNAL.entries[1].verdict === undefined);
-  return freshLogPage().then(function () { return P._loadOutcomes(); }).then(function () {
-    S.openEntries[HA_ID] = true;
-    try { P.render(); } catch (e) { thrown = e; }
-    t("journal renders a home-action entry without throwing, with the source chip", !thrown && /dj-ha-chip[^>]*>จากกล่อง Action · กฎ 2 · ทำแล้ว</.test(html()), thrown && String(thrown));
-    t("home-action entries are excluded from stats (byCompliance counts only the manual entry)", statsSeen.n === 1, statsSeen);
-    t("home-action entries never enter the review queue", !/data-dj-review="ha_/.test(html()));
-    t("…while the manual entry that is due is in the queue (the queue really rendered)", reviewIds().join() === "e_fix1", reviewIds());
-    t("delete control exists for the home-action entry", /data-dj-delete="ha_NVDA_2_sell_2026-10-28"/.test(html()) || /data-dj-del[^=]*="ha_NVDA_2_sell_2026-10-28"/.test(html()));
-    // ตามเวอร์ชันปัจจุบัน (dj-6 → dj-7 ตอนเพิ่มการ์ดผลของการทำตามกฎ 2026-11-19 → dj-8 การ์ดแก้ว 2026-11-22)
-    t("decision-journal.html bumped and page is ES5", /decision-journal-page\.js\?v=20261217-dj-10/.test(DJ_HTML) && es5ok("decision-journal-page.js"));
+  var p0 = puts.length;
+  return freshLogPage().then(function () {
+    t("exactly one purge PUT on load", puts.length === p0 + 1, puts.length - p0);
+    var b = lastPut();
+    var t1 = entryIn(b, OLD_NVDA), t2 = entryIn(b, OLD_PTT);
+    var tombKeys = ["id", "date", "symbol", "createdAt", "updatedAt", "deletedAt"].join();
+    t("both old-box entries are tombstones (only id · date · symbol · createdAt · updatedAt · deletedAt)",
+      !!t1 && !!t2 && Object.keys(t1).sort().join() === tombKeys.split(",").sort().join() && Object.keys(t2).sort().join() === tombKeys.split(",").sort().join() &&
+      isIso(t1.deletedAt) && t1.updatedAt === t1.deletedAt && isIso(t2.deletedAt), [t1, t2]);
+    t("the purge drops haLaunchedAt from the document", !!b && !Object.prototype.hasOwnProperty.call(b, "haLaunchedAt"), b && Object.keys(b));
+    t("the doc-level updatedAt is the purge stamp", !!b && b.updatedAt === t1.deletedAt);
+    t("the user's own entry is sent back byte-identical", JSON.stringify(entryIn(b, "e_fix1")) === JSON.stringify(before.entries[0]));
+    t("trades are sent back byte-identical", JSON.stringify(b.trades) === JSON.stringify(before.trades));
+    var iPut = -1;
+    fetchCalls.forEach(function (c, i) { if (c.method === "PUT" && /\?doc=journal/.test(c.url)) iPut = i; });
+    t("a fresh GET right before the PUT and a confirm GET right after it",
+      iPut > 0 && fetchCalls[iPut - 1].method === "GET" && /\?doc=journal/.test(fetchCalls[iPut - 1].url) &&
+      !!fetchCalls[iPut + 1] && fetchCalls[iPut + 1].method === "GET" && /\?doc=journal/.test(fetchCalls[iPut + 1].url),
+      fetchCalls.map(function (c) { return c.method + " " + c.url.slice(0, 40); }));
+    var bk = bigStore.dj_purge_home_action_v1;
+    t("a backup of the old-box entries was written to BigCache once, whole",
+      purgeSets() === 1 && !!bk && isIso(bk.at) && Array.isArray(bk.entries) && bk.entries.length === 2 &&
+      bk.entries.every(function (x) { return x.source === "home-action" && !!x.ha && !!x.context; }), bk);
+    t("this browser's home_action_* keys are removed · other keys kept",
+      store.home_action_launched_v1 === undefined && store.home_action_recent_v1 === undefined && store.keep_me_v1 === "1");
+    t("the page's doc has no live old-box entry and no haLaunchedAt",
+      !S.doc.entries.some(function (x) { return x.source === "home-action" && !x.deletedAt; }) && !Object.prototype.hasOwnProperty.call(S.doc, "haLaunchedAt"));
+    t("log shows only the user's entry · nothing says จากกล่อง Action", logIds().join() === "e_fix1" && !/จากกล่อง Action/.test(html()), logIds());
+    t("tile บันทึกทั้งหมด counts only the user's entries", entriesN() === "1", entriesN());
 
-    // แถว: วันที่ · สัญลักษณ์ · ฝั่งที่กฎบอก · ชิปสีตามคำตอบ (แทนป้ายตามกฎ/แหกกฎ) · บรรทัดย่อยจาก context.event + ราคา
-    var r = haRow();
-    t("row keeps date · symbol · action pill", /2026-10-28/.test(r) && /NVDA/.test(r) && /class="dj-act" data-hue="violet">ขาย</.test(r));
-    t("row chip: done → green hue · no compliance pill on the row",
-      /<span class="dj-ha-chip" data-hue="green">จากกล่อง Action · กฎ 2 · ทำแล้ว<\/span>/.test(r) && !/class="dj-pill/.test(r), r);
-    t("row sub-line = context.event · ราคาสัญญาณ · ทำจริงที่",
-      textOf(r).indexOf("กล่อง Action · กฎ 2 · หลุด SMA200 ยืนยัน · ราคาสัญญาณ 90.00 · ทำจริงที่ 91.00") >= 0, textOf(r));
-    t("row has no expectation text and no dangling result arrow (no view)", !/คาด|ไม่แน่ใจทิศทาง|dj-row-arrow/.test(r), textOf(r));
-
-    // รายละเอียด: ไม่มี "กฎบอกว่า" (ไม่มี r1/r2/r3) · ไม่มี "คาดว่า" · ไม่มีบทเรียน · มีผลจริงและปุ่มลบ
-    var c = cardOf(HA_ID);
-    t("details skip rules-say, thoughts and lesson", c.length > 0 && !/กฎบอกว่า|dj-entry-rules|dj-entry-view|dj-lesson/.test(c), textOf(c));
-    t("details keep the outcome block and the delete button",
-      /class="dj-out"/.test(c) && /data-dj-del="ha_NVDA_2_sell_2026-10-28"/.test(c) && /ราคาตั้งต้น 90\.00 \(2026-10-28\)/.test(c), textOf(c));
-    t("details say where the entry came from and that stats skip it", /บันทึกจากกล่อง Action บนหน้าแรก/.test(c) && /ไม่นับในสถิติ/.test(c), textOf(c));
-    // ตัวเลขรวม: กล่องบันทึกทั้งหมด = ทุกแถวในบันทึก · ตามกฎ/คาดถูก/สถิติ = เฉพาะที่เขียนเอง
-    t("summary tile counts every log row (2) · ตามกฎ counts only the manual entry (0 / 1)",
-      entriesN() === "2" && tileValue("ตามกฎ") === "0 / 1" && logCount() === 2, [entriesN(), tileValue("ตามกฎ"), logCount()]);
-    t("stats: per-rule 0 · against 1 (the home-action sell is not counted) + a note that says so",
-      /data-dj-stat="comp:against"><th[^>]*>[\s\S]*?<\/th><td class="dj-num" data-col="n">1</.test(sec("djStats")) &&
-      /data-dj-stat="comp:per-rule"><th[^>]*>[\s\S]*?<\/th><td class="dj-num" data-col="n">0</.test(sec("djStats")) &&
-      /ไม่นับรายการจากกล่อง Action/.test(sec("djStats")));
-    t("no NaN/undefined, advisory words or money in titles with a home-action entry",
-      !LEAK.test(html()) && !ADVISORY_TH.test(html()) && !ADVISORY_EN.test(html()) && !/(title|aria-label)="[^"]*[฿$]\s?[\d,]/.test(html()),
-      (LEAK.exec(html()) || ADVISORY_TH.exec(html()) || ADVISORY_EN.exec(html()) || [])[0]);
-    t("the home-action box's haLaunchedAt survives the load into the page's doc", S.doc.haLaunchedAt === "2026-10-29", S.doc.haLaunchedAt);
-
-    // ชิปอีกสองคำตอบ: ไม่ทำ = เหลือง · ไม่ได้ตอบ = เทา · ไม่มีราคาที่ทำจริง = —
-    JOURNAL = haJournal("skipped", null);
+    // เครื่องที่ยังเปิด /home แบบเก่าค้างไว้เขียน entry ของกล่องกลับมา (updatedAt ใหม่กว่า tombstone) → ซ่อน + ล้างอีกรอบ · สำรองไม่เขียนซ้ำ
+    JOURNAL.entries = JOURNAL.entries.map(function (x) {
+      return x.id === OLD_NVDA ? oldBoxEntry(OLD_NVDA, "NVDA", "2026-10-21", { updatedAt: "2099-01-01T00:00:00.000Z" }) : x;
+    });
+    JOURNAL.haLaunchedAt = "2026-10-19";
     return freshLogPage();
   }).then(function () {
-    var r = haRow();
-    t("skipped → amber chip · ทำจริงที่ —", /<span class="dj-ha-chip" data-hue="amber">จากกล่อง Action · กฎ 2 · ไม่ทำ<\/span>/.test(r) &&
-      /ทำจริงที่ —/.test(textOf(r)), textOf(r));
-    JOURNAL = haJournal("unanswered", null);
-    return freshLogPage();
-  }).then(function () {
-    var r = haRow();
-    t("unanswered → slate chip", /<span class="dj-ha-chip" data-hue="slate">จากกล่อง Action · กฎ 2 · ไม่ได้ตอบ<\/span>/.test(r), textOf(r));
-    var css = readPub("decision-journal.css").replace(/\/\*[\s\S]*?\*\//g, "");
-    t("CSS: .dj-ha-chip styled from the hue tokens and decision-journal.css bumped",
-      /\.dj-ha-chip\s*\{[^}]*var\(--dj-i\)/.test(css) && /decision-journal\.css\?v=20261122-dj-8/.test(DJ_HTML));
+    var b = lastPut();
+    var t1 = entryIn(b, OLD_NVDA);
+    t("a resurrected live old-box entry is tombstoned again on the next load", puts.length === p0 + 2 && !!t1 && typeof t1.deletedAt === "string" && !t1.source, t1);
+    // ตราประทับของ tombstone ต้องใหม่กว่าของที่ฟื้นมา (นาฬิกาอีกเครื่องเดินเร็ว) ไม่งั้น mergeDocs ให้ตัวที่ฟื้นชนะ
+    var mine = (S.doc.entries || []).filter(function (x) { return x.id === OLD_NVDA; })[0];
+    t("…its tombstone stamp is later than the resurrected copy, so the page's own doc keeps the tombstone",
+      !!t1 && t1.updatedAt > "2099-01-01T00:00:00.000Z" && !!mine && typeof mine.deletedAt === "string", [t1 && t1.updatedAt, mine]);
+    t("…the backup is not rewritten", purgeSets() === 1 && bigStore.dj_purge_home_action_v1.entries.length === 2);
+    t("…and the log never showed it", logIds().join() === "e_fix1" && !/ha_NVDA/.test(sec("djLog")));
 
-    // บันทึกปกติจากหน้านี้ (GET สด → merge → PUT): haLaunchedAt + entry ของกล่อง Action ต้องไปครบ
-    JOURNAL = haJournal("done", 91);
+    // PUT ล้มเหลว: ของกล่องเดิมยังอยู่ใน doc ของหน้า แต่ไม่ขึ้นบนหน้า · ไม่มีร่างค้าง (งานอัตโนมัติไม่เขียนร่าง)
+    JOURNAL = purgeJournal();
+    failPut = 500;
     return freshLogPage();
   }).then(function () {
-    var before = puts.length;
-    fillForm({ symbol: "nvda", date: "2026-10-24", event: "ทดสอบ haLaunchedAt", direction: "up", horizon: "7", action: "hold" });
-    return P._previewRules().then(function () { return P._save(); }).then(function (ok) {
-      var b = lastPut();
-      t("a normal journal save still carries haLaunchedAt in the PUT body",
-        ok === true && puts.length === before + 1 && !!b && b.haLaunchedAt === "2026-10-29", [ok, b && b.haLaunchedAt]);
-      var ha = entryIn(b, HA_ID);
-      t("…and the home-action entry goes back untouched (source · ha block · no view/verdict)",
-        !!ha && ha.source === "home-action" && ha.ha.response === "done" && ha.ha.execPrice === 91 && ha.view === undefined && ha.verdict === undefined,
-        ha);
-      t("…the page's doc keeps haLaunchedAt after the save", S.doc.haLaunchedAt === "2026-10-29", S.doc.haLaunchedAt);
-      // สำเนาบนเซิร์ฟเวอร์ไม่มีคีย์นี้ (เช่น เขียนทับจากที่อื่น) → ใช้ค่าที่หน้านี้โหลดไว้
-      JOURNAL = b;
-      delete JOURNAL.haLaunchedAt;
-      fillForm({ symbol: "nvda", date: "2026-10-23", event: "ทดสอบรอบสอง", direction: "down", horizon: "7", action: "hold" });
-      return P._previewRules().then(function () { return P._save(); });
-    }).then(function (ok) {
-      t("server copy lost haLaunchedAt → the page's loaded value is written back", ok === true && lastPut().haLaunchedAt === "2026-10-29",
-        lastPut() && lastPut().haLaunchedAt);
-      // ไม่มีค่าที่ไหนเลย → ไม่ใส่คีย์ (ไม่ส่ง null / undefined)
-      JOURNAL = freshJournal();
+    failPut = null;
+    t("purge PUT fails → old-box entries still hidden, no draft written",
+      logIds().join() === "e_fix1" && !/จากกล่อง Action/.test(html()) && !store.decision_journal_draft_v1 && S.syncState !== "draft", [logIds(), S.syncState]);
+
+    // GET ของงานล้างตอบ {} (ไม่มีคีย์ data) → ไม่ PUT
+    JOURNAL = purgeJournal();
+    journalGetBodies = [null, { status: 200, body: {} }];
+    var n = puts.length;
+    return freshLogPage().then(function () {
+      t("purge GET answers {} → no PUT", puts.length === n, puts.length - n);
+      journalGetBodies = [null, { status: 200, body: { data: null, mode: "supabase" } }];
       return freshLogPage();
     }).then(function () {
-      fillForm({ symbol: "nvda", date: "2026-10-22", event: "ไม่มีวันเริ่มกล่อง", direction: "up", horizon: "7", action: "hold" });
-      return P._previewRules().then(function () { return P._save(); });
-    }).then(function (ok) {
-      t("no haLaunchedAt anywhere → the PUT body has no such key", ok === true && !Object.prototype.hasOwnProperty.call(lastPut(), "haLaunchedAt"),
-        Object.keys(lastPut() || {}));
-      // ลบ entry ของกล่อง Action ได้ (ยืนยันก่อน) → tombstone ไปเซิร์ฟเวอร์ (กล่องจับคู่ id เดิม ไม่บันทึกซ้ำ)
-      JOURNAL = haJournal("done", 91);
+      t("purge GET answers data: null after a non-empty load → no PUT", puts.length === n, puts.length - n);
+      journalGetBodies = [null, { status: 200, body: { data: { v: 1, entries: "x", trades: [] } } }];
       return freshLogPage();
     }).then(function () {
-      delete JOURNAL.haLaunchedAt;   // สำเนาเซิร์ฟเวอร์ตอน GET ก่อน PUT ไม่มีคีย์ → ต้องมาจากเอกสารของหน้า (ผ่านการ merge ตอนลบ)
-      clickAttr("data-dj-del", HA_ID);
-      var confirmed = clickAttr("data-dj-del-confirm", HA_ID);
-      return flush().then(function () {
-        var tomb = entryIn(lastPut(), HA_ID);
-        t("deleting a home-action entry sends a tombstone with the same id (and keeps haLaunchedAt)",
-          confirmed && !!tomb && typeof tomb.deletedAt === "string" && lastPut().haLaunchedAt === "2026-10-29" && logIds().join() === "e_fix1",
-          [confirmed, tomb, logIds()]);
+      t("purge GET answers a malformed doc → no PUT", puts.length === n, puts.length - n);
+      journalGetBodies = [null, { status: 500, body: { error: "down" } }];
+      return freshLogPage();
+    }).then(function () {
+      t("purge GET fails → no PUT · page still shows only the user's entry", puts.length === n && logIds().join() === "e_fix1", [puts.length - n, logIds()]);
+      journalGetBodies = [];
+    });
+  }).then(function () {
+    // สัญญาของ autoWrite เอง (build ที่ส่งเอกสารเสมอ — งานล้าง/ตัดสินใหม่ไม่มีอะไรทำบนสำเนาว่างอยู่แล้ว จึงต้องเทสต์ตรงนี้)
+    function always(server) { return { doc: { v: 1, updatedAt: "2026-10-25T05:00:00.000Z", entries: [], trades: [] }, changed: [] }; }
+    var n = puts.length;
+    S.seenEntries = true;
+    journalGetBodies = [{ status: 200, body: {} }];
+    return P._autoWrite("test", always).then(function (r) {
+      t("autoWrite: GET answers {} → refused (no-data), no PUT", r.ok === false && r.reason === "no-data" && puts.length === n, r);
+      journalGetBodies = [{ status: 200, body: { data: null } }];
+      return P._autoWrite("test", always);
+    }).then(function (r) {
+      t("autoWrite: data null after a non-empty doc was seen → refused (null-after-data), no PUT", r.ok === false && r.reason === "null-after-data" && puts.length === n, r);
+      journalGetBodies = [{ status: 200, body: { data: [] } }];
+      return P._autoWrite("test", always);
+    }).then(function (r) {
+      t("autoWrite: data not a doc → refused (malformed), no PUT", r.ok === false && r.reason === "malformed" && puts.length === n, r);
+      journalGetBodies = [];
+      var savedMax = win.DecisionJournal.MAX_DOC_BYTES;
+      win.DecisionJournal.MAX_DOC_BYTES = 10;
+      return P._autoWrite("test", always).then(function (r) { win.DecisionJournal.MAX_DOC_BYTES = savedMax; return r; },
+        function (e) { win.DecisionJournal.MAX_DOC_BYTES = savedMax; throw e; });
+    }).then(function (r) {
+      t("autoWrite: doc over MAX_DOC_BYTES → refused (size), no PUT", r.ok === false && r.reason === "size" && puts.length === n, r);
+      journalGetBodies = [];
+    });
+  }).then(function () {
+    // บันทึกปกติจากหน้านี้ไม่ก๊อป haLaunchedAt กลับแล้ว (คีย์หายไปพร้อมกล่อง)
+    JOURNAL = freshJournal();
+    return freshLogPage();
+  }).then(function () {
+    JOURNAL.haLaunchedAt = "2026-10-19";
+    fillForm({ symbol: "nvda", date: "2026-10-24", event: "ทดสอบหลังล้าง", direction: "up", horizon: "7", action: "hold" });
+    return P._previewRules().then(function () { return P._save(); });
+  }).then(function (ok) {
+    t("a normal save no longer carries haLaunchedAt", ok === true && !Object.prototype.hasOwnProperty.call(lastPut(), "haLaunchedAt"), lastPut() && Object.keys(lastPut()));
+    t("HTML no longer loads home-action-engine.js", DJ_HTML.indexOf("home-action-engine.js") < 0);
+    var code = stripComments(readPub("decision-journal-page.js"));
+    var gone = ["HomeActionEngine", "djHaOut", "dj-ha-chip", "dj-hao", "haoShowAll", "launchOf", "withLaunch", "จากกล่อง Action", "actionKindOf"];
+    t("page source forgot the old box (engine · card · chip · launch-date copy)", gone.every(function (s) { return code.indexOf(s) < 0; }),
+      gone.filter(function (s) { return code.indexOf(s) >= 0; }));
+    var css = readPub("decision-journal.css");
+    t("journal CSS has no .dj-ha-chip / .dj-ha-note / .dj-hao-* rules", !/\.dj-ha-chip|\.dj-ha-note|\.dj-hao/.test(css));
+    t("page is still ES5", es5ok("decision-journal-page.js"));
+    echoPut = false;
+    JOURNAL = freshJournal();
+    return freshLogPage();
+  }, function (e) { echoPut = false; failPut = null; journalGetBodies = []; JOURNAL = freshJournal(); throw e; });
+});
+
+// ============================================================
+// Model 7C (2026-12-18 · สเปก §5) — ตัดสินบันทึกเก่าของผู้ใช้ใหม่ครั้งเดียวด้วย Model 7C
+//   ผู้ใช้เลือก "(1) ตัดสินใหม่ด้วย Model 7C" → rules/verdict ของบันทึก dj-rules-1 ถูกแทนด้วยของ Model 7C
+//   จากราคาที่รู้ได้ตอนเขียน (createdAt เวลากรุงเทพ · createdAt เสีย → 23:59 ของวันที่บันทึก) · ส่วนอื่นของบันทึกไม่แตะ
+//   · หุ้นนอกรายชื่อก็ดึงราคา (ราคาอ้างอิงของผลลัพธ์ +7/+30/+90 — ผู้ตรวจรอบสุดท้าย C1) · ดึงราคาไม่ได้ / ราคาไม่ถึงวันของบันทึก /
+//     อ่านรายชื่อไม่ได้ → คงของเดิม + ชิปบอกเหตุ · บันทึกที่เซฟตอนอ่านรายชื่อไม่ได้ก็ตัดสินทีหลัง (I1) · สำรองก่อนครั้งเดียว
+// ============================================================
+function legacyEntry(o) {
+  var e = mkEntry(Object.assign({ legacy: true }, o));
+  if (o.createdAtRaw !== undefined) e.createdAt = o.createdAtRaw;
+  return e;
+}
+function rejudgeJournal() {
+  var j = freshJournal();
+  // createdAt 2026-10-23 12:00Z = 19:00 กรุงเทพ — แท่ง US ของ 2026-10-23 ยังไม่ปิด (ปิด 05:00 ของวันถัดไป) → ใช้แท่ง 2026-10-22
+  j.entries.push(legacyEntry({ id: "e_old1", createdAt: "2026-10-23T12:00:00.000Z", date: "2026-10-23", symbol: "NVDA", event: "old buy",
+    feelings: ["greed"], direction: "up", horizonDays: 30, action: "buy", asOfBar: "2026-10-22", close: 107, conviction: true,
+    verdict: { compliance: "per-rule", supports: ["r1"], opposes: [], rulesSay: "buy", why: "กฎ 1: EMA12 เหนือ EMA26" } }));
+  // PTT.BK มีราคา 0 แท่งใน fixture → กฎเดิมก็ไม่มีราคาอ้างอิง (asOfBar/close ว่าง) — เคสที่มีราคาอ้างอิงอยู่ใน C1 ข้างล่าง
+  j.entries.push(legacyEntry({ id: "e_old2", createdAt: "2026-10-20T04:00:00.000Z", date: "2026-10-20", symbol: "PTT.BK", event: "old sell",
+    feelings: [], direction: "down", horizonDays: 7, action: "sell", asOfBar: null, close: null,
+    verdict: { compliance: "against", supports: [], opposes: ["r1"], rulesSay: "buy", why: "กฎ 1: EMA12 ยังเหนือ EMA26" } }));
+  return j;
+}
+function ruleTile() { return tileNum("ตามกฎ"); }
+function pick(e) {
+  return JSON.stringify({ id: e.id, createdAt: e.createdAt, deletedAt: e.deletedAt, date: e.date, symbol: e.symbol, label: e.label,
+    context: e.context, view: e.view, action: e.action, review: e.review });
+}
+function backupSets() { return bigSets.filter(function (k) { return k === "dj_backup_before_m7c_v1"; }).length; }
+
+section("re-judge older entries with Model 7C (2026-12-18)", function () {
+  var S = P._state;
+  var before = rejudgeJournal();
+  JOURNAL = rejudgeJournal();
+  echoPut = true;
+  bigStore = {}; bigSets.length = 0;
+  SDT_COPY = null; failSdt = null;
+  delete store.sdtConfig_v2; delete store.sdtConfig_v1;
+  var seenRunning = null;
+  var realSet = win.BigCache.set;
+  win.BigCache.set = function (k, v) { if (k === "dj_backup_before_m7c_v1" && seenRunning === null) seenRunning = sec("djLog"); return realSet(k, v); };
+  var p0 = puts.length;
+  return freshLogPage().then(function () {
+    win.BigCache.set = realSet;
+    t("exactly one re-judge PUT on load", puts.length === p0 + 1, puts.length - p0);
+    var b = lastPut();
+    var o1 = entryIn(b, "e_old1"), o2 = entryIn(b, "e_old2");
+    t("NVDA buy re-judged: rules + verdict are Model 7C (ENTRY → ตามกฎ)", !!o1 && o1.rules.model === "m7c" && o1.verdict.model === "m7c" &&
+      o1.rules.state === "entry" && o1.verdict.compliance === "per-rule" && o1.rules.grade === "C", o1 && [o1.rules, o1.verdict]);
+    var direct = E.judge7C(BARS.NVDA, { date: "2026-10-23", nowBangkok: "2026-10-23T19:00", symbol: "NVDA", watchlist: m7cDefaultList() });
+    delete direct.ok; delete direct.blocked;
+    direct.staleSource = false;
+    t("…judged as of the time it was written: createdAt 19:00 Bangkok → the 2026-10-23 US bar is not used (asOfDate 2026-10-22)",
+      !!o1 && o1.rules.asOfDate === "2026-10-22" && JSON.stringify(o1.rules) === JSON.stringify(direct), o1 && o1.rules);
+    t("…verdict = verdict7C(stored action, new rules)", !!o1 && JSON.stringify(o1.verdict) === JSON.stringify(E.verdict7C("buy", o1.rules)));
+    t("PTT.BK sell re-judged as outside the list (not counted)", !!o2 && o2.rules.model === "m7c" && o2.rules.state === "outside" && o2.verdict.compliance === "outside", o2 && o2.rules);
+    t("context · view · action (conviction kept) · review · label · date · createdAt untouched",
+      !!o1 && !!o2 && pick(o1) === pick(before.entries[2]) && pick(o2) === pick(before.entries[3]) && o1.action.conviction === true);
+    t("…updatedAt is the re-judge stamp (newer than before)", !!o1 && isIso(o1.updatedAt) && o1.updatedAt > before.entries[2].updatedAt);
+    t("the user's Model 7C entries and the trades are sent back byte-identical",
+      JSON.stringify(entryIn(b, "e_fix1")) === JSON.stringify(before.entries[0]) && JSON.stringify(entryIn(b, "e_fix2")) === JSON.stringify(before.entries[1]) &&
+      JSON.stringify(b.trades) === JSON.stringify(before.trades));
+    t("NVDA history fetched once from the earliest date − HISTORY_DAYS (2024-10-23)", ohlcCalls("NVDA").some(function (c) { return /start=2024-10-23&/.test(c.url); }),
+      ohlcCalls("NVDA").map(function (c) { return c.url; }));
+    t("PTT.BK (outside the list) history fetched too — the price reference its outcomes read (final review C1)", ohlcCalls("PTT.BK").some(function (c) { return /start=2024-10-20&/.test(c.url); }),
+      ohlcCalls("PTT.BK").map(function (c) { return c.url; }));
+    var bk = bigStore.dj_backup_before_m7c_v1;
+    t("backup of the old entries (whole, old rules) written to BigCache once before the PUT",
+      backupSets() === 1 && !!bk && isIso(bk.at) && Array.isArray(bk.entries) && bk.entries.length === 2 &&
+      bk.entries.every(function (x) { return x.rules && x.rules.version === "dj-rules-1"; }), bk);
+    t("progress line while running: กำลังตัดสินบันทึกเก่าใหม่ด้วย Model 7C (2 รายการ)",
+      !!seenRunning && /กำลังตัดสินบันทึกเก่าใหม่ด้วย Model 7C \(2 รายการ\)/.test(seenRunning), seenRunning && textOf(seenRunning).slice(0, 200));
+    t("…then ตัดสินใหม่แล้ว 2 รายการ", /ตัดสินใหม่แล้ว 2 รายการ/.test(sec("djLog")) && S.rejudge.status === "done" && S.rejudge.n === 2, S.rejudge);
+    t("tile ตามกฎ counts only Model 7C verdicts: per-rule e_fix2 + e_old1 of against e_fix1 → 2 / 3 (outside not counted)", ruleTile() === "2 / 3", ruleTile());
+    t("the re-judged entry shows Model 7C chips, not รอตัดสินใหม่", /dj-rchip is-good">ENTRY</.test(cardOf("e_old1")) && !/รอตัดสินใหม่/.test(sec("djLog")));
+    var n = puts.length;
+    return freshLogPage().then(function () {
+      t("next load: nothing left to re-judge → no PUT · backup not rewritten", puts.length === n && backupSets() === 1, puts.length - n);
+    });
+  }).then(function () {
+    // createdAt เสีย → 23:59 ของวันที่บันทึก · GOOGL อยู่ในรายชื่อ (เป็น GOOG)
+    BARS.GOOGL = mkBarsEnding("2026-10-23", rep(100, 252).concat(RISE8));
+    JOURNAL = freshJournal();
+    JOURNAL.entries.push(legacyEntry({ id: "e_old3", createdAt: "2026-10-22T03:00:00.000Z", createdAtRaw: "ไม่ใช่เวลา", date: "2026-10-22", symbol: "NVDA",
+      direction: "up", horizonDays: 7, action: "buy", asOfBar: "2026-10-21", close: 106,
+      verdict: { compliance: "per-rule", supports: ["r1"], opposes: [], rulesSay: "buy", why: "กฎ 1" } }));
+    JOURNAL.entries.push(legacyEntry({ id: "e_old4", createdAt: "2026-10-23T12:00:00.000Z", date: "2026-10-23", symbol: "GOOGL",
+      direction: "up", horizonDays: 7, action: "buy", asOfBar: "2026-10-22", close: 107,
+      verdict: { compliance: "per-rule", supports: ["r1"], opposes: [], rulesSay: "buy", why: "กฎ 1" } }));
+    // 2026-10-22 22:30Z = 2026-10-23 05:30 กรุงเทพ — แท่ง US ของ 2026-10-22 ปิดแล้ว (05:00) · ถ้าลืมบวก 7 ชม. จะกลายเป็น 22:30 ของ 10-22
+    JOURNAL.entries.push(legacyEntry({ id: "e_old5", createdAt: "2026-10-22T22:30:00.000Z", date: "2026-10-23", symbol: "NVDA",
+      direction: "up", horizonDays: 7, action: "buy", asOfBar: "2026-10-22", close: 107,
+      verdict: { compliance: "per-rule", supports: ["r1"], opposes: [], rulesSay: "buy", why: "กฎ 1" } }));
+    return freshLogPage();
+  }).then(function () {
+    var b = lastPut();
+    var o3 = entryIn(b, "e_old3"), o4 = entryIn(b, "e_old4"), o5 = entryIn(b, "e_old5");
+    var d5 = E.judge7C(BARS.NVDA, { date: "2026-10-23", nowBangkok: "2026-10-23T05:30", symbol: "NVDA", watchlist: m7cDefaultList() });
+    t("createdAt is read in Bangkok time: 22:30Z = 05:30 next day Bangkok → the 2026-10-22 US bar is closed and used",
+      !!o5 && o5.rules.model === "m7c" && d5.asOfDate === "2026-10-22" && o5.rules.asOfDate === "2026-10-22" && o5.rules.state === d5.state, o5 && o5.rules);
+    var d3 = E.judge7C(BARS.NVDA, { date: "2026-10-22", nowBangkok: "2026-10-22T23:59", symbol: "NVDA", watchlist: m7cDefaultList() });
+    t("bad createdAt → judged as of 23:59 Bangkok of the entry date (US bar of that day not closed yet → 2026-10-21)",
+      !!o3 && o3.rules.model === "m7c" && o3.rules.asOfDate === d3.asOfDate && d3.asOfDate === "2026-10-21", o3 && o3.rules);
+    t("GOOGL is in the list (as GOOG) · grade B", !!o4 && o4.rules.inList === true && o4.rules.grade === "B" && o4.rules.state === "entry", o4 && o4.rules);
+    delete BARS.GOOGL;
+  }).then(function () {
+    // final review C1: an entry outside the list (BTC) keeps its price reference — re-judged from fetched prices, so
+    // its outcomes (+7/+30/+90 · คาดถูก) read exactly the same before and after
+    var now = P._nowBangkok(), bb = BARS["BTC-USD"];
+    var ref = E.judge7C(bb, { date: "2026-10-20", nowBangkok: "2026-10-20T11:00", symbol: "BTCUSD", watchlist: m7cDefaultList() });
+    JOURNAL = freshJournal();
+    var old6 = legacyEntry({ id: "e_old6", createdAt: "2026-10-20T04:00:00.000Z", date: "2026-10-20", symbol: "BTCUSD", event: "old btc buy",
+      direction: "up", horizonDays: 7, action: "buy", asOfBar: ref.asOfDate, close: ref.close,
+      verdict: { compliance: "per-rule", supports: ["r1"], opposes: [], rulesSay: "buy", why: "กฎ 1" } });
+    JOURNAL.entries.push(old6);
+    var beforeOut = E.outcomes(old6, bb, now);
+    var n = puts.length;
+    return freshLogPage().then(function () {
+      var o6 = entryIn(lastPut(), "e_old6");
+      t("C1: BTC (outside the list) re-judged from its fetched prices: outside · as-of bar and close recorded",
+        puts.length === n + 1 && !!o6 && o6.rules.model === "m7c" && o6.rules.state === "outside" && ref.asOfDate !== null &&
+          o6.rules.asOfDate === ref.asOfDate && o6.rules.close === ref.close && ohlcCalls("BTC-USD").some(function (c) { return /start=2024-10-20&/.test(c.url); }),
+        o6 && o6.rules);
+      var afterOut = o6 ? E.outcomes(o6, bb, now) : null;
+      t("…its outcomes read the same before and after (refClose · every horizon)", beforeOut.refClose !== null && !!afterOut &&
+        JSON.stringify(afterOut) === JSON.stringify(beforeOut), [beforeOut, afterOut]);
+    });
+  }).then(function () {
+    // C1, the other way the reference can go: prices that no longer reach the entry (0 bars now · a short server cache)
+    // → the entry is NOT replaced: it keeps its rules (and the reference) and is tried again on the next load
+    JOURNAL = freshJournal();
+    JOURNAL.entries.push(legacyEntry({ id: "e_old7", createdAt: "2026-10-20T04:00:00.000Z", date: "2026-10-20", symbol: "PTT.BK", event: "old sell",
+      direction: "down", horizonDays: 7, action: "sell", asOfBar: "2026-10-17", close: 32,
+      verdict: { compliance: "against", supports: [], opposes: ["r1"], rulesSay: "buy", why: "กฎ 1" } }));
+    var n = puts.length;
+    return freshLogPage().then(function () {
+      var mine = JOURNAL.entries.filter(function (x) { return x.id === "e_old7"; })[0];
+      t("C1: a re-judge that would lose the entry's price reference (PTT.BK now 0 bars · old close 32) is not written",
+        puts.length === n && !!mine && mine.rules.version === "dj-rules-1" && mine.rules.close === 32, [puts.length - n, mine && mine.rules.version]);
+      t("…chip says why — the prices came, but not as far back as the entry (not ดึงราคาไม่ได้) · status waiting (tried again next load)",
+        /ยังตัดสินใหม่ไม่ได้ — ราคาที่ได้ไม่ถึงวันของบันทึก/.test(cardOf("e_old7")) && !/ดึงราคาไม่ได้/.test(cardOf("e_old7")) &&
+          S.rejudge.failed["PTT.BK"] === "ref" && S.rejudge.status === "waiting", S.rejudge);
+    });
+  }).then(function () {
+    // final review I1: an entry saved while the Model 7C list could not be read (rules m7c · unjudged · list-unknown) is
+    // judged once the list can be read — as of when it was written, like the form would have
+    JOURNAL = freshJournal();
+    var lu = E.judge7C(BARS.NVDA, { date: "2026-10-23", nowBangkok: "2026-10-23T19:00", symbol: "NVDA" });
+    delete lu.ok; delete lu.blocked; lu.staleSource = false;
+    var e8 = mkEntry({ id: "e_lu8", createdAt: "2026-10-23T12:00:00.000Z", date: "2026-10-23", symbol: "NVDA", direction: "up", horizonDays: 30, action: "buy", asOfBar: "2026-10-22", close: 107 });
+    e8.rules = lu;
+    e8.verdict = E.verdict7C("buy", lu);
+    JOURNAL.entries.push(e8);
+    var n = puts.length;
+    return freshLogPage().then(function () {
+      var o8 = entryIn(lastPut(), "e_lu8");
+      var want = E.judge7C(BARS.NVDA, { date: "2026-10-23", nowBangkok: "2026-10-23T19:00", symbol: "NVDA", watchlist: m7cDefaultList() });
+      t("I1: (fixture) the entry was saved unjudged for list-unknown", lu.state === "unjudged" && lu.reason === "list-unknown" && e8.verdict.compliance === "unknown", [lu.state, lu.reason, e8.verdict]);
+      t("I1: list readable now → re-judged as of when it was written (ENTRY · ตามกฎ · asOfDate 2026-10-22)",
+        puts.length === n + 1 && !!o8 && o8.rules.model === "m7c" && o8.rules.state === want.state && o8.rules.state === "entry" && o8.rules.reason === null &&
+          o8.rules.asOfDate === "2026-10-22" && o8.verdict.compliance === "per-rule", o8 && [o8.rules.state, o8.rules.reason, o8.verdict]);
+      var m = puts.length;
+      return freshLogPage().then(function () {
+        t("…next load: nothing left (a judged Model 7C entry is not judged again) → no PUT", puts.length === m, puts.length - m);
       });
     });
   }).then(function () {
-    // ตอนโหลด: ร่างในเครื่อง (ไม่มี haLaunchedAt) ถูก merge เข้าเอกสารที่โหลด → คีย์ของเซิร์ฟเวอร์ต้องไม่หาย
-    //   GET รอบสอง (ก่อนส่งร่าง) ล้ม → หน้าเหลือเอกสารจากขั้น merge ตอนโหลดให้ตรวจได้ตรง ๆ
-    JOURNAL = haJournal("done", 91);
-    var gets = 0;
-    win.fetch = function (url, init) {
-      var u = String(url), method = String((init && init.method) || "GET").toUpperCase();
-      if (/^\/api\/portfolio\?doc=journal(&|$)/.test(u) && method === "GET" && ++gets === 2) {
-        fetchCalls.push({ url: u, method: method, body: undefined });
-        return resp(500, { error: "fixture HTTP 500" });
-      }
-      return BASE_FETCH(url, init);
-    };
-    var p = freshLogPage();
-    store.decision_journal_draft_v1 = JSON.stringify({ doc: { v: 1, updatedAt: "2026-10-25T05:00:00.000Z", entries: [freshJournal().entries[1]], trades: [] },
-      savedAt: "2026-10-25T05:00:00.000Z" });
-    return p.then(function () { return flush(); }).then(function () {
+    // …but only list-unknown: an entry unjudged for another reason (too little history) would come out the same every
+    // time — judging it again would PUT on every load
+    JOURNAL = freshJournal();
+    var sh = E.judge7C(BARS.NVDA.slice(-40), { date: "2026-10-23", nowBangkok: "2026-10-23T19:00", symbol: "NVDA", watchlist: m7cDefaultList() });
+    delete sh.ok; delete sh.blocked; sh.staleSource = false;
+    var e9 = mkEntry({ id: "e_sh9", createdAt: "2026-10-23T12:00:00.000Z", date: "2026-10-23", symbol: "NVDA", direction: "up", horizonDays: 30, action: "buy", asOfBar: "2026-10-22", close: 107 });
+    e9.rules = sh;
+    e9.verdict = E.verdict7C("buy", sh);
+    JOURNAL.entries.push(e9);
+    var n = puts.length;
+    return freshLogPage().then(function () {
+      t("I1: an entry unjudged for too little history (reason short) is left alone → no PUT on load",
+        sh.state === "unjudged" && sh.reason === "short" && puts.length === n, [sh.state, sh.reason, puts.length - n]);
+    });
+  }).then(function () {
+    // ดึงราคา NVDA ไม่ได้ → บันทึก NVDA คงเดิม + ชิปบอกเหตุ · PTT.BK (นอกรายชื่อ) ยังตัดสินได้ · ไม่นับในกล่องตามกฎ
+    JOURNAL = rejudgeJournal();
+    routeOhlc({ NVDA: function () { return resp(502, { error: "Yahoo request failed (500)", bars: [] }); } });
+    var n = puts.length;
+    return freshLogPage().then(function () {
       restoreFetch();
-      t("load merges a local draft without losing the server's haLaunchedAt", gets === 2 && S.doc.haLaunchedAt === "2026-10-29" &&
-        logIds().indexOf("e_fix2") >= 0 && S.syncState === "draft", [gets, S.doc.haLaunchedAt, logIds(), S.syncState]);
+      var b = lastPut();
+      var o1 = entryIn(b, "e_old1"), o2 = entryIn(b, "e_old2");
+      t("NVDA fetch fails → one PUT, NVDA entry left as it was · PTT.BK re-judged", puts.length === n + 1 && !!o1 && o1.rules.version === "dj-rules-1" &&
+        !o1.rules.model && !!o2 && o2.rules.state === "outside", [puts.length - n, o1 && o1.rules.version]);
+      t("…chip on the NVDA entry: ยังตัดสินใหม่ไม่ได้ — ดึงราคาไม่ได้", /ยังตัดสินใหม่ไม่ได้ — ดึงราคาไม่ได้/.test(cardOf("e_old1")) && S.rejudge.failed.NVDA === "fetch", S.rejudge);
+      t("…status waiting (not done): ตัดสินใหม่แล้ว 1 รายการ · ที่เหลือจะลองอีกครั้งเมื่อเปิดหน้านี้ครั้งถัดไป",
+        S.rejudge.status === "waiting" && S.rejudge.done === 1 && /ตัดสินใหม่แล้ว 1 รายการ · ที่เหลือจะลองอีกครั้งเมื่อเปิดหน้านี้ครั้งถัดไป/.test(sec("djLog")), S.rejudge);
+      t("…the old verdict is not counted in tile ตามกฎ (1 / 2: e_fix2 of e_fix1 + e_fix2)", ruleTile() === "1 / 2", ruleTile());
+      P._setFilter("compliance", "per-rule");
+      t("…and the ตามกฎ filter shows only Model 7C verdicts (e_fix2, not the old e_old1)", logIds().join() === "e_fix2", logIds());
+      P._setFilter("compliance", "");
     }, function (e) { restoreFetch(); throw e; });
   }).then(function () {
-    restore();
-    S.openEntries = {};
+    // อ่านรายชื่อ Model 7C ไม่ได้ (?doc=sdt 500) และเครื่องนี้ไม่มีค่าตั้ง → ไม่ PUT · ทุกบันทึกเก่ามีชิปบอกเหตุ
+    JOURNAL = rejudgeJournal();
+    failSdt = 500;
+    var n = puts.length;
+    return freshLogPage().then(function () {
+      failSdt = null;
+      t("list unknown → no re-judge PUT", puts.length === n, puts.length - n);
+      t("…chips: ยังตัดสินใหม่ไม่ได้ — อ่านรายชื่อ Model 7C ไม่ได้ (both old entries)",
+        /อ่านรายชื่อ Model 7C ไม่ได้/.test(cardOf("e_old1")) && /อ่านรายชื่อ Model 7C ไม่ได้/.test(cardOf("e_old2")) &&
+        S.rejudge.failed.NVDA === "list" && S.rejudge.failed["PTT.BK"] === "list", S.rejudge);
+      t("…no history fetch for re-judging while the list is unknown", !ohlcCalls("NVDA").some(function (c) { return /start=2024-10-23&/.test(c.url); }));
+    }, function (e) { failSdt = null; throw e; });
+  }).then(function () {
+    // two sets of settings (2026-12-18): this browser's list ≠ the copy's → the re-judge waits for the user's pick
+    JOURNAL = rejudgeJournal();
+    SDT_COPY = sdtCopy(["NVDA", "AMD"], { NVDA: "C", AMD: "B" }, 1000);
+    store.sdtConfig_v2 = JSON.stringify({ tickers: ["AMD"], gradeOf: { AMD: "B" }, grades: [{ name: "B", cap: 8 }], savedAt: 2000 });
+    var n = puts.length;
+    return freshLogPage().then(function () {
+      SDT_COPY = null; delete store.sdtConfig_v2;
+      t("two sets of settings → no re-judge PUT (nothing frozen against a list the user has not picked)", puts.length === n, puts.length - n);
+      t("…chip: ยังตัดสินใหม่ไม่ได้ — ค่าตั้ง Model 7C สองชุดไม่ตรงกัน (เลือกที่หน้า System Daily Trading)",
+        /ยังตัดสินใหม่ไม่ได้ — ค่าตั้ง Model 7C สองชุดไม่ตรงกัน \(เลือกที่หน้า System Daily Trading\)/.test(cardOf("e_old1")) && S.rejudge.failed.NVDA === "split", S.rejudge);
+    }, function (e) { SDT_COPY = null; delete store.sdtConfig_v2; throw e; });
+  }).then(function () {
+    // บันทึกถูกแก้บนเซิร์ฟเวอร์ระหว่างตัดสินกับ PUT (updatedAt สดต่างจากตอนตัดสิน) → ไม่ทับ
+    JOURNAL = rejudgeJournal();
+    var edited = rejudgeJournal();
+    edited.entries[2].review = { reviewedAt: "2026-10-25T04:00:00.000Z", selfVerdict: "right", lesson: "แก้จากอีกเครื่อง" };
+    edited.entries[2].updatedAt = "2026-10-25T04:00:00.000Z";
+    journalGetBodies = [null, { status: 200, body: { data: edited, mode: "supabase" } }];
+    var n = puts.length;
+    return freshLogPage().then(function () {
+      journalGetBodies = [];
+      var b = lastPut();
+      var o1 = entryIn(b, "e_old1"), o2 = entryIn(b, "e_old2");
+      t("an entry edited on the server meanwhile is not overwritten (the edit survives) · the other one is re-judged",
+        puts.length === n + 1 && !!o1 && o1.review.lesson === "แก้จากอีกเครื่อง" && o1.rules.version === "dj-rules-1" && !!o2 && o2.rules.model === "m7c",
+        o1 && [o1.review, o1.rules.version]);
+    });
+  }).then(function () {
+    // สำเนาสดตอน PUT: e_old1 ถูกลบแล้ว (updatedAt เท่าเดิม) · e_old2 เป็น Model 7C แล้ว (updatedAt เท่าเดิม) → ไม่มีอะไรให้แทน = ไม่ PUT
+    JOURNAL = rejudgeJournal();
+    var fresh = rejudgeJournal();
+    fresh.entries[2].deletedAt = "2026-10-24T00:00:00.000Z";
+    var m7 = E.judge7C([], { date: "2026-10-20", nowBangkok: "2026-10-20T11:00", symbol: "PTT.BK", watchlist: m7cDefaultList() });
+    delete m7.ok; delete m7.blocked; m7.staleSource = false;
+    fresh.entries[3].rules = m7;
+    fresh.entries[3].verdict = E.verdict7C("sell", m7);
+    journalGetBodies = [null, { status: 200, body: { data: fresh, mode: "supabase" } }];
+    var n = puts.length;
+    return freshLogPage().then(function () {
+      journalGetBodies = [];
+      t("fresh copy: deleted entry and an entry already Model 7C are left alone → no PUT · status waiting", puts.length === n && S.rejudge.status === "waiting",
+        [puts.length - n, S.rejudge]);
+    }, function (e) { journalGetBodies = []; throw e; });
+  }).then(function () {
+    // ราคาจากแคชเซิร์ฟเวอร์ → rules.staleSource true (รูปเดียวกับที่ฟอร์มบันทึก)
+    JOURNAL = rejudgeJournal();
+    routeOhlc({ NVDA: function () { return resp(200, { bars: BARS.NVDA, sourceType: "SERVER_CACHED_DATA" }); } });
+    return freshLogPage().then(function () {
+      restoreFetch();
+      var o1 = entryIn(lastPut(), "e_old1"), o2 = entryIn(lastPut(), "e_old2");
+      t("server-cached prices → re-judged rules.staleSource true · outside entry (live prices) → false",
+        !!o1 && o1.rules.model === "m7c" && o1.rules.staleSource === true && !!o2 && o2.rules.staleSource === false, [o1 && o1.rules.staleSource, o2 && o2.rules.staleSource]);
+    }, function (e) { restoreFetch(); throw e; });
+  }).then(function () {
+    echoPut = false;
     JOURNAL = freshJournal();
     return freshLogPage();
-  }, function (e) { restore(); JOURNAL = freshJournal(); throw e; });
-});
-
-// ============================================================
-// dj-7 (2026-11-19) — ช่อง "ทำอะไร" ของ entry จากกล่อง Action = สิ่งที่ทำจริงตามคำตอบ (แสดงผลเท่านั้น)
-//   action.kind ที่เก็บ = ฝั่งของกฎเสมอ (makeEntry) · หน้าคิดสิ่งที่ทำจริงจาก ha.response + ha.side:
-//   ทำแล้ว → ฝั่งของกฎ · ไม่ทำ/ไม่ได้ตอบ + ซื้อ → ไม่ทำอะไร · + ขาย → ถือต่อ · ไม่รู้คำตอบ/ไม่รู้ฝั่ง → action.kind เดิม
-//   ใช้ทุกที่ที่แสดง/กรอง "ทำอะไร" (แถว · หัวการ์ดทบทวน · ตัวกรอง · ค้นหา · บรรทัด "ผลของการ…" · ส่วนไม้จริง)
-//   · ชิป "จากกล่อง Action · กฎ n · คำตอบ" คงเดิม · ค่าที่เก็บ (และที่ PUT กลับ) ไม่เปลี่ยน
-// ============================================================
-var HA_BUY_ID = "ha_NVDA_3_buy_2026-10-28";
-// entry ฝั่งซื้อ (กฎ 3 · ย่อ) — opts เหมือน haEntryOf แต่มี amount (ฝั่งซื้อผู้ใช้กรอกเป็นบาท)
-function haBuyOf(response) {
-  var ev = { symbol: "NVDA", rule: 3, side: "buy", date: "2026-10-28", close: 90, kind: "dip", detail: {} };
-  return HA.makeEntry(ev, { response: response, nowIso: "2026-10-28T03:00:00.000Z", respondedAt: response === "unanswered" ? null : "2026-10-28T03:00:00.000Z",
-    execPrice: response === "done" ? 91 : null, positionValue: 50000, positionCurrency: "THB", amount: 20000, D: E });
-}
-// ขายตามกฎ 2 วันอื่น (id ต่างจาก HA_ID) — ให้มีทั้งตัวที่ทำแล้วและตัวที่ไม่ทำในเอกสารเดียว
-function haSellOn(date, response, close) {
-  var ev = { symbol: "NVDA", rule: 2, side: "sell", date: date, close: close, kind: "break", detail: {} };
-  return HA.makeEntry(ev, { response: response, nowIso: date + "T03:00:00.000Z", respondedAt: response === "unanswered" ? null : date + "T03:00:00.000Z",
-    execPrice: response === "done" ? close : null, positionValue: 50000, positionCurrency: "THB", amount: null, D: E });
-}
-// เอกสาร = e_fix1 (เขียนเอง · ขาย · ครบ +7 แล้ว) + entry จากกล่องที่ส่งมา
-function journalWith(haEntries, manual) {
-  var j = freshJournal();
-  j.entries = [manual || j.entries[0]].concat(haEntries);
-  return j;
-}
-// ป้าย "ทำอะไร" (.dj-act) ตัวแรกใน HTML ที่ส่งมา → { hue, text } | null
-function actPill(h) {
-  var m = /class="dj-act" data-hue="([^"]*)">([^<]*)</.exec(h || "");
-  return m ? { hue: m[1], text: m[2] } : null;
-}
-function sortedIds() { return logIds().slice().sort(); }
-
-section("home-action entries show what was actually done (dj-7)", function () {
-  var S = P._state;
-  var CASES = [
-    { side: "sell", response: "done", text: "ขาย", hue: "violet", chip: "ทำแล้ว" },
-    { side: "sell", response: "skipped", text: "ถือต่อ", hue: "slate", chip: "ไม่ทำ" },
-    { side: "sell", response: "unanswered", text: "ถือต่อ", hue: "slate", chip: "ไม่ได้ตอบ" },
-    { side: "buy", response: "done", text: "ซื้อ", hue: "blue", chip: "ทำแล้ว" },
-    { side: "buy", response: "skipped", text: "ไม่ทำอะไร", hue: "amber", chip: "ไม่ทำ" },
-    { side: "buy", response: "unanswered", text: "ไม่ทำอะไร", hue: "amber", chip: "ไม่ได้ตอบ" }
-  ];
-  var DONE_ID = "ha_NVDA_2_sell_2026-10-21";
-  var seen = [];
-  S.openEntries = {};
-  doc.activeElement = null;
-  t("fixture: haBuyOf builds a rule-3 buy entry whose stored action.kind is buy even when skipped",
-    !!haBuyOf("skipped") && haBuyOf("skipped").id === HA_BUY_ID && haBuyOf("skipped").action.kind === "buy" &&
-    haBuyOf("skipped").ha.side === "buy" && haBuyOf("skipped").ha.amount === 20000 && haEntryOf("skipped", null).action.kind === "sell");
-
-  // 1) วาดทีละกรณี: เอกสาร = e_fix1 + entry จากกล่อง 1 ตัว
-  var chain = Promise.resolve();
-  CASES.forEach(function (c) {
-    var id = c.side === "sell" ? HA_ID : HA_BUY_ID;
-    chain = chain.then(function () {
-      JOURNAL = journalWith([c.side === "sell" ? haEntryOf(c.response, c.response === "done" ? 91 : null) : haBuyOf(c.response)]);
-      return freshLogPage();
-    }).then(function () {
-      var row = c.side === "sell" ? haRow() : rowOfEntry(id);
-      var live = S.doc ? S.doc.entries.filter(function (x) { return x && x.id === id; })[0] : null;
-      seen.push({
-        c: c, pill: actPill(row), manual: actPill(rowOfEntry("e_fix1")),
-        chipOk: row.indexOf(">จากกล่อง Action · กฎ " + (c.side === "sell" ? 2 : 3) + " · " + c.chip + "</span>") >= 0,
-        stored: live ? live.action.kind : null
-      });
-    });
-  });
-  return chain.then(function () {
-    function off(key) {
-      return seen.filter(function (s) { return !s.pill || s.pill[key] !== s.c[key]; })
-        .map(function (s) { return [s.c.side, s.c.response, s.pill]; });
-    }
-    t("row action pill follows the answer for all 6 cases", seen.length === 6 && off("text").length === 0, off("text"));
-    t("data-hue of the pill follows the shown action (hold → slate · none → amber)", seen.length === 6 && off("hue").length === 0, off("hue"));
-    t("…the source chip (จากกล่อง Action · กฎ n · คำตอบ) is unchanged in every case",
-      seen.length === 6 && seen.every(function (s) { return s.chipOk; }), seen.map(function (s) { return s.chipOk; }));
-    t("…the page's loaded doc keeps action.kind = the rule's side in every case",
-      seen.length === 6 && seen.every(function (s) { return s.stored === s.c.side; }), seen.map(function (s) { return s.stored; }));
-
-    // 2) ข้อมูลเก่า/เสีย: ไม่รู้ฝั่ง หรือไม่รู้คำตอบ → ใช้ action.kind ที่เก็บไว้ (ไม่เดาฝั่ง)
-    //    + บันทึกที่เขียนเอง (ไม่มี source) แม้มีก้อน ha ติดมา → ไม่ถูกแปล
-    var noSide = haEntryOf("skipped", null);
-    delete noSide.ha.side;
-    var oddSide = haBuyOf("skipped");
-    oddSide.ha.side = "hold";
-    var oddResp = haSellOn("2026-10-21", "skipped", 95);
-    oddResp.ha.response = "maybe";
-    var manual = freshJournal().entries[0];
-    manual.ha = { response: "skipped", side: "sell" };
-    JOURNAL = journalWith([noSide, oddSide, oddResp], manual);
-    return freshLogPage();
-  }).then(function () {
-    var manualPills = seen.map(function (s) { return s.manual; }).concat([actPill(rowOfEntry("e_fix1"))]);
-    t("manual entries are unchanged (e_fix1 still shows its stored action)",
-      manualPills.length === 7 && manualPills.every(function (p) { return !!p && p.text === "ขาย" && p.hue === "violet"; }), manualPills);
-    var p1 = actPill(haRow()), p2 = actPill(rowOfEntry(HA_BUY_ID)), p3 = actPill(rowOfEntry(DONE_ID));
-    t("ha.side missing → falls back to the stored action.kind (Review Focus 1)",
-      !!p1 && p1.text === "ขาย" && p1.hue === "violet" && !!p2 && p2.text === "ซื้อ" && p2.hue === "blue", [p1, p2]);
-    t("…an unknown answer also falls back to the stored action.kind", !!p3 && p3.text === "ขาย" && p3.hue === "violet", p3);
-    t("…no NaN/undefined in rows with odd home-action data", !LEAK.test(sec("djLog")), (LEAK.exec(sec("djLog")) || [])[0]);
-
-    // 3) ตัวกรอง + คำค้น: e_fix1 (ขาย) · ขาย/ไม่ทำ (HA_ID) · ขาย/ทำแล้ว (DONE_ID) · ซื้อ/ไม่ทำ (HA_BUY_ID)
-    JOURNAL = journalWith([haEntryOf("skipped", null), haSellOn("2026-10-21", "done", 95), haBuyOf("skipped")]);
-    return freshLogPage();
-  }).then(function () {
-    var all = sortedIds();
-    t("fixture: four rows before filtering", all.join() === [DONE_ID, HA_ID, HA_BUY_ID, "e_fix1"].sort().join(), all);
-    changeAttr("data-dj-filter", "action", "hold");
-    var hold = sortedIds();
-    t("filter ทำอะไร = hold shows the skipped sell and hides the done sell", hold.join() === HA_ID, hold);
-    changeAttr("data-dj-filter", "action", "sell");
-    var sell = sortedIds();
-    t("…filter sell = the manual sell + the done sell (not the skipped one)", sell.join() === [DONE_ID, "e_fix1"].sort().join(), sell);
-    changeAttr("data-dj-filter", "action", "none");
-    var none = sortedIds();
-    changeAttr("data-dj-filter", "action", "buy");
-    var buy = sortedIds();
-    t("…filter none = the skipped buy · filter buy = nothing", none.join() === HA_BUY_ID && buy.length === 0, [none, buy]);
-    changeAttr("data-dj-filter", "action", "");
-    typeSearch("ถือต่อ");
-    var q1 = sortedIds();
-    t("search 'ถือต่อ' finds the skipped sell", q1.join() === HA_ID, q1);
-    typeSearch("ขาย");
-    var q2 = sortedIds();
-    typeSearch("ไม่ทำอะไร");
-    var q3 = sortedIds();
-    t("…search 'ขาย' skips it · 'ไม่ทำอะไร' finds the skipped buy",
-      q2.join() === [DONE_ID, "e_fix1"].sort().join() && q3.join() === HA_BUY_ID, [q2, q3]);
-    typeSearch("");
-
-    // 4) รายละเอียดที่กางแล้วของขายที่ไม่ทำ: ไม่มี "ผลของการขาย"
-    S.openEntries[HA_ID] = true;
-    return P._loadOutcomes();
-  }).then(function () {
-    P.render();
-    var c = cardOf(HA_ID);
-    t("expanded detail of a skipped sell has no 'ผลของการขาย' line",
-      / open>/.test(detOf(HA_ID)) && /class="dj-out"/.test(c) && /ราคาตั้งต้น 90\.00/.test(c) && c.indexOf("ผลของการ") < 0, textOf(c));
-    // makeEntry ไม่มี view → ownResult ออกก่อนถึงบรรทัดนี้อยู่แล้ว · ใส่ view ให้ (ข้อมูลสมมุติ) เพื่อพิสูจน์ว่าเงื่อนไขอ่านสิ่งที่ทำจริง
-    //   ทำแล้ว 2026-09-01 (คุม: บรรทัดต้องขึ้น) · ไม่ทำ 2026-09-02 (บรรทัดต้องไม่ขึ้น) · ทั้งคู่ครบ +7 แล้ว → ขึ้นคิวทบทวนด้วย (หัวการ์ดทบทวน)
-    var vDone = haSellOn("2026-09-01", "done", 100), vSkip = haSellOn("2026-09-02", "skipped", 100);
-    vDone.view = { direction: "down", horizonDays: 7 };
-    vSkip.view = { direction: "down", horizonDays: 7 };
-    JOURNAL = journalWith([vDone, vSkip]);
-    return freshLogPage();
-  }).then(function () { return P._loadOutcomes(); }).then(function () {
-    var V_DONE = "ha_NVDA_2_sell_2026-09-01", V_SKIP = "ha_NVDA_2_sell_2026-09-02";
-    S.openEntries[V_DONE] = true;
-    S.openEntries[V_SKIP] = true;
-    P.render();
-    var cd = cardOf(V_DONE), cs = cardOf(V_SKIP);
-    var arDone = (S.outcomesById[V_DONE] || {}).actionResult, arSkip = (S.outcomesById[V_SKIP] || {}).actionResult;
-    t("…with a view: the done sell shows 'ผลของการขาย', the skipped one does not (engine still judged both as a sell)",
-      /good|bad|flat/.test(String(arDone)) && /good|bad|flat/.test(String(arSkip)) &&
-      cd.indexOf("ผลของการขาย") >= 0 && cs.indexOf("ผลของการ") < 0, [arDone, arSkip, textOf(cs)]);
-    var rd = actPill(reviewCard(V_DONE)), rs = actPill(reviewCard(V_SKIP));
-    t("…the review card head shows what was done too (ขาย · ถือต่อ) and no 'ผลของการ' for the skipped one",
-      !!rd && rd.text === "ขาย" && !!rs && rs.text === "ถือต่อ" && rs.hue === "slate" && reviewCard(V_SKIP).indexOf("ผลของการ") < 0, [rd, rs]);
-
-    // 5) ส่วนไม้จริง (ไม้ที่ผูก · รายการเลือกบันทึก) + PUT ถัดไปจากหน้า: ข้อมูลที่เก็บไม่เปลี่ยน
-    S.openEntries = {};
-    JOURNAL = journalWith([haEntryOf("skipped", null), haBuyOf("skipped")]);
-    JOURNAL.trades.push(mkTrade({ id: "t_ha1", createdAt: "2026-10-24T03:00:00.000Z", date: "2026-10-24", symbol: "NVDA", side: "buy",
-      qty: 1, price: 100, currency: "USD", entryId: HA_BUY_ID }));
-    return freshLogPage();
-  }).then(function () {
-    var tr = sec("djTrades");
-    t("real-trades section labels a home-action entry by what was done (linked cell + entry picker)",
-      tr.indexOf("<td>2026-10-28 · ไม่ทำอะไร</td>") >= 0 &&
-      tr.indexOf('<option value="' + HA_ID + '">2026-10-28 · NVDA · ถือต่อ</option>') >= 0 &&
-      tr.indexOf('<option value="' + HA_BUY_ID + '">2026-10-28 · NVDA · ไม่ทำอะไร</option>') >= 0, textOf(tr).slice(0, 600));
-    var wantSell = JSON.stringify(haEntryOf("skipped", null)), wantBuy = JSON.stringify(haBuyOf("skipped"));
-    var before = puts.length;
-    clickAttr("data-dj-del", "e_fix1");
-    var confirmed = clickAttr("data-dj-del-confirm", "e_fix1");
-    return flush().then(function () {
-      var b = lastPut(), hs = entryIn(b, HA_ID), hb = entryIn(b, HA_BUY_ID);
-      t("a later PUT from the page sends the home-action entry with action.kind still 'sell'",
-        confirmed && puts.length === before + 1 && !!hs && hs.action.kind === "sell" && hs.ha.response === "skipped" && hs.ha.side === "sell" &&
-        !!hb && hb.action.kind === "buy", [confirmed, puts.length - before, hs && hs.action, hb && hb.action]);
-      t("…both home-action entries go back byte-for-byte as stored", !!hs && JSON.stringify(hs) === wantSell && !!hb && JSON.stringify(hb) === wantBuy,
-        [hs && JSON.stringify(hs), wantSell]);
-    });
-  }).then(function () {
-    S.openEntries = {};
-    JOURNAL = freshJournal();
-    return freshLogPage();
-  }, function (e) { S.openEntries = {}; JOURNAL = freshJournal(); throw e; });
-});
-
-// ============================================================
-// dj-7 (2026-11-19) — การ์ด "ผลของการทำตามกฎ (จากกล่อง Action)" (section djHaOut ต่อจากสถิติในคอลัมน์ขวา)
-//   ทุกช่อง = HomeActionEngine.summary(…, { allTime: true }) ตัวเดียวกับกล่องบนหน้าแรก × ช่วง 7 · 30 · 90
-//   กับ state.outcomesById ชุดเดียวกับบันทึกทั้งหมด — หน้าแค่ปัดและใส่ป้าย (คาดหวังในเทสต์คิดด้วย HA.summary อีกตัว)
-//   แถว: ทำแล้ว (followed) · ไม่ทำ / ไม่ได้ตอบ (ถ้าทำจะได้) (missed) · เงินแยกสกุล ไม่บวกข้ามสกุล · ล็อกอยู่ = XXX
-// ============================================================
-var HAO = {
-  SELL_THB: "ha_PTT.BK_2_sell_2026-10-14",   // ขาย · ทำแล้ว · ฐาน 50,000 THB
-  SELL_USD: "ha_NVDA_1_sell_2026-10-15",     // ขาย · ไม่ทำ · ฐาน 2,000 USD
-  BUY_NOBASE: "ha_NVDA_1_buy_2026-10-16",    // ซื้อ · ทำแล้ว · ไม่มีฐานเงิน
-  BUY_UNANS: "ha_NVDA_3_buy_2026-10-19",     // ซื้อ · ไม่ได้ตอบ · ฐาน 20,000 บาท
-  DELETED: "ha_PTT.BK_2_sell_2026-10-07"     // ขาย · ทำแล้ว · ถูกลบแล้ว (ห้ามนับ)
-};
-var HAO_HZ = [7, 30, 90];
-var HAO_GROUPS = ["followed", "missed"];
-function haoEntry(o) {
-  var ev = { symbol: o.symbol, rule: o.rule, side: o.side, date: o.date, close: 100, kind: o.kind, detail: {} };
-  return HA.makeEntry(ev, { response: o.response, nowIso: o.date + "T03:00:00.000Z",
-    respondedAt: o.response === "unanswered" ? null : o.date + "T03:00:00.000Z", execPrice: null,
-    positionValue: o.positionValue == null ? null : o.positionValue, positionCurrency: o.currency || null,
-    amount: o.amount == null ? null : o.amount, D: E });
-}
-// e_fix1 (เขียนเอง) + entry จากกล่อง 4 ตัว + entry จากกล่องที่ถูกลบ 1 ตัว
-function haoJournal() {
-  var del = haoEntry({ symbol: "PTT.BK", rule: 2, side: "sell", date: "2026-10-07", kind: "break", response: "done", positionValue: 50000, currency: "THB" });
-  del.deletedAt = "2026-10-20T03:00:00.000Z";
-  del.updatedAt = del.deletedAt;
-  return journalWith([
-    haoEntry({ symbol: "PTT.BK", rule: 2, side: "sell", date: "2026-10-14", kind: "break", response: "done", positionValue: 50000, currency: "THB" }),
-    haoEntry({ symbol: "NVDA", rule: 1, side: "sell", date: "2026-10-15", kind: "cross-down", response: "skipped", positionValue: 2000, currency: "USD" }),
-    haoEntry({ symbol: "NVDA", rule: 1, side: "buy", date: "2026-10-16", kind: "cross-up", response: "done" }),
-    haoEntry({ symbol: "NVDA", rule: 3, side: "buy", date: "2026-10-19", kind: "dip", response: "unanswered", amount: 20000 }),
-    del
-  ]);
-}
-// ผลวัดที่รู้ค่า: pct = % ที่ราคาขยับจากราคาปิดวันสัญญาณ · null = ยังไม่ครบ (pending)
-function haoOc(p7, p30, p90) {
-  function hz(p) { return p === null ? { status: "pending", pct: null } : { status: "scored", pct: p }; }
-  return { horizons: { "7": hz(p7), "30": hz(p30), "90": hz(p90) } };
-}
-function haoOutcomes() {
-  var o = {};
-  o[HAO.SELL_THB] = haoOc(-4, -10, -12);     // ขาย → ผลต่อพอร์ต +4 / +10 / +12 · +฿2,000 / +฿5,000 / +฿6,000
-  o[HAO.SELL_USD] = haoOc(5, 2, null);       // ขาย → −5 / −2 / รอ · −$100.00 / −$40.00
-  o[HAO.BUY_NOBASE] = haoOc(3, 6, null);     // ซื้อ → +3 / +6 / รอ · ไม่มีฐานเงิน
-  o[HAO.BUY_UNANS] = haoOc(-1, null, null);  // ซื้อ → −1 / รอ / รอ · −฿200
-  o[HAO.DELETED] = haoOc(-50, -50, -50);     // ถูกลบ — ถ้าถูกนับจะเห็นทันที (+50% · +฿25,000)
-  return o;
-}
-function haoCard() { return sec("djHaOut"); }
-// <td> ของกลุ่ม × ช่วง (data-dj-hao="followed:7") — ในช่องไม่มี <td> ซ้อน
-function haoCellIn(h, group, days) {
-  var i = h.indexOf('data-dj-hao="' + group + ":" + days + '"');
-  if (i < 0) return "";
-  var s = h.lastIndexOf("<td", i);
-  return h.slice(s, h.indexOf("</td>", i) + 5);
-}
-function haoCell(group, days) { return haoCellIn(haoCard(), group, days); }
-function haoPct(cell) { var m = /class="dj-hao-pct[^"]*">([^<]*)</.exec(cell); return m ? m[1] : null; }
-function haoN(cell) { var m = /class="dj-hao-n">([^<]*)</.exec(cell); return m ? m[1] : null; }
-function haoWait(cell) { return /<span class="dj-hao-wait">รอผล<\/span>/.test(cell) && haoPct(cell) === null; }
-// เงินในช่อง → [{ ccy, amt, base }] ตามลำดับที่แสดง
-function haoMoney(cell) {
-  var re = /<span class="dj-hao-m"><span class="dj-hao-ccy">([A-Z]+)<\/span> <span class="dj-hao-amt[^"]*">([^<]*)<\/span>(?:<span class="dj-hao-base">([^<]*)<\/span>)?<\/span>/g;
-  var out = [], m;
-  while ((m = re.exec(cell)) !== null) out.push({ ccy: m[1], amt: m[2], base: m[3] || null });
-  return out;
-}
-// fmtPct(n, 1) ของหน้า (เครื่องหมายลบ U+2212 · 0 ไม่มีเครื่องหมาย)
-function pct1(n) {
-  var r = Number(Math.abs(n).toFixed(1));
-  return (r === 0 ? "" : (n > 0 ? "+" : "−")) + Math.abs(n).toFixed(1) + "%";
-}
-// ช่องตรงกับก้อน followed/missed ของ summary ไหม → [] = ตรง · อื่น ๆ = รายการที่ไม่ตรง
-function haoMismatch(h, sums) {
-  var bad = [];
-  HAO_HZ.forEach(function (days, k) {
-    HAO_GROUPS.forEach(function (g) {
-      var acc = sums[k][g], cell = haoCellIn(h, g, days);
-      var ok = acc.n > 0 ? (haoPct(cell) === pct1(acc.avgPct) && haoN(cell) === acc.n + " รายการ") : haoWait(cell);
-      if (!ok) bad.push([g, days, acc.n, acc.avgPct, haoPct(cell), haoN(cell)]);
-    });
-  });
-  return bad;
-}
-function haoSums(entries, ocs, extra) {
-  return HAO_HZ.map(function (days) {
-    var o = { nowBangkok: "2026-10-25T12:00", horizonDays: days, D: E };
-    if (extra) Object.keys(extra).forEach(function (k) { o[k] = extra[k]; });
-    return HA.summary(entries, ocs, o);
-  });
-}
-function plain(s) { return textOf(s).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"); }
-// บล็อก @media ทั้งก้อน (นับวงเล็บปีกกา)
-function mediaBlock(css, head) {
-  var i = css.indexOf(head);
-  if (i < 0) return "";
-  var j = css.indexOf("{", i), depth = 0, k;
-  for (k = j; k < css.length; k++) {
-    if (css[k] === "{") depth++;
-    else if (css[k] === "}" && --depth === 0) break;
-  }
-  return css.slice(i, k + 1);
-}
-
-section("home-action outcome card (dj-7)", function () {
-  var S = P._state;
-  S.openEntries = {};
-  doc.activeElement = null;
-  JOURNAL = haoJournal();
-  var ids = JOURNAL.entries.map(function (x) { return x && x.id; });
-  t("fixture: e_fix1 + 4 home-action entries + 1 deleted home-action entry (makeEntry built them all)",
-    ids.join() === ["e_fix1", HAO.SELL_THB, HAO.SELL_USD, HAO.BUY_NOBASE, HAO.BUY_UNANS, HAO.DELETED].join() &&
-    JOURNAL.entries[2].ha.positionCurrency === "USD" && JOURNAL.entries[3].ha.amount === null && JOURNAL.entries[4].ha.amount === 20000 &&
-    typeof JOURNAL.entries[5].deletedAt === "string", ids);
-  t("…the page loaded window.HomeActionEngine (the Home box's engine) from decision-journal.html",
-    !!win.HomeActionEngine && typeof win.HomeActionEngine.summary === "function");
-  return freshLogPage().then(function () {
-    var oc = haoOutcomes();
-    Object.keys(oc).forEach(function (k) { S.outcomesById[k] = oc[k]; });
-    P.render();
-    var card = haoCard();
-    var all = haoSums(S.doc.entries, S.outcomesById, { allTime: true });
-
-    // 1) โครงการ์ด: หัว · บรรทัดรอง · 2 แถว × 3 คอลัมน์ · อยู่ในคอลัมน์ขวาต่อจากสถิติ
-    var h = html();
-    var heads = [], re = /<th scope="col" class="dj-num">([^<]*)<\/th>/g, m;
-    while ((m = re.exec(card)) !== null) heads.push(m[1]);
-    var rows = [], re2 = /<th scope="row">([^<]*)<\/th>/g;
-    while ((m = re2.exec(card)) !== null) rows.push(m[1]);
-    t("card renders with 2 rows × 3 columns and the fixed labels",
-      card.length > 0 && /<h2 id="djHaOutH">ผลของการทำตามกฎ \(จากกล่อง Action\)<\/h2>/.test(card) &&
-      textOf(card).indexOf("ทุกสัญญาณที่บันทึกไว้ · ผลต่อพอร์ตเฉลี่ยนับจากราคาปิดวันสัญญาณ") >= 0 &&
-      rows.join("|") === "ทำแล้ว|ไม่ทำ / ไม่ได้ตอบ (ถ้าทำจะได้)" && heads.join("|") === "1 สัปดาห์|1 เดือน|3 เดือน" &&
-      (card.match(/data-dj-hao="/g) || []).length === 6 &&
-      h.indexOf('<div class="dj-col dj-col-log">') < h.indexOf('id="djStats"') && h.indexOf('id="djStats"') < h.indexOf('id="djHaOut"') &&
-      h.indexOf('id="djHaOut"') < h.indexOf('id="djTrades"'), [rows, heads, textOf(card).slice(0, 200)]);
-
-    // 2) ทุกช่อง = summary(allTime) ของช่วงนั้น · ค่าคิดมือ (คุมว่า fixture ได้ตัวเลขที่คิดไว้จริง)
-    t("each cell equals HomeActionEngine.summary(allTime) for that horizon (avg % and n)",
-      all.every(function (s) { return s.allTime === true; }) && haoMismatch(card, all).length === 0, haoMismatch(card, all));
-    var hand = [["followed", 7, "+3.5%", "2 รายการ"], ["followed", 30, "+8.0%", "2 รายการ"], ["followed", 90, "+12.0%", "1 รายการ"],
-      ["missed", 7, "−3.0%", "2 รายการ"], ["missed", 30, "−2.0%", "1 รายการ"]];
-    var handOff = hand.filter(function (x) { var c = haoCell(x[0], x[1]); return haoPct(c) !== x[2] || haoN(c) !== x[3]; });
-    t("…hand-computed: ทำแล้ว +3.5% (2) · +8.0% (2) · +12.0% (1) · ไม่ทำ −3.0% (2) · −2.0% (1) · positive green, negative red",
-      handOff.length === 0 && /class="dj-hao-pct dj-up">\+3\.5%/.test(haoCell("followed", 7)) && /class="dj-hao-pct dj-down">−3\.0%/.test(haoCell("missed", 7)), handOff);
-
-    // 3) ช่วง 7/30 ของการ์ด = สรุปของกล่องบนหน้าแรก (กรอบ 90 วัน) เมื่อทุกรายการอยู่ใน 90 วัน
-    var home = [7, 30].map(function (d) { return HA.summary(S.doc.entries, S.outcomesById, { nowBangkok: "2026-10-25T12:00", horizonDays: d, D: E }); });
-    var homeOff = [];
-    [7, 30].forEach(function (d, k) {
-      HAO_GROUPS.forEach(function (g) {
-        var acc = home[k][g], c = haoCell(g, d);
-        if (!(acc.n > 0 && haoPct(c) === pct1(acc.avgPct) && haoN(c) === acc.n + " รายการ")) homeOff.push([g, d, acc.n, haoPct(c)]);
-      });
-    });
-    t("7 and 30 equal the Home box's windowed summary when every entry is within 90 days",
-      home[0].since === "2026-07-27" && home[0].counts.total === all[0].counts.total && home[1].counts.total === 4 &&
-      !("allTime" in home[0]) && homeOff.length === 0, [home[0].since, home[0].counts, homeOff]);
-
-    // 4) ช่องที่ยังไม่มีผลที่ครบ = รอผล · ท้ายการ์ดบอกจำนวนที่รอที่ 3 เดือน
-    //    final fix wave: นับเฉพาะแถวที่ช่วง 90 วัน status "pending" จริง — no-data (ยังไม่มีผล/ดึงราคาไม่ได้) ไม่ใช่ "ยังไม่ครบ"
-    //    (counts.pending ของ summary นับรวม no-data ด้วย จึงใช้ตรง ๆ ไม่ได้)
-    var foot = plain(card);
-    t("a horizon with no scored rows shows 'รอผล' · footer counts pending at 3 months",
-      haoWait(haoCell("missed", 90)) && all[2].missed.n === 0 && all[2].counts.pending === 3 &&
-      foot.indexOf("รอผล 3 รายการ (ยังไม่ครบ 3 เดือน)") >= 0 &&
-      foot.indexOf('ขาย = ราคาลงคือได้ · แถว "ไม่ทำ" อ่านว่าถ้าทำตามกฎจะได้เท่านี้') >= 0, [haoCell("missed", 90), foot.slice(-220)]);
-    var keepUnans = S.outcomesById[HAO.BUY_UNANS], keepNobase = S.outcomesById[HAO.BUY_NOBASE];
-    S.outcomesById[HAO.BUY_UNANS] = { horizons: { "7": keepUnans.horizons["7"], "30": keepUnans.horizons["30"], "90": { status: "no-data", pct: null } } };
-    P.render();
-    var footNoData = plain(haoCard());
-    var pendNoData = haoSums(S.doc.entries, S.outcomesById, { allTime: true })[2].counts.pending;
-    delete S.outcomesById[HAO.BUY_NOBASE];
-    P.render();
-    var footNoOc = plain(haoCard());
-    S.outcomesById[HAO.BUY_UNANS] = keepUnans;
-    S.outcomesById[HAO.BUY_NOBASE] = keepNobase;
-    P.render();
-    t("…the 3-month footer counts only rows whose 90-day status is 'pending' — a no-data row or a row with no outcome yet is not counted",
-      pendNoData === 3 && footNoData.indexOf("รอผล 2 รายการ (ยังไม่ครบ 3 เดือน)") >= 0 && footNoData.indexOf("รอผล 3 รายการ") < 0 &&
-      footNoOc.indexOf("รอผล 1 รายการ (ยังไม่ครบ 3 เดือน)") >= 0 && plain(haoCard()).indexOf("รอผล 3 รายการ (ยังไม่ครบ 3 เดือน)") >= 0,
-      [pendNoData, footNoData.slice(-160), footNoOc.slice(-160)]);
-
-    // 5) entry จากกล่องที่ถูกลบไม่นับ (Review Focus 2) — ถ้านับ ทำแล้ว 7 วันจะเป็น 3 รายการ เฉลี่ย +19.0%
-    var undeleted = S.doc.entries.map(function (x) { return x.id === HAO.DELETED ? Object.assign({}, x, { deletedAt: null }) : x; });
-    var withDel = haoSums(undeleted, S.outcomesById, { allTime: true });
-    t("deleted home-action entry is not counted (Review Focus 2)",
-      S.doc.entries.some(function (x) { return x.id === HAO.DELETED && typeof x.deletedAt === "string"; }) && withDel[0].followed.n === 3 &&
-      haoN(haoCell("followed", 7)) === "2 รายการ" && haoPct(haoCell("followed", 7)) === "+3.5%" && all[0].counts.total === 4 &&
-      haoMoney(card).every(function (x) { return x.amt.indexOf("25,000") < 0 && x.amt.indexOf("27,000") < 0; }) &&
-      logIds().indexOf(HAO.DELETED) < 0, [haoCell("followed", 7), withDel[0].followed]);
-
-    // 6) เงินรวมมาจากบางแถว → บอก "จาก k รายการที่มีฐานเงิน" (ซื้อทำแล้วไม่มีฐาน → ทำแล้ว THB มาจาก 1 ใน 2)
-    var f7 = haoMoney(haoCell("followed", 7)), f90 = haoMoney(haoCell("followed", 90)), m30 = haoMoney(haoCell("missed", 30));
-    t("partial money base says 'จาก k รายการที่มีฐานเงิน'",
-      all[0].followed.moneyN.THB === 1 && all[0].followed.n === 2 &&
-      f7.length === 1 && f7[0].ccy === "THB" && f7[0].amt === "+฿2,000" && f7[0].base === "จาก 1 รายการที่มีฐานเงิน" &&
-      f90.length === 1 && f90[0].amt === "+฿6,000" && f90[0].base === null &&
-      m30.length === 1 && m30[0].ccy === "USD" && m30[0].amt === "−$40.00" && m30[0].base === null, [f7, f90, m30]);
-
-    // 7) USD แยกจาก THB ในช่องเดียวกัน (ไม่ทำ 7 วัน: −฿200 + −$100.00 — ห้ามรวมเป็น 300)
-    var m7 = haoMoney(haoCell("missed", 7));
-    t("USD money is shown separately from THB (never added together)",
-      m7.length === 2 && m7[0].ccy === "THB" && m7[0].amt === "−฿200" && m7[0].base === "จาก 1 รายการที่มีฐานเงิน" &&
-      m7[1].ccy === "USD" && m7[1].amt === "−$100.00" && m7[1].base === "จาก 1 รายการที่มีฐานเงิน" &&
-      haoCell("missed", 7).indexOf("300") < 0 && HAO_HZ.every(function (d) { return haoCell("followed", d).indexOf("$") < 0; }), m7);
-    t("…money cells colour by sign (gain green · loss red) and no NaN/undefined/advisory words in the card",
-      /class="dj-hao-amt dj-up">\+฿2,000/.test(haoCell("followed", 7)) && /class="dj-hao-amt dj-down">−\$100\.00/.test(haoCell("missed", 7)) &&
-      !LEAK.test(card) && !ADVISORY_TH.test(card) && !ADVISORY_EN.test(card), (LEAK.exec(card) || [])[0]);
-    // ดึงราคาไม่สำเร็จ: ผลจากรอบก่อนยังอยู่ = ใช้ผลเดิม (ยังนับ) · ไม่มีผลเลย = ยังไม่นับ — ท้ายการ์ดต้องบอกตามจริง
-    S.priceErrBySymbol["PTT.BK"] = "HTTP 500";
-    P.render();
-    var errOld = plain(haoCard()), f7old = haoCell("followed", 7);
-    var keepOc = S.outcomesById[HAO.SELL_THB];
-    delete S.outcomesById[HAO.SELL_THB];
-    P.render();
-    var errNew = plain(haoCard()), f7new = haoCell("followed", 7);
-    S.outcomesById[HAO.SELL_THB] = keepOc;
-    delete S.priceErrBySymbol["PTT.BK"];
-    P.render();
-    t("…price fetch failure: kept outcomes still count ('ใช้ผลจากราคาที่ดึงได้ก่อนหน้า') · no outcome yet → 'ยังไม่นับในตาราง'",
-      errOld.indexOf("ดึงราคาใหม่ไม่สำเร็จ: PTT.BK — ใช้ผลจากราคาที่ดึงได้ก่อนหน้า") >= 0 && errOld.indexOf("ยังไม่นับ") < 0 && haoPct(f7old) === "+3.5%" &&
-      errNew.indexOf("ดึงราคาไม่สำเร็จ: PTT.BK — รายการของสัญลักษณ์นี้ที่ยังไม่มีผลยังไม่นับในตาราง") >= 0 &&
-      haoPct(f7new) === "+3.0%" && haoN(f7new) === "1 รายการ" && plain(haoCard()).indexOf("ดึงราคา") < 0,
-      [errOld.slice(-200), errNew.slice(-200), haoPct(f7new)]);
-
-    // 8) ล็อก Privacy: เงินทุกสกุลเป็น XXX · เงินไม่ลงสี · ไม่มีเงินใน title/aria-label (Review Focus 4)
-    //    % ไม่ใช่เงินและมีเครื่องหมายในข้อความอยู่แล้ว → ลงสีตามเครื่องหมายเหมือนตารางสถิติ ไม่ว่าล็อกหรือไม่ (fix round 1)
-    function pctClsAll(h) {
-      var out = {};
-      HAO_HZ.forEach(function (d) {
-        HAO_GROUPS.forEach(function (g) { var m = /class="(dj-hao-pct[^"]*)"/.exec(haoCellIn(h, g, d)); out[g + ":" + d] = m ? m[1] : null; });
-      });
-      return out;
-    }
-    var ul = haoCard();
-    privacyLocked = true;
-    P.render();
-    var lk = haoCard();
-    var lkMoney = HAO_HZ.map(function (d) { return haoMoney(haoCellIn(lk, "followed", d)).concat(haoMoney(haoCellIn(lk, "missed", d))); })
-      .reduce(function (a, b) { return a.concat(b); }, []);
-    privacyLocked = false;
-    P.render();
-    t("locked privacy: no ฿/USD amounts in the card ('XXX' instead) and no money in title/aria-label (Review Focus 4)",
-      lkMoney.length === 6 && lkMoney.every(function (x) { return x.amt === "XXX"; }) &&
-      lkMoney.some(function (x) { return x.ccy === "USD"; }) && lkMoney.some(function (x) { return x.ccy === "THB"; }) &&
-      lk.indexOf("฿") < 0 && !/\$\s?[\d,]/.test(lk) && !/(USD|THB)\s?[−+-]?[\d,]/.test(textOf(lk)) &&
-      !/2,000|5,000|6,000|100\.00|40\.00|฿200/.test(lk) && !/class="dj-hao-amt[^"]*dj-(up|down)/.test(lk) &&
-      !/(title|aria-label)="[^"]*([฿$\d]|XXX|USD|THB)/.test(lk) && haoPct(haoCellIn(lk, "followed", 7)) === "+3.5%", lkMoney);
-    var pcUl = pctClsAll(ul), pcLk = pctClsAll(lk);
-    t("…locked privacy keeps the % sign colour (same classes as unlocked: + green · − red) — only money loses its colour",
-      JSON.stringify(pcLk) === JSON.stringify(pcUl) &&
-      pcLk["followed:7"] === "dj-hao-pct dj-up" && pcLk["followed:30"] === "dj-hao-pct dj-up" && pcLk["followed:90"] === "dj-hao-pct dj-up" &&
-      pcLk["missed:7"] === "dj-hao-pct dj-down" && pcLk["missed:30"] === "dj-hao-pct dj-down" && pcLk["missed:90"] === null &&
-      /class="dj-hao-amt dj-up">\+฿2,000/.test(ul) && /class="dj-hao-amt">XXX</.test(lk), [pcUl, pcLk]);
-
-    // 9) ราคายังไม่มา → บอกว่ากำลังดึง · ทุกช่องรอผล · ไม่มี NaN/undefined (Review Focus 3)
-    S.outcomesById = {};
-    S.outcomesLoading = true;
-    P.render();
-    var ld = haoCard();
-    S.outcomesLoading = false;
-    // final fix wave: ระหว่างดึงราคา ยังไม่รู้ว่ารายการไหนยังไม่ครบ → ไม่แสดงบรรทัด "รอผล m รายการ (ยังไม่ครบ …)"
-    var loadingOk = textOf(ld).indexOf("กำลังดึงราคา… ตัวเลขอาจยังไม่ครบ") >= 0 && (ld.match(/<span class="dj-hao-wait">รอผล<\/span>/g) || []).length === 6 &&
-      !LEAK.test(ld) && !/รอผล \d+ รายการ \(ยังไม่ครบ/.test(plain(ld));
-    // …แล้วราคามาถึงระหว่างที่ผู้ใช้พิมพ์ในฟอร์ม → หน้าวาดเฉพาะบางส่วน (renderAroundForm) — การ์ดต้องวาดใหม่ด้วย ไม่ค้างที่ "รอผล"
-    var MARK = "<!--hao-typing-->";
-    doc.activeElement = doc.getElementById("djEvent");
-    els.djRoot.innerHTML = html() + MARK;
-    doc.getElementById("djHaOut").innerHTML = "<!--hao-stale-->";
-    return P._loadOutcomes().then(function () {
-      var inner = els.djHaOut.innerHTML;
-      var after = haoSums(S.doc.entries, S.outcomesById, { allTime: true });
-      var scored = after.reduce(function (n, s) { return n + s.followed.n + s.missed.n; }, 0);
-      var partial = html().indexOf(MARK) >= 0;
-      doc.activeElement = null;
-      t("outcomes loading → 'กำลังดึงราคา…' and no NaN/undefined; card redraws when outcomes arrive (Review Focus 3)",
-        loadingOk && partial && inner.indexOf("hao-stale") < 0 && !/<section/.test(inner) && /<h2 id="djHaOutH">/.test(inner) &&
-        scored > 0 && haoMismatch(inner, after).length === 0 && inner.indexOf("กำลังดึงราคา") < 0 && !LEAK.test(inner),
-        [loadingOk, partial, scored, haoMismatch(inner, after), textOf(inner).slice(0, 160)]);
-      // ทางวาดบางส่วนอีกสามทาง (พิมพ์บทเรียน · ค้นหา · ฟอร์มไม้จริง) วาดการ์ดด้วยเหมือนสถิติ
-      var paths = [["djLesson-e_fix1", "review"], ["djSearch", "search"], ["djTQty", "trade form"]];
-      var missed = [];
-      paths.forEach(function (p) {
-        doc.activeElement = doc.getElementById(p[0]);
-        els.djRoot.innerHTML = html() + MARK;
-        doc.getElementById("djHaOut").innerHTML = "<!--hao-stale-->";
-        doc.getElementById("djStats").innerHTML = "<!--stats-stale-->";
-        P.render();
-        var hi = els.djHaOut.innerHTML;
-        if (html().indexOf(MARK) < 0 || hi.indexOf("hao-stale") >= 0 || haoMismatch(hi, after).length !== 0 ||
-          els.djStats.innerHTML.indexOf("stats-stale") >= 0) missed.push(p[1]);
-        doc.activeElement = null;
-      });
-      t("…every partial re-render path that redraws djStats redraws djHaOut too (review lesson · search · trade form)", missed.length === 0, missed);
-      P.render();
-
-      // 10) ไม่มี entry จากกล่องเลย → ประโยคว่าง (สถิติยังวาดตามเดิม)
-      JOURNAL = freshJournal();
-      return freshLogPage();
-    }).then(null, function (e) { doc.activeElement = null; throw e; });
-  }).then(function () {
-    var card = haoCard();
-    t("no home-action entries → the empty-state sentence",
-      plain(card).indexOf('ยังไม่มีรายการจากกล่อง Action — ตอบในกล่อง "ต้องทำอะไรวันนี้" บนหน้าแรกแล้วผลจะสรุปที่นี่') >= 0 &&
-      !/data-dj-hao=/.test(card) && /<h2 id="djHaOutH">/.test(card) && /data-dj-stat="comp:against"/.test(sec("djStats")), textOf(card));
-    // โหลดเอกสารไม่ได้ (ยังไม่รู้ว่ามีอะไร) → ข้อความแบบเดียวกับสถิติ
-    S.doc = null;
-    failGet = "reject";
-    return P.load(true);
-  }).then(function () {
-    failGet = null;
-    var want = "ยังโหลดบันทึกจากเซิร์ฟเวอร์ไม่ได้ — ดูสถานะที่ด้านบนของหน้า";
-    t("…load failure → the same placeholder as สถิติ, no table", textOf(haoCard()).indexOf(want) >= 0 && textOf(sec("djStats")).indexOf(want) >= 0 &&
-      !/data-dj-hao=/.test(haoCard()), textOf(haoCard()));
-
-    // 10b) final fix wave: กลุ่มที่ไม่มีรายการเลย (ไม่เคยตอบ "ทำแล้ว") → "—" ไม่ใช่ "รอผล" (ไม่มีผลอะไรจะมา)
-    //      · กลุ่มที่มีรายการแต่ยังไม่มีที่ครบ → "รอผล" ตามเดิม · จำนวนรายการของกลุ่ม = counts ของ summary เดียวกัน
-    JOURNAL = journalWith([
-      haoEntry({ symbol: "NVDA", rule: 1, side: "sell", date: "2026-10-15", kind: "cross-down", response: "skipped", positionValue: 2000, currency: "USD" }),
-      haoEntry({ symbol: "NVDA", rule: 3, side: "buy", date: "2026-10-19", kind: "dip", response: "unanswered", amount: 20000 })
-    ]);
-    return freshLogPage();
-  }).then(function () {
-    var oc = haoOutcomes();
-    Object.keys(oc).forEach(function (k) { S.outcomesById[k] = oc[k]; });
-    P.render();
-    var s = haoSums(S.doc.entries, S.outcomesById, { allTime: true });
-    function none(c) { return /<span class="dj-hao-none">—<\/span>/.test(c) && haoPct(c) === null && c.indexOf("รอผล") < 0; }
-    t("a group with no entries at all shows '—' (not 'รอผล') · a group with entries but none due yet keeps 'รอผล'",
-      s[0].counts.done === 0 && s[0].counts.skipped + s[0].counts.unanswered === 2 &&
-      HAO_HZ.every(function (d) { return none(haoCell("followed", d)); }) &&
-      haoPct(haoCell("missed", 7)) === "−3.0%" && haoPct(haoCell("missed", 30)) === "−2.0%" && haoWait(haoCell("missed", 90)) &&
-      !LEAK.test(haoCard()), HAO_HZ.map(function (d) { return [haoCell("followed", d), haoCell("missed", d)]; }));
-
-    // 11) ไม่มีเอนจินของกล่อง → บอกตรง ๆ ในการ์ด · ส่วนอื่นของหน้ายังวาดครบ
-    JOURNAL = haoJournal();
-    return freshLogPage();
-  }).then(function () {
-    var savedHA = win.HomeActionEngine, thrown = null;
-    win.HomeActionEngine = undefined;
-    try { P.render(); } catch (e) { thrown = e; }
-    var card = haoCard();
-    var rest = countOf(/<section id="dj/g) === 8 && logCount() === 5 && /data-dj-stat="comp:against"/.test(sec("djStats")) &&
-      /id="djSymbol"/.test(sec("djNew")) && /id="djTrades"/.test(html()) && !LEAK.test(html());
-    win.HomeActionEngine = savedHA;
-    P.render();
-    t("HomeActionEngine missing → 'โหลดตัวคำนวณสรุปไม่สำเร็จ' and the rest of the page still renders",
-      !thrown && /โหลดตัวคำนวณสรุปไม่สำเร็จ/.test(card) && !/data-dj-hao=/.test(card) && rest && /data-dj-hao="followed:7"/.test(haoCard()),
-      [thrown && String(thrown), textOf(card), rest]);
-
-    // 12) CSS: คลาส dj-hao ที่การ์ดใช้มีกฎ · สีผ่าน var() เท่านั้น · จอ ≤600px ตารางเลื่อนในกล่องตัวเอง/ตัดบรรทัด
-    //     (ใส่ผลวัดที่รู้ค่าก่อน ให้การ์ดมีครบทุกแบบ: % · จำนวน · เงินสองสกุล · ฐานบางแถว · รอผล · ท้ายการ์ด)
-    var oc = haoOutcomes();
-    Object.keys(oc).forEach(function (k) { S.outcomesById[k] = oc[k]; });
-    P.render();
-    var css = readPub("decision-journal.css").replace(/\/\*[\s\S]*?\*\//g, "");
-    var used = {};
-    (haoCard().match(/dj-hao-[a-z-]+/g) || []).forEach(function (c) { used[c] = 1; });
-    var noRule = Object.keys(used).filter(function (c) { return !new RegExp("\\." + c + "(?![\\w-])").test(css); });
-    var bodies = [];
-    css.replace(/([^{}]+)\{([^{}]*)\}/g, function (all, sel, body) { if (/\.dj-hao-/.test(sel)) bodies.push(body); return all; });
-    var colourDecls = [];
-    bodies.forEach(function (b) {
-      b.split(";").forEach(function (d) { if (/^\s*(color|background(-color)?|border(-[a-z]+)*|box-shadow|outline)\s*:/.test(d)) colourDecls.push(d.trim()); });
-    });
-    var badColour = colourDecls.filter(function (d) { return /#[0-9a-fA-F]{3,8}\b|\b(rgba?|hsla?|oklch|oklab|lab|lch)\(/.test(d) || (/^(color|background)/.test(d) && !/var\(--(dj|mc)-/.test(d)); });
-    var mob = mediaBlock(css, "@media (max-width: 600px)");
-    t("CSS: dj-hao classes exist, colours only via var(), card scrolls or stacks at ≤600px",
-      Object.keys(used).length >= 6 && noRule.length === 0 && bodies.length >= 6 && colourDecls.length >= 3 && badColour.length === 0 &&
-      /<div class="dj-table-wrap"><table class="dj-table dj-hao-table">/.test(haoCard()) &&
-      /\.dj-hao-table th,\s*\.dj-hao-table td\s*\{[^}]*white-space:\s*normal/.test(css) && /\.dj-hao-[\w-]+[^{]*\{/.test(mob) &&
-      /decision-journal\.css\?v=20261122-dj-8/.test(DJ_HTML), [Object.keys(used), noRule, badColour, mob.length]);
-    t("…decision-journal-page.js bumped (dj-10) and still ES5", /decision-journal-page\.js\?v=20261217-dj-10/.test(DJ_HTML) && es5ok("decision-journal-page.js"));
-    JOURNAL = freshJournal();
-    return freshLogPage();
-  }).then(null, function (e) { privacyLocked = false; failGet = null; doc.activeElement = null; JOURNAL = freshJournal(); throw e; });
-});
-
-// ============================================================
-// dj-7 items (Addendum A · 2026-11-19) — รายการรายตัวใต้ตารางสรุปในการ์ด djHaOut
-//   แถวเดียวกับที่ summary(allTime) นับ (ใหม่→เก่า · ไม่รวมที่ถูกลบ) · บรรทัด 1 = กล่องบอกอะไร · บรรทัด 2 = คุณทำอะไรจริง
-//   · ตารางเล็ก 3 ช่วง = ผลต่อพอร์ต % จาก HA.impactPct ตัวเดียวกับ summary (ค่าเฉลี่ยของรายการ = ช่องในตารางสรุป)
-//   · ประโยคสรุปจากช่วงยาวสุดที่มีผล (เกณฑ์ทรงตัว ±FLAT_BAND_PCT ของ Journal) · 10 รายการแรก + ปุ่มดูทั้งหมด/ย่อ
-// ============================================================
-function haoItemIds(h) {
-  var re = /data-dj-hao-item="([^"]*)"/g, m, out = [];
-  while ((m = re.exec(h)) !== null) out.push(m[1]);
-  return out;
-}
-// <li> ของรายการเดียว (ในรายการไม่มี <li> ซ้อน)
-function haoItemIn(h, id) {
-  var i = h.indexOf('data-dj-hao-item="' + id + '"');
-  if (i < 0) return "";
-  var s = h.lastIndexOf("<li", i);
-  return h.slice(s, h.indexOf("</li>", i) + 5);
-}
-function haoICellIn(h, id, days) {
-  var i = h.indexOf('data-dj-hao-icell="' + id + ":" + days + '"');
-  if (i < 0) return "";
-  var s = h.lastIndexOf("<td", i);
-  return h.slice(s, h.indexOf("</td>", i) + 5);
-}
-// ข้อความ 3 ช่องของรายการ (1 สัปดาห์ · 1 เดือน · 3 เดือน) · ไม่มีช่อง = null
-function haoICellTexts(h, id) {
-  return HAO_HZ.map(function (d) { var c = haoICellIn(h, id, d); return c ? plain(c).trim() : null; });
-}
-function haoIPctCls(cell) { var m = /class="(dj-hao-ipct[^"]*)"/.exec(cell); return m ? m[1] : null; }
-function haoLineIn(item, cls) {
-  var m = new RegExp('<p class="' + cls + '">([\\s\\S]*?)</p>').exec(item);
-  return m ? plain(m[1]).trim() : null;
-}
-function haoVerdictIn(item) {
-  var m = /<p class="dj-hao-verdict" data-tone="([a-z]+)">([\s\S]*?)<\/p>/.exec(item);
-  return m ? { tone: m[1], text: plain(m[2]).trim() } : null;
-}
-function haoILabelIn(item) { var m = /<th scope="row" class="dj-hao-ilabel">([^<]*)<\/th>/.exec(item); return m ? m[1] : null; }
-// เงินในประโยคสรุปของทุกรายการ ตามลำดับที่แสดง → ["−฿200", …]
-function haoIAmts(h) {
-  var re = /<span class="dj-hao-iamt[^"]*">([^<]*)<\/span>/g, m, out = [];
-  while ((m = re.exec(h)) !== null) out.push(m[1]);
-  return out;
-}
-function haoMoreIn(h) {
-  var m = /<button type="button" class="dj-btn dj-hao-more gc-btn gc-btn-ghost" data-dj-hao-more="1"[^>]*>([^<]*)<\/button>/.exec(h);
-  return m ? m[1] : null;
-}
-
-section("home-action items in the outcome card (dj-7 items)", function () {
-  var S = P._state;
-  var ORDER = [HAO.BUY_UNANS, HAO.BUY_NOBASE, HAO.SELL_USD, HAO.SELL_THB];
-  var GROUP = { done: "followed", skipped: "missed", unanswered: "missed" };
-  S.openEntries = {};
-  doc.activeElement = null;
-  S.haoShowAll = false;
-  JOURNAL = haoJournal();
-  function entryOf(id) { return (S.doc ? S.doc.entries : []).filter(function (x) { return x && x.id === id; })[0] || null; }
-  function setOcs(o) { S.outcomesById = {}; Object.keys(o).forEach(function (k) { S.outcomesById[k] = o[k]; }); }
-  function verdictOf(id) { return haoVerdictIn(haoItemIn(haoCard(), id)); }
-  function cleanup() { privacyLocked = false; doc.activeElement = null; S.haoShowAll = false; S.outcomesLoading = false; JOURNAL = freshJournal(); }
-  var many = [];
-  return freshLogPage().then(function () {
-    setOcs(haoOutcomes());
-    P.render();
-    var card = haoCard();
-    var ids = haoItemIds(card);
-    var rowIds = haoSums(S.doc.entries, S.outcomesById, { allTime: true })[0].rows.map(function (r) { return r.id; });
-
-    // 1) ชุดรายการ = rows ของ summary(allTime) · ใหม่→เก่า · ไม่มีตัวที่ถูกลบ · อยู่ใต้ตารางสรุป
-    t("items: 4 live entries newest first, deleted one absent",
-      ids.join() === ORDER.join() && rowIds.join() === ORDER.join() && card.indexOf(HAO.DELETED) < 0 &&
-      /<h3 class="dj-hao-ititle">รายตัว \(ใหม่สุดก่อน\)<\/h3>/.test(card) && /<ol class="dj-hao-items">/.test(card) &&
-      card.indexOf('<ol class="dj-hao-items">') > card.indexOf('<table class="dj-table dj-hao-table">') &&
-      ORDER.every(function (id) { return card.indexOf('<li class="dj-hao-item" data-dj-hao-item="' + id + '">') >= 0; }) &&
-      haoMoreIn(card) === null && !/data-dj-hao-more/.test(card), [ids, rowIds]);
-
-    // 2) บรรทัด 1 (กล่องบอกอะไร) + บรรทัด 2 (คุณทำอะไรจริง — actionKindOf)
-    var LINES = {};
-    LINES[HAO.BUY_UNANS] = ["2026-10-19 · NVDA · กฎ 3 ย่อ ≥20% · ระบบบอก: ซื้อ (ย่อถึง 20% จาก high 1 ปี)", "คุณ: ไม่ได้ตอบ (ไม่ทำอะไร)"];
-    LINES[HAO.BUY_NOBASE] = ["2026-10-16 · NVDA · กฎ 1 EMA12/26 · ระบบบอก: ซื้อ (EMA12 ตัดขึ้น EMA26)", "คุณ: ทำแล้ว (ซื้อ)"];
-    LINES[HAO.SELL_USD] = ["2026-10-15 · NVDA · กฎ 1 EMA12/26 · ระบบบอก: ขาย (EMA12 ตัดลง EMA26)", "คุณ: ไม่ทำ (ถือต่อ)"];
-    LINES[HAO.SELL_THB] = ["2026-10-14 · PTT.BK · กฎ 2 SMA200 · ระบบบอก: ขาย (หลุด SMA200 ยืนยัน)", "คุณ: ทำแล้ว (ขาย)"];
-    var lineOff = ORDER.map(function (id) {
-      var it = haoItemIn(card, id);
-      return [id, haoLineIn(it, "dj-hao-isig"), haoLineIn(it, "dj-hao-iyou")];
-    }).filter(function (x) { return x[1] !== LINES[x[0]][0] || x[2] !== LINES[x[0]][1]; });
-    t("item line 1 + line 2 text per entry (rule label · ระบบบอก · คุณ: … (สิ่งที่ทำจริง))", ids.length === 4 && lineOff.length === 0, lineOff);
-
-    // 3) ช่อง = fmtPct(HA.impactPct(entry, pct), 1) · ยังไม่ครบ = รอผล · ป้ายแถว ได้/เสีย (ทำแล้ว) · ถ้าทำจะได้ (ไม่ทำ/ไม่ได้ตอบ)
-    var CELLS = {}, LABEL = {};
-    CELLS[HAO.SELL_THB] = ["+4.0%", "+10.0%", "+12.0%"];
-    CELLS[HAO.SELL_USD] = ["−5.0%", "−2.0%", "รอผล"];
-    CELLS[HAO.BUY_NOBASE] = ["+3.0%", "+6.0%", "รอผล"];
-    CELLS[HAO.BUY_UNANS] = ["−1.0%", "รอผล", "รอผล"];
-    LABEL[HAO.SELL_THB] = "ได้/เสีย";
-    LABEL[HAO.SELL_USD] = "ถ้าทำจะได้";
-    LABEL[HAO.BUY_NOBASE] = "ได้/เสีย";
-    LABEL[HAO.BUY_UNANS] = "ถ้าทำจะได้";
-    var cellOff = [];
-    ORDER.forEach(function (id) {
-      var e = entryOf(id), got = haoICellTexts(card, id);
-      var want = HAO_HZ.map(function (d) {
-        var hz = S.outcomesById[id].horizons[String(d)];
-        return hz.status === "scored" ? pct1(HA.impactPct(e, hz.pct)) : "รอผล";
-      });
-      var lab = haoILabelIn(haoItemIn(card, id));
-      if (got.join("|") !== want.join("|") || want.join("|") !== CELLS[id].join("|") || lab !== LABEL[id]) cellOff.push([id, got, want, lab]);
-    });
-    t("item cells = fmtPct(HA.impactPct(entry, pct), 1) per horizon · รอผล for pending",
-      cellOff.length === 0 && (card.match(/data-dj-hao-icell="/g) || []).length === 12 &&
-      haoIPctCls(haoICellIn(card, HAO.SELL_THB, 90)) === "dj-hao-ipct dj-up" && haoIPctCls(haoICellIn(card, HAO.SELL_USD, 7)) === "dj-hao-ipct dj-down" &&
-      /<span class="dj-hao-wait">รอผล<\/span>/.test(haoICellIn(card, HAO.BUY_UNANS, 30)), cellOff);
-
-    // 4) ต้องตรงกัน: ค่าเฉลี่ยของรายการที่มีผลในแต่ละกลุ่ม/ช่วง = ช่องในตารางสรุปเดียวกัน (คิดในเทสต์ด้วย HA.impactPct)
-    var meanOff = [];
-    HAO_HZ.forEach(function (d) {
-      HAO_GROUPS.forEach(function (g) {
-        var vals = [];
-        ids.forEach(function (id) {
-          var e = entryOf(id), hz = S.outcomesById[id].horizons[String(d)];
-          if (GROUP[e.ha.response] !== g || hz.status !== "scored") return;
-          var ip = HA.impactPct(e, hz.pct);
-          if (plain(haoICellIn(card, id, d)).trim() !== pct1(ip)) meanOff.push(["item", id, d]);
-          vals.push(ip);
-        });
-        var c = haoCell(g, d);
-        if (vals.length) {
-          var mean = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
-          if (haoPct(c) !== pct1(mean) || haoN(c) !== vals.length + " รายการ") meanOff.push([g, d, pct1(mean), haoPct(c), haoN(c)]);
-        } else if (!haoWait(c)) meanOff.push([g, d, "want รอผล", c]);
-      });
-    });
-    t("per group and horizon, the mean of the items' impacts equals the summary table cell", meanOff.length === 0, meanOff);
-
-    // 5) ประโยคสรุป: ช่วงยาวสุดที่มีผล · ทรงตัว ±2% · ราคาขยับจริง · เงินเมื่อมีฐาน
-    var V = {};
-    V[HAO.SELL_THB] = ["up", "ทำแล้วได้ +12.0% ใน 3 เดือน (ราคาลง 12.0%) · ≈ +฿6,000"];
-    V[HAO.SELL_USD] = ["flat", "ราคาแทบไม่ขยับ (±2%) ใน 1 เดือน — ทำหรือไม่ทำผลใกล้กัน (ราคาขึ้น 2.0%) · ≈ −$40.00"];
-    V[HAO.BUY_NOBASE] = ["up", "ทำแล้วได้ +6.0% ใน 1 เดือน (ราคาขึ้น 6.0%)"];
-    V[HAO.BUY_UNANS] = ["flat", "ราคาแทบไม่ขยับ (±2%) ใน 1 สัปดาห์ — ทำหรือไม่ทำผลใกล้กัน (ราคาลง 1.0%) · ≈ −฿200"];
-    var vOff = ORDER.map(function (id) { return [id, haoVerdictIn(haoItemIn(card, id))]; })
-      .filter(function (x) { return !x[1] || x[1].tone !== V[x[0]][0] || x[1].text !== V[x[0]][1]; });
-    t("verdict sentences match the 4 expected strings above (tone up/flat/up/flat)",
-      vOff.length === 0 && /<span class="dj-hao-iamt dj-up">\+฿6,000<\/span>/.test(haoItemIn(card, HAO.SELL_THB)) &&
-      /<span class="dj-hao-iamt dj-down">−\$40\.00<\/span>/.test(haoItemIn(card, HAO.SELL_USD)) &&
-      haoIAmts(haoItemIn(card, HAO.BUY_NOBASE)).length === 0 &&
-      !LEAK.test(card) && !ADVISORY_TH.test(card) && !ADVISORY_EN.test(card), vOff);
-
-    // 6) คำของแต่ละกรณี (แทนผลวัดในเทสต์) · ช่วงที่ใช้ = ยาวสุดที่มีผล (90 > 30 > 7)
-    S.outcomesById[HAO.SELL_USD] = haoOc(5, -9, null); P.render(); var miss = verdictOf(HAO.SELL_USD);
-    S.outcomesById[HAO.SELL_USD] = haoOc(5, 8, null); P.render(); var good = verdictOf(HAO.SELL_USD);
-    S.outcomesById[HAO.BUY_NOBASE] = haoOc(3, -5, null); P.render(); var loss = verdictOf(HAO.BUY_NOBASE);
-    S.outcomesById[HAO.BUY_UNANS] = haoOc(5, null, null); P.render(); var uMiss = verdictOf(HAO.BUY_UNANS);
-    S.outcomesById[HAO.BUY_UNANS] = haoOc(-6, null, null); P.render(); var uGood = verdictOf(HAO.BUY_UNANS);
-    S.outcomesById[HAO.SELL_THB] = haoOc(-10, 3, null); P.render(); var mid = verdictOf(HAO.SELL_THB);
-    S.outcomesById[HAO.BUY_NOBASE] = haoOc(3, 1234.5, null); P.render();
-    var big = verdictOf(HAO.BUY_NOBASE), bigCell = plain(haoICellIn(haoCard(), HAO.BUY_NOBASE, 30)).trim();
-    setOcs(haoOutcomes());
-    P.render();
-    // fix wave 6 (ruling): ตัวเลขในวงเล็บราคาขยับใช้รูปแบบเดียวกับช่องและ % ในประโยค (fmtPct — ไม่มีคอมมาหลักพัน)
-    var bigM = big ? /^ทำแล้วได้ \+([\d.,]+)% ใน 1 เดือน \(ราคาขึ้น ([\d.,]+)%\)$/.exec(big.text) : null;
-    t("…a move ≥ 1000%: the cell, the sentence's % and the price-move bracket all show the same digits '1234.5' (fix wave 6 ruling)",
-      !!big && big.tone === "up" && bigCell === "+1234.5%" && !!bigM && bigM[1] === "1234.5" && bigM[2] === "1234.5" &&
-      big.text.indexOf(",") < 0 && !LEAK.test(big.text), [big, bigCell]);
-    t("miss / good / loss wording: skipped sell pct −9 at 30 → 'ไม่ทำแล้วพลาด: ถ้าทำจะได้ +9.0% ใน 1 เดือน (ราคาลง 9.0%)' · skipped sell pct +8 → 'ไม่ทำแล้วดี: ถ้าทำจะเสีย −8.0% …' · done buy pct −5 → 'ทำแล้วเสีย −5.0% …' · unanswered uses 'ไม่ได้ตอบแล้ว…'",
-      !!miss && miss.tone === "down" && miss.text === "ไม่ทำแล้วพลาด: ถ้าทำจะได้ +9.0% ใน 1 เดือน (ราคาลง 9.0%) · ≈ +$180.00" &&
-      !!good && good.tone === "up" && good.text === "ไม่ทำแล้วดี: ถ้าทำจะเสีย −8.0% ใน 1 เดือน (ราคาขึ้น 8.0%) · ≈ −$160.00" &&
-      !!loss && loss.tone === "down" && loss.text === "ทำแล้วเสีย −5.0% ใน 1 เดือน (ราคาลง 5.0%)" &&
-      !!uMiss && uMiss.tone === "down" && uMiss.text === "ไม่ได้ตอบแล้วพลาด: ถ้าทำจะได้ +5.0% ใน 1 สัปดาห์ (ราคาขึ้น 5.0%) · ≈ +฿1,000" &&
-      !!uGood && uGood.tone === "up" && uGood.text === "ไม่ได้ตอบแล้วดี: ถ้าทำจะเสีย −6.0% ใน 1 สัปดาห์ (ราคาลง 6.0%) · ≈ −฿1,200",
-      [miss, good, loss, uMiss, uGood]);
-    t("…the sentence uses the longest scored horizon (7 scored +10% but 30 scored −3% → the 1-month sentence)",
-      !!mid && mid.tone === "down" && mid.text === "ทำแล้วเสีย −3.0% ใน 1 เดือน (ราคาขึ้น 3.0%) · ≈ −฿1,500", mid);
-
-    // 7) ขอบเกณฑ์ทรงตัว: ผลต่อพอร์ต +2.0 / −2.0 พอดี = ทรงตัว · 2.1 = ไม่ทรงตัว · ราคาไม่ขยับเลย = (ราคาไม่ขยับ)
-    S.outcomesById[HAO.SELL_THB] = haoOc(-4, -10, -2);
-    S.outcomesById[HAO.BUY_NOBASE] = haoOc(3, -2, null);
-    P.render();
-    var b1 = verdictOf(HAO.SELL_THB), b2 = verdictOf(HAO.BUY_NOBASE), b1c = haoIPctCls(haoICellIn(haoCard(), HAO.SELL_THB, 90));
-    S.outcomesById[HAO.SELL_THB] = haoOc(-4, -10, -2.1);
-    S.outcomesById[HAO.BUY_NOBASE] = haoOc(3, 0, null);
-    P.render();
-    var b3 = verdictOf(HAO.SELL_THB), b4 = verdictOf(HAO.BUY_NOBASE), b4cell = haoICellIn(haoCard(), HAO.BUY_NOBASE, 30);
-    setOcs(haoOutcomes());
-    P.render();
-    t("boundary: impact exactly +2.0 / −2.0 → flat sentence (Review Focus 2)",
-      !!b1 && b1.tone === "flat" && b1.text === "ราคาแทบไม่ขยับ (±2%) ใน 3 เดือน — ทำหรือไม่ทำผลใกล้กัน (ราคาลง 2.0%) · ≈ +฿1,000" &&
-      !!b2 && b2.tone === "flat" && b2.text === "ราคาแทบไม่ขยับ (±2%) ใน 1 เดือน — ทำหรือไม่ทำผลใกล้กัน (ราคาลง 2.0%)" &&
-      b1c === "dj-hao-ipct dj-up" &&
-      !!b3 && b3.tone === "up" && b3.text === "ทำแล้วได้ +2.1% ใน 3 เดือน (ราคาลง 2.1%) · ≈ +฿1,050" &&
-      !!b4 && b4.tone === "flat" && b4.text === "ราคาแทบไม่ขยับ (±2%) ใน 1 เดือน — ทำหรือไม่ทำผลใกล้กัน (ราคาไม่ขยับ)" &&
-      plain(b4cell).trim() === "0.0%" && haoIPctCls(b4cell) === "dj-hao-ipct", [b1, b2, b1c, b3, b4, b4cell]);
-
-    // 8) ไม่มีผล: ดึงราคาไม่สำเร็จ · กำลังดึง · ยังไม่ครบ · ครบแล้วแต่ไม่มีราคา (no-data ไม่ใช่ "ยังไม่ครบ")
-    S.priceErrBySymbol["PTT.BK"] = "HTTP 500";
-    P.render();
-    var keptV = verdictOf(HAO.SELL_THB);
-    delete S.outcomesById[HAO.SELL_THB];
-    P.render();
-    var errItem = haoItemIn(haoCard(), HAO.SELL_THB), errV = haoVerdictIn(errItem), errCells = haoICellTexts(haoCard(), HAO.SELL_THB);
-    delete S.priceErrBySymbol["PTT.BK"];
-    S.outcomesLoading = true;
-    P.render();
-    var ldItem = haoItemIn(haoCard(), HAO.SELL_THB), ldV = haoVerdictIn(ldItem), ldCells = haoICellTexts(haoCard(), HAO.SELL_THB);
-    S.outcomesLoading = false;
-    P.render();
-    // fix wave: ไม่มีผลเลย · ไม่ได้กำลังดึง · ไม่มี error → ยังไม่รู้ผล (สัญญาณเก่าก็ได้ — ห้ามเดาว่า "ยังไม่ครบ")
-    var noItem = haoItemIn(haoCard(), HAO.SELL_THB), noV = haoVerdictIn(noItem), noCells = haoICellTexts(haoCard(), HAO.SELL_THB);
-    S.outcomesById[HAO.SELL_THB] = haoOc(null, null, null);
-    P.render();
-    var pdV = verdictOf(HAO.SELL_THB), pdCells = haoICellTexts(haoCard(), HAO.SELL_THB);
-    S.outcomesById[HAO.SELL_THB] = { horizons: { "7": { status: "no-data", pct: null }, "30": { status: "pending", pct: null }, "90": { status: "pending", pct: null } } };
-    P.render();
-    var ndItem = haoItemIn(haoCard(), HAO.SELL_THB), ndV = haoVerdictIn(ndItem), ndCells = haoICellTexts(haoCard(), HAO.SELL_THB);
-    setOcs(haoOutcomes());
-    P.render();
-    t("no outcome + price error for the symbol → 'ดึงราคาไม่สำเร็จ — ยังไม่รู้ผล', cells '—', no NaN/undefined (Review Focus 1)",
-      !!keptV && keptV.text === "ทำแล้วได้ +12.0% ใน 3 เดือน (ราคาลง 12.0%) · ≈ +฿6,000" &&
-      !!errV && errV.tone === "bad" && errV.text === "ดึงราคาไม่สำเร็จ — ยังไม่รู้ผล" && errCells.join("|") === "—|—|—" &&
-      !LEAK.test(errItem) && haoIAmts(errItem).length === 0, [keptV, errV, errCells]);
-    t("…no outcome while fetching → 'กำลังดึงราคา…' (wait) · every horizon pending → 'ยังไม่ครบ 1 สัปดาห์ — รอผล' (wait) with รอผล cells",
-      !!ldV && ldV.tone === "wait" && ldV.text === "กำลังดึงราคา…" && ldCells.join("|") === "—|—|—" && !LEAK.test(ldItem) &&
-      !!pdV && pdV.tone === "wait" && pdV.text === "ยังไม่ครบ 1 สัปดาห์ — รอผล" && pdCells.join("|") === "รอผล|รอผล|รอผล", [ldV, ldCells, pdV, pdCells]);
-    t("…no outcome object, not fetching, no price error → 'ยังไม่รู้ผล — ยังไม่ได้ดึงราคา' (wait) · never 'ยังไม่ครบ' (fix wave 3)",
-      !!noV && noV.tone === "wait" && noV.text === "ยังไม่รู้ผล — ยังไม่ได้ดึงราคา" && noCells.join("|") === "—|—|—" &&
-      noItem.indexOf("ยังไม่ครบ") < 0 && !LEAK.test(noItem), [noV, noCells]);
-    t("…a due horizon with no price (no-data) is not called 'ยังไม่ครบ' → 'ไม่มีราคาที่ใช้คิดผล — ยังไม่รู้ผล' (bad) and '—' (fix wave 4)",
-      !!ndV && ndV.tone === "bad" && ndV.text === "ไม่มีราคาที่ใช้คิดผล — ยังไม่รู้ผล" && ndCells.join("|") === "—|รอผล|รอผล" &&
-      !LEAK.test(ndItem), [ndV, ndCells]);
-
-    // 9) ล็อก Privacy: เงินในทุกรายการ = XXX (THB และ USD) ไม่ลงสี · ไม่มีเงินใน title/aria-label · % ยังลงสีตามเครื่องหมาย
-    var ul = haoCard();
-    privacyLocked = true;
-    P.render();
-    var lk = haoCard();
-    privacyLocked = false;
-    P.render();
-    function iPctClasses(h) {
-      var out = [];
-      ORDER.forEach(function (id) { HAO_HZ.forEach(function (d) { out.push(haoIPctCls(haoICellIn(h, id, d))); }); });
-      return out;
-    }
-    var amUl = haoIAmts(ul), amLk = haoIAmts(lk);
-    var lkV = haoVerdictIn(haoItemIn(lk, HAO.SELL_THB));
-    t("locked: every item amount is XXX (THB and USD), no money in title/aria-label, % still coloured (Review Focus 4)",
-      amUl.join("|") === "−฿200|−$40.00|+฿6,000" && amLk.length === 3 && amLk.every(function (x) { return x === "XXX"; }) &&
-      lk.indexOf("฿") < 0 && !/\$\s?[\d,]/.test(lk) && !/(title|aria-label)="[^"]*([฿$\d]|XXX|USD|THB)/.test(lk) &&
-      !/class="dj-hao-iamt[^"]*dj-(up|down)/.test(lk) && /class="dj-hao-iamt dj-up"/.test(ul) &&
-      JSON.stringify(iPctClasses(lk)) === JSON.stringify(iPctClasses(ul)) && iPctClasses(lk).indexOf("dj-hao-ipct dj-up") >= 0 &&
-      iPctClasses(lk).indexOf("dj-hao-ipct dj-down") >= 0 &&
-      !!lkV && lkV.tone === "up" && lkV.text === "ทำแล้วได้ +12.0% ใน 3 เดือน (ราคาลง 12.0%) · ≈ XXX", [amUl, amLk, lkV]);
-    // fix wave 1: XXX ต้องไม่รับสีเขียว/แดงของประโยค — span ล็อกอยู่ไม่มีคลาสสี และกฎฐาน .dj-hao-iamt ตั้งสีกลางเอง (แบบ .dj-hao-amt)
-    var iamtCss = readPub("decision-journal.css").replace(/\/\*[\s\S]*?\*\//g, "");
-    var lockedSpans = lk.match(/<span class="dj-hao-iamt[^"]*">XXX<\/span>/g) || [];
-    t("…locked 'XXX' is neutral: the span has no dj-up/dj-down and the base .dj-hao-iamt rule sets color: var(--mc-text) (fix wave 1)",
-      lockedSpans.length === 3 && lockedSpans.every(function (s) { return s === '<span class="dj-hao-iamt">XXX</span>'; }) &&
-      /(^|\})\s*\.dj-hao-iamt\s*\{[^}]*\bcolor:\s*var\(--mc-text\)/.test(iamtCss) &&
-      /\.dj-hao-iamt\.dj-up\s*\{[^}]*color:\s*var\(--dj-green-i\)/.test(iamtCss) && /\.dj-hao-iamt\.dj-down\s*\{[^}]*color:\s*var\(--dj-rose-i\)/.test(iamtCss),
-      [lockedSpans, (/\.dj-hao-iamt\s*\{[^}]*\}/.exec(iamtCss) || [])[0]]);
-
-    // 10) ไม่รู้ฝั่ง (ha.side หาย) — เตรียมเอกสารใหม่
-    var noSide = haoEntry({ symbol: "NVDA", rule: 1, side: "sell", date: "2026-10-15", kind: "cross-down", response: "skipped", positionValue: 2000, currency: "USD" });
-    delete noSide.ha.side;
-    var withPx = haoEntry({ symbol: "PTT.BK", rule: 2, side: "sell", date: "2026-10-14", kind: "break", response: "done", positionValue: 50000, currency: "THB" });
-    withPx.ha.execPrice = 1234.5;
-    withPx.ha.kind = "zzz";
-    // ข้อมูลเก่า/เสีย: คำตอบที่ไม่รู้จัก + กฎที่ไม่มีชื่อ (ไม่ใช่ 1/2/3)
-    var oddResp = haoEntry({ symbol: "NVDA", rule: 3, side: "buy", date: "2026-10-19", kind: "dip", response: "done", amount: 20000 });
-    oddResp.ha.response = "maybe";
-    oddResp.ha.rule = 9;
-    JOURNAL = journalWith([noSide, withPx, oddResp]);
-    return freshLogPage();
-  }).then(function () {
-    setOcs(haoOutcomes());
-    S.outcomesById[HAO.BUY_UNANS] = haoOc(5, null, null);
-    P.render();
-    var card = haoCard();
-    var odd = haoItemIn(card, HAO.BUY_UNANS), oddV = haoVerdictIn(odd);
-    t("…unknown answer → 'คุณ: ไม่รู้คำตอบ (stored action)' · label ผลต่อพอร์ต (in neither table group · fix wave 5) · neutral 'ถ้าทำตามกฎจะได้ …' (flat) · unnamed rule → 'กฎ <n>'",
-      haoLineIn(odd, "dj-hao-isig") === "2026-10-19 · NVDA · กฎ 9 · ระบบบอก: ซื้อ (ย่อถึง 20% จาก high 1 ปี)" &&
-      haoLineIn(odd, "dj-hao-iyou") === "คุณ: ไม่รู้คำตอบ (ซื้อ)" && haoILabelIn(odd) === "ผลต่อพอร์ต" &&
-      !!oddV && oddV.tone === "flat" && oddV.text === "ถ้าทำตามกฎจะได้ +5.0% ใน 1 สัปดาห์ (ราคาขึ้น 5.0%) · ≈ +฿1,000" &&
-      haoICellTexts(card, HAO.BUY_UNANS).join("|") === "+5.0%|รอผล|รอผล" && !LEAK.test(odd),
-      [haoLineIn(odd, "dj-hao-isig"), haoLineIn(odd, "dj-hao-iyou"), haoILabelIn(odd), oddV]);
-    var item = haoItemIn(card, HAO.SELL_USD), v = haoVerdictIn(item), cells = haoICellTexts(card, HAO.SELL_USD);
-    t("ha.side missing → cells '—' and 'ไม่รู้ฝั่งของสัญญาณ — คิดผลไม่ได้' (Review Focus 5)",
-      !!item && cells.join("|") === "—|—|—" && !!v && v.tone === "bad" && v.text === "ไม่รู้ฝั่งของสัญญาณ — คิดผลไม่ได้" &&
-      haoLineIn(item, "dj-hao-isig") === "2026-10-15 · NVDA · กฎ 1 EMA12/26 · ระบบบอก: ไม่รู้ฝั่ง (EMA12 ตัดลง EMA26)" &&
-      !LEAK.test(item) && haoIAmts(item).length === 0, [cells, v, haoLineIn(item, "dj-hao-isig")]);
-    var px = haoItemIn(card, HAO.SELL_THB);
-    t("…done with execPrice → 'คุณ: ทำแล้ว (ขาย ที่ 1,234.50)' · unknown event kind → no brackets after ระบบบอก",
-      haoLineIn(px, "dj-hao-iyou") === "คุณ: ทำแล้ว (ขาย ที่ 1,234.50)" &&
-      haoLineIn(px, "dj-hao-isig") === "2026-10-14 · PTT.BK · กฎ 2 SMA200 · ระบบบอก: ขาย" && !LEAK.test(px),
-      [haoLineIn(px, "dj-hao-iyou"), haoLineIn(px, "dj-hao-isig")]);
-
-    // 11) มากกว่า 10 รายการ: 10 แรก + ดูทั้งหมด (12) · กด → 12 + ย่อ · วาดบางส่วน (พิมพ์ในฟอร์ม) แล้วยังกางอยู่ · กดอีกที → 10
-    for (var i = 1; i <= 12; i++) {
-      many.push(haoEntry({ symbol: "NVDA", rule: 1, side: "buy", date: "2026-10-" + (i < 10 ? "0" + i : String(i)), kind: "cross-up", response: "done" }));
-    }
-    JOURNAL = journalWith(many);
-    return freshLogPage();
-  }).then(function () {
-    var card = haoCard(), ids = haoItemIds(card);
-    var want = [];
-    for (var i = 12; i >= 1; i--) want.push("ha_NVDA_1_buy_2026-10-" + (i < 10 ? "0" + i : String(i)));
-    var putsBefore = puts.length, fetchBefore = fetchCalls.length;
-    var outEl = doc.getElementById("djHaOut");
-    outEl.innerHTML = "";
-    var c1 = clickAttr("data-dj-hao-more", "1");
-    var opened = outEl.innerHTML, showAll1 = S.haoShowAll;
-    P.render();
-    var full = haoCard();
-    // fix wave 2: วาดบางส่วน (พิมพ์ในฟอร์ม) ต้องผูกปุ่มของการ์ดใหม่จริง — ลบ handler เดิมก่อน และให้ querySelectorAll ของทุก element
-    //   หาเฉพาะใน innerHTML ของตัวเอง (ปกติ fake DOM สแกนทั้ง root จึงได้ปุ่มเดิมกลับมาจากการผูกส่วนอื่น = ปุ่มตายก็ยังผ่าน)
-    var MARK = "<!--hao-items-typing-->";
-    doc.activeElement = doc.getElementById("djEvent");
-    els.djRoot.innerHTML = html() + MARK;
-    outEl.innerHTML = "<!--hao-items-stale-->";
-    var savedQsa = {};
-    Object.keys(els).forEach(function (k) {
-      if (k === "djRoot") return;
-      savedQsa[k] = els[k].querySelectorAll;
-      els[k].querySelectorAll = (function (el) {
-        return function (sel) {
-          var m = /^\[([a-z-]+)\]$/.exec(sel);
-          if (!m) return [];
-          var re = new RegExp(m[1] + '="([^"]*)"', "g"), mm, out = [], seen = {};
-          while ((mm = re.exec(String(el.innerHTML))) !== null) {
-            if (seen[mm[1]]) continue;
-            seen[mm[1]] = 1;
-            var n = mkEl("button");
-            n.attributes[m[1]] = mm[1];
-            n.addEventListener = (function (a, v) { return function (ev, fn) { handlers[a + "|" + v + "|" + ev] = fn; }; })(m[1], mm[1]);
-            nodes[m[1] + "|" + mm[1]] = n;
-            out.push(n);
-          }
-          return out;
-        };
-      })(els[k]);
-    });
-    delete handlers["data-dj-hao-more|1|click"];
-    var around, partial, rewired, c2, closed, showAll2, rootKept;
-    try {
-      P.render();   // renderAroundForm
-      around = outEl.innerHTML;
-      partial = html().indexOf(MARK) >= 0;
-      rewired = typeof handlers["data-dj-hao-more|1|click"] === "function";
-      c2 = clickAttr("data-dj-hao-more", "1");   // ปุ่มที่ผูกจากการวาดบางส่วน → ย่อ
-      closed = outEl.innerHTML;
-      showAll2 = S.haoShowAll;
-      rootKept = html().indexOf(MARK) >= 0;       // การกดวาดแค่การ์ด ไม่วาดทั้งหน้า
-    } finally {
-      Object.keys(savedQsa).forEach(function (k) { els[k].querySelectorAll = savedQsa[k]; });
-      doc.activeElement = null;
-    }
-    P.render();
-    var fullClosed = haoCard();
-    t(">10 items: shows 10 + 'ดูทั้งหมด (12)' · click → 12 items + 'ย่อ' · survives renderAroundForm · ≤10 → no button (Review Focus 3)",
-      ids.join() === want.slice(0, 10).join() && haoMoreIn(card) === "ดูทั้งหมด (12)" && /data-dj-hao-more="1" aria-expanded="false"/.test(card) &&
-      c1 && showAll1 === true && haoItemIds(opened).join() === want.join() && haoMoreIn(opened) === "ย่อ" &&
-      /data-dj-hao-more="1" aria-expanded="true"/.test(opened) &&
-      haoItemIds(full).join() === want.join() && haoMoreIn(full) === "ย่อ" &&
-      partial && haoItemIds(around).join() === want.join() && haoMoreIn(around) === "ย่อ" &&
-      haoItemIds(fullClosed).length === 10 && haoMoreIn(fullClosed) === "ดูทั้งหมด (12)" &&
-      puts.length === putsBefore && fetchCalls.length === fetchBefore,
-      [ids.length, haoMoreIn(card), c1, showAll1, haoItemIds(opened).length, haoItemIds(around).length, partial, haoItemIds(fullClosed).length,
-        puts.length - putsBefore, fetchCalls.length - fetchBefore]);
-    t("…after a partial render (handler deleted first, element-scoped lookup) the card's button is wired again and the click collapses it (fix wave 2)",
-      rewired === true && c2 === true && showAll2 === false && haoItemIds(closed).join() === want.slice(0, 10).join() &&
-      haoMoreIn(closed) === "ดูทั้งหมด (12)" && /data-dj-hao-more="1" aria-expanded="false"/.test(closed) && rootKept === true,
-      [rewired, c2, showAll2, closed ? haoItemIds(closed).length : null, rootKept]);
-    JOURNAL = journalWith(many.slice(2));
-    return freshLogPage();
-  }).then(function () {
-    var card = haoCard();
-    t("…exactly 10 items → all 10 shown and no button", haoItemIds(card).length === 10 && haoMoreIn(card) === null && !/data-dj-hao-more/.test(card),
-      [haoItemIds(card).length, haoMoreIn(card)]);
-
-    // 12) CSS: คลาสใหม่มีกฎ · สีผ่าน var() เท่านั้น · ประโยคลงสีตาม data-tone · จอ ≤600px มีกฎของตารางเล็กและปุ่ม
-    JOURNAL = haoJournal();
-    return freshLogPage();
-  }).then(function () {
-    setOcs(haoOutcomes());
-    P.render();
-    var css = readPub("decision-journal.css").replace(/\/\*[\s\S]*?\*\//g, "");
-    var need = ["dj-hao-ititle", "dj-hao-items", "dj-hao-item", "dj-hao-isig", "dj-hao-iyou", "dj-hao-itable", "dj-hao-ilabel", "dj-hao-icell",
-      "dj-hao-ipct", "dj-hao-verdict", "dj-hao-iamt", "dj-hao-more"];
-    var noRule = need.filter(function (c) { return !new RegExp("\\." + c + "(?![\\w-])").test(css); });
-    var usedNoRule = [];
-    (haoCard().match(/dj-hao-[a-z-]+/g) || []).forEach(function (c) { if (!new RegExp("\\." + c + "(?![\\w-])").test(css) && usedNoRule.indexOf(c) < 0) usedNoRule.push(c); });
-    var tonesOff = ["up", "down", "flat", "wait", "bad"].filter(function (tn) {
-      return !new RegExp('\\.dj-hao-verdict\\[data-tone="' + tn + '"\\][^{]*\\{[^}]*color:\\s*var\\(--(dj|mc)-').test(css);
-    });
-    var bodies = [];
-    css.replace(/([^{}]+)\{([^{}]*)\}/g, function (all, sel, body) { if (/\.dj-hao-(i|verdict|more)/.test(sel)) bodies.push(body); return all; });
-    var badColour = [];
-    bodies.forEach(function (b) {
-      b.split(";").forEach(function (d) {
-        d = d.trim();
-        if (!/^(color|background(-color)?|border(-[a-z]+)*|box-shadow|outline)\s*:/.test(d)) return;
-        if (/#[0-9a-fA-F]{3,8}\b|\b(rgba?|hsla?|oklch|oklab|lab|lch)\(|gradient/.test(d) || (/^(color|background)/.test(d) && !/var\(--(dj|mc)-/.test(d))) badColour.push(d);
-      });
-    });
-    var mob = mediaBlock(css, "@media (max-width: 600px)");
-    t("CSS: dj-hao-item* classes exist, colours only via var(), ≤600px rules for the item table",
-      noRule.length === 0 && usedNoRule.length === 0 && tonesOff.length === 0 && bodies.length >= 8 && badColour.length === 0 &&
-      /\.dj-hao-itable[^{]*\{/.test(mob) && /\.dj-hao-more[^{]*\{/.test(mob) && !/font-family/.test(bodies.join(";")) &&
-      es5ok("decision-journal-page.js"), [noRule, usedNoRule, tonesOff, bodies.length, badColour, mob.length]);
-    cleanup();
-    return freshLogPage();
-  }).then(null, function (e) { cleanup(); throw e; });
-});
-
-// ============================================================
-// dj-7 final fix wave — คำค้นของ entry จากกล่อง Action รวมคำตอบ (ทำแล้ว · ไม่ทำ · ไม่ได้ตอบ)
-//   เดิมค้น "ไม่ทำ" เจอแค่ฝั่งซื้อที่ไม่ทำ (ผ่าน "ไม่ทำอะไร") แต่ไม่เจอฝั่งขายที่ไม่ทำ (แสดงเป็น "ถือต่อ")
-// ============================================================
-section("home-action search finds the answer text (dj-7 final fix)", function () {
-  var S = P._state;
-  var DONE_ID = "ha_NVDA_2_sell_2026-10-21";
-  S.openEntries = {};
-  doc.activeElement = null;
-  JOURNAL = journalWith([haEntryOf("skipped", null), haSellOn("2026-10-21", "done", 95), haBuyOf("skipped")]);
-  return freshLogPage().then(function () {
-    var all = sortedIds();
-    typeSearch("ไม่ทำ");
-    var q1 = sortedIds();
-    typeSearch("ทำแล้ว");
-    var q2 = sortedIds();
-    typeSearch("");
-    t("fixture: e_fix1 + skipped sell + done sell + skipped buy", all.join() === [DONE_ID, HA_ID, HA_BUY_ID, "e_fix1"].sort().join(), all);
-    t("search 'ไม่ทำ' finds both a skipped buy and a skipped sell, and not a done entry", q1.join() === [HA_ID, HA_BUY_ID].sort().join(), q1);
-    t("…search 'ทำแล้ว' finds only the done entry (the answer text is searchable)", q2.join() === DONE_ID, q2);
-    JOURNAL = freshJournal();
-    return freshLogPage();
-  }, function (e) { JOURNAL = freshJournal(); throw e; });
+  }, function (e) { win.BigCache.set = realSet; echoPut = false; failSdt = null; journalGetBodies = []; JOURNAL = freshJournal(); restoreFetch(); throw e; });
 });
 
 section("System Daily Trading fills on the journal (sdt round seven)", function () {
@@ -4408,6 +3736,10 @@ section("System Daily Trading fills on the journal (sdt round seven)", function 
     var r = tradeRow("t_sdt1"), r1 = tradeRow("t_fix1");
     t("an sdt fill is listed with the other trades, a System Trading chip beside its symbol", /dj-sdt-chip" data-hue="blue">System Trading</.test(r), r);
     t("…its edit and delete become one link to System Daily Trading's trades card", /href="\/system-daily-trading#sdtTrades"[^>]*>แก้ที่หน้า System Daily Trading</.test(r) && !/data-dj-trade-edit="t_sdt1"/.test(r) && !/data-dj-trade-del="t_sdt1"/.test(r), r);
+    // 2026-12-18: ชิปนี้เคยยืมสไตล์ .dj-ha-chip ของกล่อง Action — กล่องถูกเอาออก ชิปจึงต้องมีกฎ CSS ของตัวเอง
+    var cssNoComments = readPub("decision-journal.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    t("the System Trading chip has its own CSS rule (hue tokens) and no longer borrows the old box's class",
+      /\.dj-sdt-chip\s*\{[^}]*var\(--dj-i\)/.test(cssNoComments) && /class="dj-sdt-chip" data-hue="blue">System Trading</.test(r), r);
     t("…a trade typed on the journal keeps its own edit and delete, and no chip", /data-dj-trade-edit="t_fix1"/.test(r1) && /data-dj-trade-del="t_fix1"/.test(r1) && r1.indexOf("dj-sdt-chip") < 0);
     t("…fifo counts it as before: NVDA open 8 (10 − 4 + 2)", qtyCell(openRow("NVDA")) === "8", qtyCell(openRow("NVDA")));
     t("…no money in a title or aria-label", !/(title|aria-label)="[^"]*[฿$]\s?[\d,]/.test(html()));
@@ -4426,6 +3758,133 @@ section("System Daily Trading fills on the journal (sdt round seven)", function 
     JOURNAL = freshJournal();
     return freshLogPage();
   }, function (e) { JOURNAL = freshJournal(); throw e; });
+});
+
+// ============================================================
+// Model 7C แทนกฎ 3 ข้อ (2026-12-18 · สเปก docs/superpowers/specs/2026-12-18-model7c-only-design.md §3)
+//   ฟอร์ม "ดูว่ากฎบอกอะไร" ถาม Model 7C · ไม่มีช่อง ศึกษามาดี · รายชื่อ = ค่าตั้งของเครื่องนี้หรือสำเนาบนเซิร์ฟเวอร์ (ใหม่กว่าชนะ)
+// ============================================================
+function m7cDefaultList() {
+  var ST = win.SystemTradingStore;
+  return ST.watchlistOf(ST.cleanConfig(null)).map(function (w) { return { ticker: w.ticker, grade: w.grade }; });
+}
+function sdtCopy(tickers, gradeOf, savedAt) {
+  return { v: 1, config: { savedAt: savedAt, grades: [{ name: "A", cap: 15, min: 10, max: 15 }, { name: "B", cap: 8, min: 7, max: 10 }, { name: "C", cap: 5, min: 3, max: 6 }],
+    gradeOf: gradeOf, tickers: tickers, holdings: [], weights: {}, source: "pm" } };
+}
+section("Model 7C form check (2026-12-18)", function () {
+  var S = P._state;
+  P.render();
+  t("no ศึกษามาดี checkbox on the form", !/djConviction/.test(html()) && !/ศึกษามาดี/.test(html()));
+  t("step 5 says it asks Model 7C", /Model 7C/.test(sec("djNew")));
+  t("the short form of the rules is on the form", /ตามกฎ Model 7C: ซื้อเมื่อเหนือ SMA200 \+ EMA12 เหนือ EMA26 \+ ROC 63 วันเป็นบวก/.test(sec("djNew")));
+  fillForm({ symbol: "nvda", date: "2026-10-24", event: "m7c-buy", direction: "up", horizon: "30", action: "buy" });
+  return P._previewRules().then(function () {
+    var n = sec("djNew");
+    t("the list was read from the server (GET ?doc=sdt) — none there, no own settings → the 19 defaults",
+      sdtGets > 0 && S.m7c && S.m7c.status === "ok" && S.m7c.source === "default" && S.m7c.watchlist.length === 19, S.m7c && S.m7c.source);
+    t("preview shows the three Model 7C conditions", /เหนือ SMA200/.test(n) && /EMA12 เหนือ EMA26/.test(n) && /ROC 63 วัน/.test(n));
+    t("preview shows state ENTRY and grade C (NVDA)", /ENTRY/.test(n) && /เกรด C/.test(n));
+    t("buy on entry → ตามกฎ (green)", /class="dj-pill is-good">ตามกฎ</.test(n));
+    t("no old rule names in the panel", !/กฎ 1|กฎ 2|กฎ 3|ย่อจากจุดสูงสุด|สนับสนุน ซื้อ/.test(n));
+    return P._save();
+  }).then(function (ok) {
+    var e = (lastPut() ? lastPut().entries : []).filter(function (x) { return x.context && x.context.event === "m7c-buy"; })[0];
+    t("saved", ok === true && !!e);
+    if (!e) return;
+    var direct = E.judge7C(BARS.NVDA, { date: "2026-10-24", nowBangkok: "2026-10-25T12:00", symbol: "NVDA", watchlist: m7cDefaultList() });
+    delete direct.ok; delete direct.blocked;
+    direct.staleSource = false;
+    t("rules = judge7C on the same bars, minus ok/blocked, plus staleSource", JSON.stringify(e.rules) === JSON.stringify(direct) &&
+      e.rules.model === "m7c" && e.rules.state === "entry" && e.rules.grade === "C", [e.rules, direct]);
+    t("verdict = verdict7C(buy, frozen rules) → per-rule · model m7c",
+      JSON.stringify(e.verdict) === JSON.stringify(E.verdict7C("buy", e.rules)) && e.verdict.compliance === "per-rule" && e.verdict.model === "m7c");
+    t("the entry has no conviction key", !Object.prototype.hasOwnProperty.call(e.action, "conviction"), e.action);
+    fillForm({ symbol: "nvda", date: "2026-10-24", event: "m7c-sell", direction: "down", horizon: "7", action: "sell" });
+    return P._previewRules();
+  }).then(function () {
+    var n = sec("djNew");
+    t("sell on an uptrend → แหกกฎ · ยังเป็นขาขึ้น", /class="dj-pill is-bad">แหกกฎ</.test(n) && /ยังเป็นขาขึ้น/.test(n));
+    fillForm({ symbol: "PTT.BK", date: "2026-10-24", event: "m7c-out", direction: "up", horizon: "30", action: "buy" });
+    return P._previewRules();
+  }).then(function () {
+    var n = sec("djNew");
+    t("a stock outside the list → ไม่อยู่ในรายชื่อ Model 7C · pill นอกรายชื่อ", /ไม่อยู่ในรายชื่อ Model 7C/.test(n) && /dj-pill is-muted">นอกรายชื่อ</.test(n));
+    return P._save();
+  }).then(function () {
+    var e = lastPut().entries.filter(function (x) { return x.context && x.context.event === "m7c-out"; })[0];
+    t("…saved as outside (not counted)", !!e && e.rules.state === "outside" && e.verdict.compliance === "outside", e && e.verdict);
+    // the list cannot be read and this browser has no settings of its own → unknown: the entry is still written, unjudged
+    failSdt = 500;
+    return P._m7cLoad();
+  }).then(function () {
+    t("server copy unreadable + no own settings → list unknown", S.m7c.status === "unknown" && S.m7c.watchlist === null, S.m7c);
+    fillForm({ symbol: "nvda", date: "2026-10-24", event: "m7c-unknown", direction: "up", horizon: "30", action: "buy" });
+    return P._previewRules();
+  }).then(function () {
+    t("panel warns the list could not be read", /class="dj-warn">อ่านรายชื่อ Model 7C ไม่ได้/.test(sec("djNew")));
+    t("…the warning says it will be judged once the list can be read (final review I1: it is, on a later load)",
+      /class="dj-warn">[^<]*จะตัดสินให้เมื่ออ่านรายชื่อได้/.test(sec("djNew")) && !/คำตัดสินจะเป็น “ตัดสินไม่ได้”/.test(sec("djNew")), sec("djNew").match(/class="dj-warn">[^<]*/g));
+    return P._save();
+  }).then(function (ok) {
+    var e = lastPut().entries.filter(function (x) { return x.context && x.context.event === "m7c-unknown"; })[0];
+    t("…the entry saves as unjudged · verdict unknown", ok === true && !!e && e.rules.state === "unjudged" && e.rules.reason === "list-unknown" &&
+      e.verdict.compliance === "unknown", e && [e.rules.state, e.verdict.compliance]);
+    // 2026-12-18 (two sets of settings — the user: "หน้าเวบ แสดง 3 สัญญาณ แต่หน้า mobile แสดง 2 สัญญาณ"): this browser's own
+    // list and the server copy's differ → neither is assumed ("newer" can be the stale one: settings saved before round
+    // eight are stamped 1) — the list is unknown until the user picks a set at System Daily Trading: nothing is frozen
+    failSdt = null;
+    SDT_COPY = sdtCopy(["NVDA", "AMD"], { NVDA: "C", AMD: "B" }, 1000);
+    store.sdtConfig_v2 = JSON.stringify({ tickers: ["AMD"], gradeOf: { AMD: "B" }, grades: [{ name: "B", cap: 8 }], savedAt: 2000 });
+    return P._m7cLoad();
+  }).then(function () {
+    t("own list ≠ the server copy's (own newer) → list unknown (split) · it says to pick at System Daily Trading",
+      S.m7c.status === "unknown" && S.m7c.split === true && S.m7c.watchlist === null && /System Daily Trading/.test(S.m7c.error), S.m7c);
+    SDT_COPY = sdtCopy(["NVDA"], { NVDA: "A" }, 3000);
+    return P._m7cLoad();
+  }).then(function () {
+    t("…and the same when the copy is the newer one", S.m7c.status === "unknown" && S.m7c.split === true, S.m7c);
+    fillForm({ symbol: "nvda", date: "2026-10-24", event: "m7c-split", direction: "up", horizon: "30", action: "buy" });
+    return P._previewRules();
+  }).then(function () {
+    var n = sec("djNew");
+    t("…the form says which: this browser's settings differ from the copy · pick at System Daily Trading · it will be judged then",
+      /class="dj-warn">[^<]*ค่าตั้งของเครื่องนี้ไม่ตรงกับชุดบนเซิร์ฟเวอร์[^<]*เลือกชุดที่หน้า System Daily Trading/.test(n) && !/class="dj-warn">อ่านรายชื่อ Model 7C ไม่ได้/.test(n),
+      [(n.match(/class="dj-warn">[^<]*/g) || []), S.preview && S.preview.status, S.preview && S.preview.m7cSplit, S.m7c]);
+    // the same list on both sides — other settings (holdings · source) may differ: the Journal reads only the list → ok
+    SDT_COPY = sdtCopy(["AMD"], { AMD: "B" }, 1000);
+    SDT_COPY.config.grades = [{ name: "B", cap: 8 }];
+    store.sdtConfig_v2 = JSON.stringify({ tickers: ["AMD"], gradeOf: { AMD: "B" }, grades: [{ name: "B", cap: 8 }], holdings: ["AMD"], source: "manual", savedAt: 2000 });
+    return P._m7cLoad();
+  }).then(function () {
+    t("own and the copy hold the same list (other settings differ) → ok, that list", S.m7c.status === "ok" && !S.m7c.split &&
+      S.m7c.watchlist.map(function (w) { return w.ticker + ":" + w.grade; }).join() === "AMD:B", S.m7c);
+    store.sdtConfig_v2 = JSON.stringify({ tickers: ["AMD"], gradeOf: { AMD: "B" }, grades: [{ name: "B", cap: 8 }] });   // legacy: no savedAt → 1
+    SDT_COPY = null;
+    return P._m7cLoad();
+  }).then(function () {
+    t("no server copy + own settings (legacy, no savedAt) → own", S.m7c.source === "own" && S.m7c.watchlist[0].ticker === "AMD");
+    delete store.sdtConfig_v2;
+    delete store.sdtRemoteConfig_v1;
+    return P._m7cLoad();
+  }).then(function () {
+    t("back to defaults for the sections after this one", S.m7c.source === "default");
+  });
+});
+
+// Model 7C (2026-12-18 · แผน Task 6): กฎ 3 ข้อเดิมหายจากทุกหน้า — ผู้ใช้: "ต่อไปใช้ model7c เท่านั้น"
+//   รวมคอมเมนต์ในเอนจิน · "ย่อ ≥" ตรวจเฉพาะ ≥20 (ของกฎ 3 เดิม) — intelligence-engine.js นับ "ย่อ ≥5%" เป็นเรื่องอื่น
+section("Copy: the old three rules are gone from every page (Model 7C 2026-12-18)", function () {
+  var OLD = [/กฎ [123](?![0-9])/, /ย่อ ≥ ?20/, /EMA12\/26 · SMA200/, /ศึกษามาดี/, /กฎ 3 ข้อ/];
+  var hits = [];
+  fs.readdirSync(PUB).filter(function (f) { return /\.(html|js)$/.test(f); }).forEach(function (f) {
+    var s = readPub(f);
+    OLD.forEach(function (re) { var m = re.exec(s); if (m) hits.push(f + " · " + m[0] + " · …" + s.slice(Math.max(0, m.index - 30), m.index + 30).replace(/\s+/g, " ") + "…"); });
+  });
+  t("no กฎ 1/2/3 · ย่อ ≥20 · EMA12/26 · SMA200 · ศึกษามาดี · กฎ 3 ข้อ in public/*.html|js", hits.length === 0, hits);
+  var sdt = readPub("system-daily-trading.html");
+  t("System Daily Trading loads the same journal engine tag as the journal (20261218-dj-11)",
+    /\/decision-journal-engine\.js\?v=20261218-dj-11"/.test(sdt) && /\/decision-journal-engine\.js\?v=20261218-dj-11"/.test(DJ_HTML));
 });
 
 // ==== งานถัดไปต่อ section ใหม่เหนือบรรทัดนี้ ====

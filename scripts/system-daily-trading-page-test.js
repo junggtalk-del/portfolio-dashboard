@@ -959,7 +959,7 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   L.doc.rootEl = root;
   t("before the page runs there is no #sdtConfig / #sdtHoldings / #sdtResults (the page must put them there itself)", root.querySelector("#sdtConfig") === null && root.querySelector("#sdtHoldings") === null && root.querySelector("#sdtResults") === null);
   await L.P.load(root);
-  t("first load mounts the alert banner (round six), the config bar, the holdings card, the results, the real-trades card and its form slot (round seven) (in that order) and the rules — once", root.mounts === 1 && same(root.boxes.map(function (b) { return b.id; }), ["sdtAlert", "sdtConfig", "sdtHoldings", "sdtResults", "sdtTrades", "sdtTrForm"]) && /<details class="[^"]*sdt-rules/.test(root.innerHTML), [root.mounts, root.boxes.map(function (b) { return b.id; })]);
+  t("first load mounts the alert banner (round six), the two-sets warning slot (2026-12-18), the config bar, the holdings card, the results, the real-trades card and its form slot (round seven) (in that order) and the rules — once", root.mounts === 1 && same(root.boxes.map(function (b) { return b.id; }), ["sdtAlert", "sdtSync", "sdtConfig", "sdtHoldings", "sdtResults", "sdtTrades", "sdtTrForm"]) && /<details class="[^"]*sdt-rules/.test(root.innerHTML), [root.mounts, root.boxes.map(function (b) { return b.id; })]);
   t("19 requests, one per ticker, to /api/ohlc with 420 days (≥ 250 trading days)", L.calls.length === 19 && ALL.every(function (tk) { return L.calls.indexOf("/api/ohlc?symbol=" + tk + "&days=420") >= 0; }), L.calls.slice(0, 3));
   t("…and, the holdings being typed by hand, AI Portfolio Manager is not asked anything", L.pmCalls.length === 0 && /data-src="manual" aria-pressed="true"/.test(holdingsOf(root)) && root.querySelector("#sdtHoldings").draws === 1, L.pmCalls);
   var res = resultsOf(root);
@@ -2177,7 +2177,7 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   NT.doc.rootEl = rn;
   await NT.P.load(rn);
   t("without the trades scripts the page still works: its four slots, the table, no บันทึกว่าทำแล้ว, no journal request",
-    same(rn.boxes.map(function (b) { return b.id; }), ["sdtAlert", "sdtConfig", "sdtHoldings", "sdtResults"]) && /<table/.test(resultsOf(rn)) && resultsOf(rn).indexOf("sdt-sig-log") < 0 && NT.jr.gets === 0);
+    same(rn.boxes.map(function (b) { return b.id; }), ["sdtAlert", "sdtSync", "sdtConfig", "sdtHoldings", "sdtResults"]) && /<table/.test(resultsOf(rn)) && resultsOf(rn).indexOf("sdt-sig-log") < 0 && NT.jr.gets === 0);
 
   console.log("== round seven: what the independent review found ==");
   function typeFill(r, tk, qty, price, thb, note) {
@@ -2330,8 +2330,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("vercel.json: /system-daily-trading → /system-daily-trading.html, before the SPA catch-all (which stays last)",
     (vj.rewrites || []).some(function (r) { return r.source === "/system-daily-trading" && r.destination === "/system-daily-trading.html"; }) && rw.indexOf("/system-daily-trading") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-4));
   var htmls = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); });
-  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42)"/.test(read(f)); });
-  t("every page loads the new menu (no nav-39 / nav-40 / nav-41 / nav-42 left)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261217-nav-43") >= 0; }), old);
+  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43)"/.test(read(f)); });
+  t("every page loads the new menu (no nav-39 / nav-40 / nav-41 / nav-42 / nav-43 left)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261218-nav-44") >= 0; }), old);
   var css = read("system-daily-trading.css");
   // is there a rule that names exactly this selector (alone or in a list) and whose declarations match?
   function ruleWith(sheet, sel, re) {
@@ -2435,6 +2435,100 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   var put8b = R8.sd.puts[R8.sd.puts.length - 1];
   t("…then one copy goes out with the new setting and a newer savedAt", R8.sd.puts.length === gradesBefore + 1 && put8b.config.source === "pm" && put8b.config.savedAt > put8.config.savedAt,
     { puts: R8.sd.puts.length, src: put8b && put8b.config.source });
+
+  // ---- 2026-12-18 · the user: "หน้าเวบ แสดง 3 สัญญาณ แต่หน้า mobile แสดง 2 สัญญาณ" — this browser's settings watch CRWD,
+  // the copy /signals scans with does not, and it is not older: the full page judged with one set, the phone with the
+  // other, and nothing said so. The page now names the difference and the user picks — nothing picks a side by itself.
+  console.log("== 2026-12-18: two sets of settings ==");
+  var DEF19 = R8.S.DEFAULT_TICKERS.slice(), COPY_AT = Date.parse("2026-12-14T07:05:00.000Z");
+  function copyDoc(over) {
+    return { v: 1, updatedAt: "2026-12-14T07:05:00.000Z",
+      config: Object.assign({ savedAt: COPY_AT, grades: DEF_GRADES, gradeOf: {}, tickers: DEF19, holdings: [], weights: {}, source: "manual" }, over || {}) };
+  }
+  // settings saved before round eight (no savedAt → 1) with CRWD added · the copy (no CRWD) from another browser
+  var MINE_CRWD = { source: "manual", capitalThb: 10000, tickers: DEF19.concat(["CRWD"]) };
+  function syncOf(root) { var b = root.querySelector("#sdtSync"); return b ? b.innerHTML : null; }
+  function twoSets(over) {
+    var X = page(Object.assign({ series: function (tk) { return tk === "CRWD" ? up(1) : demoSeries(tk); }, storedV2: MINE_CRWD, sdtCopy: copyDoc() }, over || {})), r = new Root();
+    return X.P.open(r).then(function () { return settle(5); }).then(function () { return { X: X, r: r }; });
+  }
+  var TS = await twoSets(), tsh = syncOf(TS.r);
+  t("two sets: a slot for the warning is mounted between the alert banner and the config bar",
+    same(TS.r.boxes.map(function (b) { return b.id; }).slice(0, 3), ["sdtAlert", "sdtSync", "sdtConfig"]), TS.r.boxes.map(function (b) { return b.id; }));
+  t("…the copy is not overwritten (GET only) — and the page says so: a warning card naming the phone page and the ticker only this page watches",
+    TS.X.sd.puts.length === 0 && /<section class="gc-card gc-warning sdt-card sdt-sync"/.test(tsh || "") &&
+      text(tsh || "").indexOf("หน้า /signals (มือถือ) ใช้ค่าตั้งคนละชุดกับหน้านี้") >= 0 && /หน้านี้มี <b>CRWD<\/b> · ชุดนั้นไม่มี/.test(tsh || ""), { puts: TS.X.sd.puts.length, html: (tsh || "").slice(0, 600) });
+  t("…it names when the other set was saved, and offers both ways out: ใช้ชุดของหน้านี้กับทุกเครื่อง · ใช้ชุดนั้นแทน, with a status line for the outcome",
+    /14 ธ\.ค\./.test(text(tsh || "")) && TS.r.querySelectorAll(".sdt-sync-push").length === 1 && TS.r.querySelectorAll(".sdt-sync-push")[0].textContent === "ใช้ชุดของหน้านี้กับทุกเครื่อง" &&
+      TS.r.querySelectorAll(".sdt-sync-adopt").length === 1 && TS.r.querySelectorAll(".sdt-sync-adopt")[0].textContent === "ใช้ชุดนั้นแทน" && /role="status"/.test(tsh || ""), tsh);
+  t("…no ฿ in a title or an aria-label of the card", !/(title|aria-label)="[^"]*฿/.test(tsh || ""));
+  // ใช้ชุดของหน้านี้กับทุกเครื่อง → this browser's set goes up, stamped newer than the copy, and is kept with that stamp
+  var pushBtn = TS.r.querySelectorAll(".sdt-sync-push")[0];
+  pushBtn.fire("click");
+  var tsBusy = syncOf(TS.r);
+  t("…pressing ใช้ชุดของหน้านี้กับทุกเครื่อง: both buttons are disabled while it runs", count(tsBusy, /<button[^>]*sdt-sync-(push|adopt)[^>]*disabled/g) === 2, tsBusy);
+  await settle(5);
+  var tsPut = TS.X.sd.puts[0], tsOwn = JSON.parse(TS.X.store.sdtConfig_v2), tsDone = syncOf(TS.r);
+  t("…one PUT of ?doc=sdt carrying this page's 20 tickers (CRWD included), stamped after the copy, with no capital in it",
+    TS.X.sd.puts.length === 1 && tsPut.config.tickers.length === 20 && tsPut.config.tickers.indexOf("CRWD") === 19 && tsPut.config.savedAt > COPY_AT && JSON.stringify(tsPut).indexOf("capitalThb") < 0,
+    { puts: TS.X.sd.puts.length, put: tsPut });
+  t("…this browser keeps the same stamp (the next publish finds the two the same) — and its capital",
+    tsOwn.savedAt === tsPut.config.savedAt && tsOwn.capitalThb === 10000 && tsOwn.tickers.length === 20, tsOwn);
+  t("…the warning gives way to a quiet line saying it is done — no buttons left",
+    /sdt-sync-done/.test(tsDone) && /<section class="gc-card gc-neutral sdt-card sdt-sync sdt-sync-done"/.test(tsDone) && /role="status"/.test(tsDone) &&
+      text(tsDone).indexOf("หน้า /signals จะใช้ชุดนี้") >= 0 && tsDone.indexOf("sdt-sync-push") < 0 && tsDone.indexOf("sdt-sync-adopt") < 0, tsDone);
+  var tsAgain = await TS.X.S.publishConfig();
+  t("…and the next publish finds the server holding these settings (\"same\")", tsAgain === "same", tsAgain);
+  // ใช้ชุดนั้นแทน → the copy becomes this browser's settings; the page is redrawn with them
+  var TA = await twoSets();
+  TA.r.querySelectorAll(".sdt-sync-adopt")[0].fire("click");
+  await settle(5);
+  var taCfg = TA.X.P.loadConfig(), taDone = syncOf(TA.r);
+  t("ใช้ชุดนั้นแทน: nothing is sent · this browser now watches the copy's 19 (no CRWD) and keeps its own capital",
+    TA.X.sd.puts.length === 0 && taCfg.tickers.length === 19 && taCfg.tickers.indexOf("CRWD") < 0 && taCfg.capitalThb === 10000, { puts: TA.X.sd.puts.length, cfg: taCfg });
+  t("…the page is redrawn with them (the config card watches 19 again — CRWD left only as the add field's example) and the card says it is done",
+    /หุ้นที่ติดตาม <b>19<\/b> ตัว/.test(configOf(TA.r)) && configOf(TA.r).replace('placeholder="เช่น CRWD"', "").indexOf("CRWD") < 0 && /sdt-sync-done/.test(taDone) && text(taDone).indexOf("ใช้ค่าตั้งชุดเดียวกับหน้า /signals แล้ว") >= 0 && taDone.indexOf("sdt-sync-adopt") < 0, taDone);
+  var taAgain = await TA.X.S.publishConfig();
+  t("…and the next publish finds the two the same", taAgain === "same", taAgain);
+  // the two the same → no card at all
+  var TN = await twoSets({ sdtCopy: copyDoc({ tickers: DEF19.concat(["CRWD"]) }) });
+  t("two sets: the copy holds the same settings → no warning (an empty slot), nothing sent", syncOf(TN.r) === "" && TN.X.sd.puts.length === 0, { html: syncOf(TN.r), puts: TN.X.sd.puts.length });
+  // the copy cannot be read → no warning: nothing is known to differ
+  var TF = await twoSets({ sdtFail: { get: 401 } });
+  t("two sets: the copy cannot be read (401) → no warning", syncOf(TF.r) === "", syncOf(TF.r));
+  // only the copy watches a ticker · or the tickers are the same and something else differs
+  var TO = await twoSets({ storedV2: { source: "manual", capitalThb: 10000, tickers: DEF19.slice(0, 18) } });
+  t("two sets: a ticker only the copy watches is named the other way round (ชุดนั้นมี … · หน้านี้ไม่มี)",
+    new RegExp("ชุดนั้นมี <b>" + DEF19[18] + "</b> · หน้านี้ไม่มี").test(syncOf(TO.r) || ""), syncOf(TO.r));
+  var TG = await twoSets({ storedV2: { source: "manual", capitalThb: 10000, holdings: [DEF19[0]], weights: {} } });
+  var tgh = syncOf(TG.r) || "";
+  t("two sets: the same tickers, another setting differs → the card says the list is the same but other settings differ",
+    /gc-warning/.test(tgh) && text(tgh).indexOf("รายชื่อหุ้นตรงกัน แต่ค่าอื่นต่างกัน") >= 0 && tgh.indexOf("หน้านี้มี <b>") < 0, tgh);
+  // a send that fails changes nothing and says so; the buttons come back
+  var TP = await twoSets({ sdtFail: { put: 500 } });
+  var tpBefore = TP.X.store.sdtConfig_v2;
+  TP.r.querySelectorAll(".sdt-sync-push")[0].fire("click");
+  await settle(5);
+  var tph = syncOf(TP.r);
+  t("ใช้ชุดของหน้านี้กับทุกเครื่อง that fails (500): this browser's settings are untouched, the warning stays with its buttons, the status line says it failed",
+    TP.X.store.sdtConfig_v2 === tpBefore && /gc-warning/.test(tph) && count(tph, /<button[^>]*sdt-sync-(push|adopt)[^>]*disabled/g) === 0 && TP.r.querySelectorAll(".sdt-sync-push").length === 1 &&
+      text(tph).indexOf("ส่งไม่สำเร็จ") >= 0, tph);
+  // a copy that cannot be read when ใช้ชุดนั้นแทน is pressed changes nothing either
+  var TR2 = await twoSets();
+  TR2.X.sd.fail.get = 401;
+  TR2.r.querySelectorAll(".sdt-sync-adopt")[0].fire("click");
+  await settle(5);
+  var tr2h = syncOf(TR2.r);
+  t("ใช้ชุดนั้นแทน while the copy cannot be read (401): CRWD is still watched here, the warning stays, the status line says why",
+    TR2.X.P.loadConfig().tickers.indexOf("CRWD") === 19 && /gc-warning/.test(tr2h) && /role="status"[^>]*>[^<]*\S/.test(tr2h) && text(tr2h).indexOf("อ่านค่าตั้งบนเซิร์ฟเวอร์ไม่ได้") >= 0, tr2h);
+  // a save on this page makes its settings the newest: they go up as before, and the warning goes — the two are the same now
+  var TV = await twoSets();
+  TV.X.P.saveConfig(Object.assign(TV.X.P.loadConfig(), { source: "pm" }));
+  await settle(1700);
+  t("two sets: a setting changed on this page → its settings are the newest, go up as before, and the warning goes",
+    TV.X.sd.puts.length === 1 && TV.X.sd.puts[0].config.tickers.indexOf("CRWD") === 19 && syncOf(TV.r) === "", { puts: TV.X.sd.puts.length, html: syncOf(TV.r) });
+  t("stylesheet (2026-12-18): the two-sets card's buttons sit in a wrapping row and are ≥ 36px",
+    ruleWith(css, ".sdt-sync-acts", /flex-wrap:\s*wrap/) && ruleWith(css, ".sdt-sync-btn", /min-height:\s*36px/));
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(function (e) { console.log("  FAIL  test threw — " + (e && e.stack || e)); process.exit(1); });

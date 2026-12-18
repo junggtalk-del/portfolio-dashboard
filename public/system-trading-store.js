@@ -182,6 +182,10 @@
   function saveConfig(cfg) {
     var before = loadConfig();
     cfg.savedAt = settingsText(before) === settingsText(cfg) ? msOf(before.savedAt) : Date.now();
+    writeOwn(cfg);
+  }
+  // this browser's settings, written as they are (savedAt included)
+  function writeOwn(cfg) {
     var out = { capitalThb: cfg.capitalThb, grades: cfg.grades, gradeOf: cfg.gradeOf, holdings: cfg.holdings, weights: cfg.weights, source: cfg.source, savedAt: cfg.savedAt };
     if (Array.isArray(cfg.tickers) && !sameList(cfg.tickers, defaultTickers())) out.tickers = cfg.tickers;
     try { root.localStorage.setItem(KEYS.config, JSON.stringify(out)); }
@@ -419,7 +423,7 @@
     try { p = fetch(SDT_DOC_URL, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ data: doc }) }); } catch (e) { p = Promise.reject(e); }
     return Promise.resolve(p).then(function (r) { if (!r || !r.ok) throw new Error(failText(r, null)); return true; });
   }
-  // → "sent" · "same" (the server holds these settings already) · "older" (the server's copy is as new or newer — another
+  // → "sent" · "same" (the server holds these settings already) · "older" (the settings differ and the copy is as new or newer — another
   // computer's, or this one's from before round eight against a copy that exists) · "error" (nothing sent) · "unsaved"
   // (nothing asked: this browser never saved settings of its own — Model 7C's defaults, or the computer's copy kept on the
   // phone — so it has nothing to send: the phone opening the full page must not put the defaults on the server, where the
@@ -431,25 +435,99 @@
     if (!ownConfigRaw() || !(mine.savedAt > 0)) return Promise.resolve("unsaved");
     if (pubBusy) return pubBusy;
     pubBusy = getCopy().then(function (remote) {
+      lastSeen = remote ? remote.config : null;
       if (remote) {
+        // the same settings first (2026-12-18): 'older' then always means the two sets DIFFER — the page names that
+        if (settingsText(remote.config) === settingsText(mine)) return "same";
         var theirs = typeof remote.config.savedAt === "number" && isFinite(remote.config.savedAt) ? remote.config.savedAt : 0;
         if (!(mine.savedAt > theirs)) return "older";
-        if (settingsText(remote.config) === settingsText(mine)) return "same";
       }
       return putCopy({ v: 1, updatedAt: new Date(Date.now()).toISOString(), config: mine }).then(function () { return "sent"; });
     }).then(null, function () { return "error"; }).then(function (res) { pubBusy = null; return res; });
     return pubBusy;
   }
   // after a save: wait PUBLISH_WAIT, then publish the settings as they are then (a publish still running is waited for —
-  // joining it would send the settings from before this save)
+  // joining it would send the settings from before this save) · done(result), when given, hears what that publish
+  // answered (2026-12-18: the full page shows or clears its "two sets of settings" card)
   var pubTimer = null;
-  function schedulePublish() {
+  function schedulePublish(done) {
     if (!root || typeof root.setTimeout !== "function") return;
     if (pubTimer && typeof root.clearTimeout === "function") root.clearTimeout(pubTimer);
     pubTimer = root.setTimeout(function () {
       pubTimer = null;
-      Promise.resolve(pubBusy).then(null, function () { return null; }).then(function () { return publishConfig(); });
+      Promise.resolve(pubBusy).then(null, function () { return null; }).then(function () { return publishConfig(); })
+        .then(function (res) { if (typeof done === "function") done(res); });
     }, PUBLISH_WAIT);
+  }
+  // ---- two sets of settings (2026-12-18 · the user: "หน้าเวบ แสดง 3 สัญญาณ แต่หน้า mobile แสดง 2 สัญญาณ")
+  // Every browser keeps settings of its own and the newest wins the copy — so a browser whose settings are not newer
+  // (another browser's are: localhost writes the same row as the live site · or a tie at savedAt 1, both saved before
+  // round eight) gets 'older' for ever: its full page judged with its own (CRWD added) while /signals judged with the
+  // copy (no CRWD), and nothing said so. Nothing picks a side by itself — a test browser's settings must never replace
+  // the user's own unasked — the pages name the difference and the user picks (pushMine · adoptCopy).
+  var lastSeen;   // the copy's config as publishConfig / pushMine / adoptCopy last read it · null = none · undefined = not read
+  // this browser's own settings, cleaned (savedAt 1 when saved before round eight, as loadConfig) · null = it has none
+  function ownConfig() {
+    var raw = ownConfigRaw();
+    if (!raw) return null;
+    var cfg = cleanConfig(raw);
+    if (!own(raw, "savedAt")) cfg.savedAt = 1;
+    return cfg;
+  }
+  // the copy publishConfig last read, as copyOf writes it (savedAt included) · null = none read, or the server had none
+  function lastCopy() { return isObj(lastSeen) ? copyOf(cleanConfig(lastSeen)) : null; }
+  // how two sets differ → null when they hold the same settings (the capital and savedAt are not settings of the copy) ·
+  // else { savedAt (the copy's), onlyHere: tickers only cfg watches, onlyThere: tickers only the copy watches, other: true
+  // when anything else differs — a grade, the order, the grade / holding / weight of a ticker both watch, the source }
+  function conflictOf(cfg, remote) {
+    if (!isObj(remote)) return null;
+    var a = copyOf(cleanConfig(cfg)), b = copyOf(cleanConfig(remote)), savedAt = b.savedAt;
+    delete a.savedAt; delete b.savedAt;
+    if (JSON.stringify(a) === JSON.stringify(b)) return null;
+    function common(c, o) {
+      var tks = c.tickers.filter(function (tk) { return o.tickers.indexOf(tk) >= 0; }), gradeOf = {}, weights = {};
+      tks.forEach(function (tk) { if (own(c.gradeOf, tk)) gradeOf[tk] = c.gradeOf[tk]; if (own(c.weights, tk)) weights[tk] = c.weights[tk]; });
+      return JSON.stringify({ grades: c.grades, tickers: tks, gradeOf: gradeOf, holdings: c.holdings.filter(function (tk) { return tks.indexOf(tk) >= 0; }), weights: weights, source: c.source });
+    }
+    return { savedAt: savedAt, onlyHere: a.tickers.filter(function (tk) { return b.tickers.indexOf(tk) < 0; }),
+      onlyThere: b.tickers.filter(function (tk) { return a.tickers.indexOf(tk) < 0; }), other: common(a, b) !== common(b, a) };
+  }
+  // "use this page's settings on every device": the copy is read again and this browser's settings are sent stamped
+  // newer than it — max(now, the copy's savedAt + 1), so a slow clock still wins — then kept here with the same stamp
+  // (written only once the server took them). → "sent" · "error" (nothing sent, nothing changed). Waits for a publish
+  // that is running.
+  function pushMine(cfg) {
+    var run = Promise.resolve(pubBusy).then(null, function () { return null; }).then(function () { return getCopy(); }).then(function (remote) {
+      lastSeen = remote ? remote.config : null;
+      var theirs = remote ? msOf(remote.config.savedAt) : 0;
+      var next = cleanConfig(isObj(cfg) ? cfg : loadConfig());
+      next.savedAt = Math.max(Date.now(), theirs + 1);
+      var doc = { v: 1, updatedAt: new Date(Date.now()).toISOString(), config: copyOf(next) };
+      return putCopy(doc).then(function () {
+        writeOwn(next);
+        if (isObj(cfg)) cfg.savedAt = next.savedAt;
+        lastSeen = doc.config;
+        return "sent";
+      });
+    }).then(null, function () { return "error"; });
+    var tracked = run.then(function (res) { if (pubBusy === tracked) pubBusy = null; return res; });
+    pubBusy = tracked;
+    return tracked;
+  }
+  // "use the settings the phone uses here instead": the copy is read again and becomes this browser's settings, with the
+  // copy's savedAt (so the next publish finds them the same) · the capital in baht stays this browser's (it is never in
+  // the copy). → { ok: true, cfg } · { ok: false, error } (no copy, or it cannot be read: nothing changed). Never throws.
+  function adoptCopy(cfg) {
+    var capital = isObj(cfg) ? cfg.capitalThb : loadConfig().capitalThb;
+    return getCopy().then(function (remote) {
+      lastSeen = remote ? remote.config : null;
+      if (!remote) return { ok: false, error: "ยังไม่มีค่าตั้งบนเซิร์ฟเวอร์" };
+      var next = cleanConfig(remote.config);
+      next.capitalThb = typeof capital === "number" && isFinite(capital) && capital > 0 ? capital : null;
+      next.savedAt = msOf(remote.config.savedAt);
+      writeOwn(next);
+      return { ok: true, cfg: next };
+    }, function (err) { return { ok: false, error: (err && err.message) || BAD_ANSWER }; });
   }
   // the phone: read the copy → { state: "ok", config (cleaned), savedAt, at } · { state: "none" } (the kept one is dropped) ·
   // { state: "error", error } (the kept one stays). Kept apart from the phone's own settings (sdtConfig_v2).
@@ -639,6 +717,7 @@
     storedFx: storedFx, loadFx: loadFx, scanDue: scanDue, clearDue: clearDue, onRevalued: onRevalued,
     readAlerts: readAlerts, writeAlerts: writeAlerts, alertsInfo: alertsInfo,
     copyOf: copyOf, publishConfig: publishConfig, schedulePublish: schedulePublish, readRemoteConfig: readRemoteConfig, keptRemoteConfig: keptRemoteConfig,
+    ownConfig: ownConfig, lastCopy: lastCopy, conflictOf: conflictOf, pushMine: pushMine, adoptCopy: adoptCopy,
     latestFinal: latestFinal, needsScan: needsScan,
     backgroundScan: backgroundScan, setPageScan: setPageScan, onDataLoaded: onDataLoaded
   };

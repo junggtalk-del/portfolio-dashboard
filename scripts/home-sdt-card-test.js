@@ -126,12 +126,12 @@ A.mc.innerHTML = "<section>redrawn</section>";   // mission-control-page.js rend
 t("after a redraw of #mcRoot the card is gone…", !find(A.body, "hsRoot"));
 A.observe();
 t("…and the observer puts it back first", A.mc.firstChild && A.mc.firstChild.id === "hsRoot");
-var ha = new El("haRoot");
-A.mc.insertBefore(ha, A.mc.firstChild);   // home-action-page.js mounts its box as the first child
+var other = new El("otherRoot");
+A.mc.insertBefore(other, A.mc.firstChild);   // any other script mounting itself first
 A.observe();
-t("the action box mounting itself first → the card moves back above it", A.mc.children[0].id === "hsRoot" && A.mc.children[1].id === "haRoot", A.mc.children.map(function (c) { return c.id; }));
+t("anything mounting itself first → the card moves back above it", A.mc.children[0].id === "hsRoot" && A.mc.children[1].id === "otherRoot", A.mc.children.map(function (c) { return c.id; }));
 A.observe();
-t("…and stays put (one card, one box)", A.mc.children.length === 2);
+t("…and stays put (one card, one other)", A.mc.children.length === 2);
 
 // ---- redraws ----
 A.store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [alert({ ticker: "NVDA", kind: "BUY", grade: "C" })], from: NOW });
@@ -157,6 +157,13 @@ var home = read("home.html");
 var iT = home.indexOf("/technical-indicators.js?v="), iE = home.indexOf("/system-trading-engine.js?v="), iS = home.indexOf("/system-trading-store.js?v="), iC = home.indexOf("/home-sdt-card.js?v="), iN = home.indexOf("/app-navigation.js?v=");
 t("home.html loads the engine, the store and the card — after technical-indicators, before app-navigation", iT > 0 && iE > iT && iS > iE && iC > iS && iN > iC, { iT: iT, iE: iE, iS: iS, iC: iC, iN: iN });
 t("home.html links the card's stylesheet", /<link rel="stylesheet" href="\/home-sdt-card\.css\?v=[^"]+" \/>/.test(home));
+// Model 7C (2026-12-18): กล่อง "ต้องทำอะไรวันนี้" (กฎ 3 ข้อเดิม) ถูกยกเลิก — การ์ดนี้เป็นการแจ้งเตือนเดียวบน /home
+t("home.html no longer loads the old action box (home-action-*) nor the journal engine only it used",
+  home.indexOf("home-action-") < 0 && home.indexOf("decision-journal-engine.js") < 0 && home.indexOf("haRoot") < 0);
+t("the old box's files are deleted (engine · page · their tests)",
+  ["public/home-action-engine.js", "public/home-action-page.js", "scripts/home-action-engine-test.js", "scripts/home-action-test.js"].every(function (f) {
+    return !fs.existsSync(path.join(__dirname, "..", f)); }));
+t("the card's own comment no longer speaks of the old box", read("home-sdt-card.js").indexOf("home-action") < 0);
 var nav = read("app-navigation.js"), list = /const SDT_SCRIPTS = \[([\s\S]*?)\];/.exec(nav);
 function tagOf(src, file) { var m = new RegExp("/" + file.replace(/\./g, "\\.") + "\\?v=([^\"']+)").exec(src); return m ? m[1] : null; }
 t("the engine and store tags on /home are the ones the menu's lazy copy uses (SDT_SCRIPTS)", !!list &&

@@ -286,7 +286,7 @@ function boot(o) {
 
   console.log("== หน้าเว็บโหลด big-cache.js ==");
   var htmls = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); });
-  var CONSUMERS = ["data-snapshot.js", "wave3-engine.js", "home-action-page.js", "bitcoin-intelligence.js", "bitcoin-intelligence-page.js", "app-navigation.js"];
+  var CONSUMERS = ["data-snapshot.js", "wave3-engine.js", "bitcoin-intelligence.js", "bitcoin-intelligence-page.js", "app-navigation.js"];
   var bad = [];
   htmls.forEach(function (h) {
     var s = read(h);
@@ -340,11 +340,11 @@ function boot(o) {
     });
   });
   t("no public/*.js calls getItem/setItem/removeItem with a legacy key literal", leftovers.length === 0, leftovers);
-  var W3 = read("wave3-engine.js"), BIE = read("bitcoin-intelligence.js"), BIP = read("bitcoin-intelligence-page.js"), HAP = read("home-action-page.js");
+  var W3 = read("wave3-engine.js"), BIE = read("bitcoin-intelligence.js"), BIP = read("bitcoin-intelligence-page.js");
   t("wave3-engine.js no longer touches localStorage", !/localStorage/.test(W3.replace(/\/\/[^\n]*/g, "")));
   t("bitcoin-intelligence.js no longer touches localStorage", !/localStorage/.test(BIE.replace(/\/\/[^\n]*/g, "")));
   t("bitcoin-intelligence-page.js does not read the history from localStorage", !/localStorage[^\n]*btc_intelligence_history_v1/.test(BIP) && /BigCache/.test(BIP));
-  t("home-action-page.js does not read/write/remove the OHLC cache via localStorage", !/ls(Get|Set|Remove)\(CACHE_KEY/.test(HAP) && !/removeItem\(CACHE_KEY/.test(HAP) && /BigCache/.test(HAP));
+  t("the old /home action box (home-action-page.js · its OHLC cache consumer) is gone (Model 7C 2026-12-18)", !fs.existsSync(path.join(PUB, "home-action-page.js")));
 
   finish();
 })().catch(function (e) { fail++; console.error("  ✗ crashed: " + (e && e.stack || e)); finish(); });

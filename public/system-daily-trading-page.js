@@ -115,7 +115,9 @@
   // fx = the USD/THB rate the share counts use: { thb, date } · null = none could be had
   var state = { cfg: null, series: {}, failed: [], cached: false, loaded: false, loading: false, done: null, error: false, filter: "ALL", capitalInvalid: false,
     scannedAt: null, scanAt: null, restoring: false, opened: null, editorOpen: false, resetArmed: false,
-    pm: { state: "idle", view: null, at: null, error: null }, fx: null, lastRes: null };
+    pm: { state: "idle", view: null, at: null, error: null }, fx: null, lastRes: null, sync: null };
+  // sync (2026-12-18) = the "two sets of settings" card: null = nothing to say · { conflict (system-trading-store.js
+  //   conflictOf), busy: null | "push" | "adopt", msg } · { done: text } once the user picked a set
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function trim(s) { return String(s == null ? "" : s).replace(/^\s+|\s+$/g, ""); }
@@ -132,7 +134,8 @@
   var cleanConfig = S.cleanConfig, loadConfig = S.loadConfig, watchlistOf = S.watchlistOf, tickersIn = S.tickersIn;
   // round eight (2026-12-17): every save is followed — once the saves stop — by the copy the phone page /signals scans
   // with (system-trading-store.js publishConfig: no baht in it · a browser with older settings never overwrites it)
-  function saveConfig(cfg) { S.saveConfig(cfg); S.schedulePublish(); }
+  // — and what that publish answers shows or clears the "two sets of settings" card (2026-12-18)
+  function saveConfig(cfg) { S.saveConfig(cfg); S.schedulePublish(function (res) { if (pageRoot) onPublished(pageRoot, res); }); }
   var GradeOps = S.GradeOps, TickerOps = S.TickerOps;
   function toggleHolding(holdings, tk) { return S.toggleHolding(holdings, tk, tickers()); }
 
@@ -740,6 +743,74 @@
     return out;
   }
   function drawAlert(root, list, rows) { var el = root.querySelector("#sdtAlert"); if (el) el.innerHTML = alertHtml(list, rows); }
+
+  // ---------------------------------------------------------------- two sets of settings (2026-12-18)
+  // The user: "หน้าเวบ แสดง 3 สัญญาณ แต่หน้า mobile แสดง 2 สัญญาณ". This page judges with this browser's settings; the
+  // phone page /signals with the copy on the server — and a browser whose settings are not newer than the copy never
+  // replaces it (round eight). When the two differ the page says how, and the user picks: nothing picks by itself.
+  var SYNC_WHAT = "เกรด · หุ้นที่ถือ · น้ำหนัก · ที่มาของหุ้นที่ถือ";
+  function syncHtml(sync) {
+    if (!sync) return "";
+    if (sync.done) return '<section class="gc-card gc-neutral sdt-card sdt-sync sdt-sync-done" aria-label="ค่าตั้งของหน้านี้กับหน้ามือถือ">' +
+      '<p class="sdt-sync-msg" role="status" aria-live="polite">' + esc(sync.done) + "</p></section>";
+    var c = sync.conflict, diff = [], dis = sync.busy ? " disabled" : "";
+    function names(list) { return list.map(function (tk) { return "<b>" + esc(tk) + "</b>"; }).join(", "); }
+    if (c.onlyHere.length) diff.push("หน้านี้มี " + names(c.onlyHere) + " · ชุดนั้นไม่มี");
+    if (c.onlyThere.length) diff.push("ชุดนั้นมี " + names(c.onlyThere) + " · หน้านี้ไม่มี");
+    if (c.other) diff.push(diff.length ? "ค่าอื่น (" + SYNC_WHAT + ") ก็ต่างกันด้วย" : "รายชื่อหุ้นตรงกัน แต่ค่าอื่นต่างกัน (" + SYNC_WHAT + ")");
+    var when = c.savedAt > 1e12 ? stamp(c.savedAt) : null;
+    return '<section class="gc-card gc-warning sdt-card sdt-sync" aria-label="ค่าตั้งของหน้านี้ไม่ตรงกับหน้ามือถือ">' +
+      '<p class="sdt-sync-h"><b>หน้า /signals (มือถือ) ใช้ค่าตั้งคนละชุดกับหน้านี้</b> — สัญญาณสองหน้าจึงไม่ตรงกัน</p>' +
+      '<p class="sdt-sync-what">' + diff.join(" · ") + "</p>" +
+      '<p class="sdt-sync-note">' + (when ? "ชุดของหน้า /signals บันทึกเมื่อ " + esc(when) + " (อาจมาจากเครื่องอื่น) · " : "") +
+      "เลือกชุดที่จะใช้ — ทั้งสองหน้าจะได้สัญญาณชุดเดียวกัน · เงินทุนบาทของเครื่องนี้ไม่ถูกส่งและไม่เปลี่ยน</p>" +
+      '<div class="sdt-sync-acts"><button type="button" class="gc-btn sdt-sync-btn sdt-sync-push"' + dis + ">ใช้ชุดของหน้านี้กับทุกเครื่อง</button>" +
+      '<button type="button" class="gc-btn sdt-sync-btn sdt-sync-adopt"' + dis + ">ใช้ชุดนั้นแทน</button></div>" +
+      '<p class="sdt-sync-msg" role="status" aria-live="polite">' + (sync.msg ? esc(sync.msg) : "") + "</p></section>";
+  }
+  function drawSync(root) {
+    var el = root.querySelector("#sdtSync");
+    if (!el) return;
+    el.innerHTML = syncHtml(state.sync);
+    var push = root.querySelector(".sdt-sync-push"), adopt = root.querySelector(".sdt-sync-adopt");
+    if (push) push.addEventListener("click", function () { syncPick(root, "push"); });
+    if (adopt) adopt.addEventListener("click", function () { syncPick(root, "adopt"); });
+  }
+  // what a publish answered: "older" = the copy differs and was kept → the card names how (or goes, when they match after
+  // all) · "sent" / "same" = the copy holds this page's settings now → the card goes · an error says nothing new
+  function onPublished(root, res) {
+    var busy = state.sync && state.sync.busy;
+    if (busy) return;   // the user's pick is on its way: its outcome draws the card
+    if (res === "older") {
+      var c = S.conflictOf(state.cfg, S.lastCopy());
+      state.sync = c ? { conflict: c, busy: null, msg: null } : (state.sync && state.sync.done ? state.sync : null);
+    } else if ((res === "sent" || res === "same") && state.sync && state.sync.conflict) state.sync = null;
+    else return;
+    drawSync(root);
+  }
+  // ใช้ชุดของหน้านี้กับทุกเครื่อง → this browser's settings go up stamped newer than the copy (pushMine) ·
+  // ใช้ชุดนั้นแทน → the copy becomes this browser's settings (adoptCopy) and the whole page is redrawn with them
+  function syncPick(root, how) {
+    if (!state.sync || !state.sync.conflict || state.sync.busy) return null;
+    state.sync.busy = how;
+    state.sync.msg = how === "push" ? "กำลังส่งค่าตั้งของหน้านี้…" : "กำลังอ่านค่าตั้งของหน้า /signals…";
+    drawSync(root);
+    if (how === "push") {
+      return S.pushMine(state.cfg).then(function (res) {
+        if (res === "sent") state.sync = { done: "ส่งค่าตั้งของหน้านี้ขึ้นเซิร์ฟเวอร์แล้ว — หน้า /signals จะใช้ชุดนี้ตอนเปิดครั้งถัดไป" };
+        else { state.sync.busy = null; state.sync.msg = "ส่งไม่สำเร็จ — ยังไม่มีอะไรเปลี่ยน ลองอีกครั้งได้"; }
+        drawSync(root);
+      });
+    }
+    return S.adoptCopy(state.cfg).then(function (r) {
+      if (!r.ok) { state.sync.busy = null; state.sync.msg = "อ่านค่าตั้งบนเซิร์ฟเวอร์ไม่ได้ — " + r.error + " · ยังไม่มีอะไรเปลี่ยน"; drawSync(root); return; }
+      state.cfg = r.cfg;
+      state.sync = { done: "ใช้ค่าตั้งชุดเดียวกับหน้า /signals แล้ว — หน้านี้คิดสัญญาณใหม่ด้วยชุดนั้น" };
+      state.editorOpen = false; state.resetArmed = false;
+      if (pmSource() && state.pm.state !== "ok" && state.pm.state !== "loading") readPm(root);
+      draw(root);
+    });
+  }
   function drawConfig(root, asOf) {
     var el = root.querySelector("#sdtConfig");
     el.innerHTML = configHtml(state.cfg, { asOf: asOf, locked: locked(), loading: state.loading, scannedAt: state.scannedAt, editorOpen: state.editorOpen, resetArmed: state.resetArmed });
@@ -787,6 +858,7 @@
   function draw(root) {
     state.capitalInvalid = false;
     var res = state.loaded && !state.error && !state.restoring ? result() : null;
+    drawSync(root);
     drawConfig(root, res ? res.asOf : null);
     drawHoldings(root);
     drawResults(root, res);
@@ -1043,8 +1115,10 @@
   var trades = null;
   // what the trades card reads at every draw: the kept closes, the rate, the lock and the tickers watched
   function tradesCtx() { return { locked: locked(), series: state.series, fx: state.fx, tickers: tickers() }; }
+  var pageRoot = null;   // the root mounted — a publish that answers later (saveConfig) draws the two-sets card into it
   function mount(root) {
-    root.innerHTML = '<div id="sdtAlert"></div><div id="sdtConfig"></div><div id="sdtHoldings"></div><div id="sdtResults"></div>' +
+    pageRoot = root;
+    root.innerHTML = '<div id="sdtAlert"></div><div id="sdtSync"></div><div id="sdtConfig"></div><div id="sdtHoldings"></div><div id="sdtResults"></div>' +
       (TR ? '<div id="sdtTrades"></div><div id="sdtTrForm"></div>' : "") + RULES_HTML;
     trades = TR ? TR.attach(root, tradesCtx) : null;
     if (trades) trades.open();   // reads the journal once (GET) and sends any fill still waiting
@@ -1128,8 +1202,9 @@
     S.setPageScan(function () { return load(root); });
     var usePm = pmSource();
     var reading = usePm ? readPm(root) : null;
-    // round eight: the settings copy on the server catches up with this browser's (quiet: nothing on the page depends on it)
-    var publishing = S.publishConfig(state.cfg);
+    // round eight: the settings copy on the server catches up with this browser's — quiet, unless the copy holds other
+    // settings and was kept (2026-12-18: the two-sets card says how they differ and lets the user pick)
+    var publishing = S.publishConfig(state.cfg).then(function (res) { onPublished(root, res); return res; });
     draw(root);
     var restore = Promise.all([S.loadScan(), usePm ? S.loadPm() : null]).then(function (got) {
       var rec = got[0], kept = got[1];

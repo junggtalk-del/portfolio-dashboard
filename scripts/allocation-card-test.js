@@ -96,7 +96,7 @@ var ONE_REALM_ARRAY = new Proxy(Array, {
   }
 });
 
-// ---------- DOM ปลอมของ #acRoot (Task 3) — แบบ fakeNodes ของ home-action-test ----------
+// ---------- DOM ปลอมของ #acRoot (Task 3) — แบบ fakeNodes ของ home-action-test เดิม (ลบแล้ว 2026-12-18) ----------
 // root.querySelectorAll("[attr]") คืน element ปลอมหนึ่งตัวต่อค่า attribute ที่พบใน innerHTML ของ #acRoot
 //   addEventListener ถูกจดใน handlers["attr|value|event"] · เขียน innerHTML ใหม่ = DOM เดิมหาย → ล้าง handler/node
 //   ช่องกรอกได้ .value เริ่มต้นจาก value="…" · disabled จากแท็ก (คลิกปุ่ม disabled = ไม่เกิดอะไร)

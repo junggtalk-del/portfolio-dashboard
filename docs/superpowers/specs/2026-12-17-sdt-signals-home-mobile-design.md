@@ -213,3 +213,48 @@ or Load Latest Data.
 
 Test results: validator 90 · sync 93 · home card 34 · phone page 57 · server 83 · System Daily Trading page 685 ·
 store 71. The whole suite (96 files) passes.
+
+## Two sets of settings (2026-12-18)
+
+The user: "หน้าเวบ แสดง 3 สัญญาณ แต่หน้า mobile แสดง 2 สัญญาณ". /system-daily-trading showed LLY REDUCE 50%, AVGO BUY and
+CRWD BUY (Grade C). /signals, opened in a desktop browser, showed LLY and AVGO only.
+
+**Cause.**
+- Every browser keeps settings of its own (`sdtConfig_v2`). The copy on the server holds whichever browser's are
+  newest.
+- This browser's settings watch CRWD. They were saved before round eight, so they carry savedAt 1. The copy came
+  from another browser: localhost writes the same Supabase row as the live site. The copy has no CRWD and is newer.
+- So `publishConfig` answered "older" for ever. The full page judged with this browser's settings and /signals with
+  the copy, and nothing on screen said so.
+- The known edge above is the same mechanism.
+
+**Fix.** Nothing picks a side by itself, because a test browser's settings must never replace the user's own
+unasked. The pages name the difference and the user picks.
+- **Store** (`system-trading-store.js`):
+  - `publishConfig` checks "same" before "older", so "older" always means the two sets differ.
+  - `conflictOf(cfg, remote)` returns `{ savedAt, onlyHere, onlyThere, other }`, or null when the settings are the
+    same. The capital and savedAt are not settings of the copy.
+  - `pushMine(cfg)` reads the copy again, then sends this browser's set stamped `max(now, copy's savedAt + 1)` and
+    keeps that stamp here.
+  - `adoptCopy(cfg)` reads the copy again and makes it this browser's set, with the copy's savedAt. This browser's
+    capital stays.
+  - `ownConfig()` and `lastCopy()` expose the two sets; `schedulePublish(done)` reports its result.
+- **Full page:**
+  - A yellow card (`#sdtSync`, `gc-warning`) under the alert banner: "หน้า /signals (มือถือ) ใช้ค่าตั้งคนละชุดกับหน้านี้".
+    It names the tickers only one side watches ("หน้านี้มี CRWD · ชุดนั้นไม่มี"), or says that only other settings
+    differ, and when the other set was saved.
+  - Two buttons: "ใช้ชุดของหน้านี้กับทุกเครื่อง" and "ใช้ชุดนั้นแทน" (the page is redrawn with the copy). Both are
+    disabled while one runs. A status line reports the outcome; a failure changes nothing and says so.
+  - A save on this page makes its set the newest, as before. The set is sent and the card goes.
+- **/signals:**
+  - When this browser has settings of its own that differ from the set in use, a yellow note: "หน้าเต็มในเครื่องนี้
+    ใช้ค่าตั้งอีกชุด (หน้าเต็มมี CRWD · ชุดนี้ไม่มี) … เปิดหน้าเต็มเพื่อเลือกชุดที่จะใช้".
+  - It writes no alerts in that case, so /home and the menu keep the full page's.
+  - A phone with no settings of its own is unchanged.
+- **Decision Journal:** when this browser's list differs from the copy's, the Model 7C list is unknown. Nothing is
+  frozen until the user picks (spec 2026-12-18-model7c-only §3).
+- **Tags:** the css, engine, pm, store and page share `20261218-r8b-sdt-7`. Five files carry one tag, ending in the
+  engine's VERSION, which is unchanged. Also `signals-page.js` sg-2, and nav-44 on 21 pages (SDT_SCRIPTS).
+
+Tests: sync 122 · store 71 · System Daily Trading page 705 · phone page 66 · journal view 780. Mutants 10/10 and
+4/4. The whole suite (94 files) passes.

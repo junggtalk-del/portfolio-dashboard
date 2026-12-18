@@ -78,10 +78,9 @@ t("ymdAdd", E.ymdAdd("2026-02-27", 3) === "2026-03-02" && E.ymdAdd("x", 1) === n
 t("daysBetween", E.daysBetween("2026-10-01", "2026-10-10") === 9);
 t("newId prefix + unique", /^e_[a-z0-9]{8}$/.test(E.newId("e")) && E.newId("t") !== E.newId("t"));
 // แก้ 2026-10-26 (7b-bands · ผู้ใช้ยืนยันแถบใหม่): TOUCH_BAND_PCT 2 → 3 · FLAT_BAND_PCT 1 → 2 (เพิ่มเช็ค FLAT_BAND_PCT ด้วย)
-t("constants exported", E.RULES_VERSION === "dj-rules-1" && E.HORIZONS.join() === "7,30,90" && E.DIP_PCT === -20 && E.TOUCH_BAND_PCT === 3 && E.FLAT_BAND_PCT === 2 && E.MAX_STALE_DAYS === 7 && E.FEELINGS.length === 8);
 
 // ============================================================
-// Task 3 — แท่ง as-of และ evaluateRules (สเปก §3, §5.2, §5.3)
+// Task 3 — แท่ง as-of (สเปก §5.2) · กฎ 3 ข้อเดิมถูกยกเลิก 2026-12-18 — ดู section M7C
 // ค่าคาดหวังคิดมือทั้งหมด · fixture = วันทำการต่อเนื่องจาก 2025-01-06 (วันจันทร์)
 // ============================================================
 console.log("== rules: as-of bars ==");
@@ -91,7 +90,6 @@ t("US at 02:00: bar dated today excluded and flagged", cut.partialBarDropped ===
 // แก้ 2026-10-26 (review-2): ชื่อเดิม "weekend record date → last weekday bar" แต่วันบันทึกห่างจากแท่งสุดท้าย ~1 ปี
 //   (evaluateRules จะ blocked "stale") จึงไม่ได้ทดสอบกรณีวันหยุดสุดสัปดาห์จริง — กรณีจริงอยู่ที่ 7b9 (ศุกร์ 2025-10-17 → บันทึกอาทิตย์ 2025-10-19)
 //   ที่นี่ล็อกแค่ว่า asOfBars เองไม่ตัดแท่งเพราะห่าง (การตัดสิน stale เป็นของ evaluateRules)
-t("asOfBars ignores the gap: record date a year after the fixture → as-of is still its last bar (staleness is evaluateRules' job; weekend case: 7b9)", E.asOfBars(flat, "2026-10-25", "2026-10-26T12:00", "NVDA").asOfBar === flat[flat.length - 1].date);
 t("asOfBars shape: sorted, staleDays, no partial when nothing dropped", (function () {
   var c = E.asOfBars(flat.slice().reverse(), "2025-10-20", "2025-10-21T12:00", "NVDA");   // ส่งกลับด้าน → ต้องเรียงใหม่
   return c.bars.length === 205 && c.bars[0].date === "2025-01-06" && c.asOfBar === "2025-10-17" && c.staleDays === 3 && c.partialBarDropped === false;
@@ -101,71 +99,22 @@ t("asOfBars drops junk bars (bad date / non-finite / zero close)", (function () 
   return c.bars.length === 2 && c.bars[1].close === 101.5 && c.bars[1].low === 101.5;   // ไม่มี low → ใช้ close
 })());
 t("asOfBars with bad now → no bar is known-closed (empty, not a guess)", E.asOfBars(flat, "2025-10-20", "nope", "NVDA").bars.length === 0);
-t("stale 9 days → blocked", E.evaluateRules(mkBars("2026-01-05", rep(100, 30)), { date: E.ymdAdd(lastDate(mkBars("2026-01-05", rep(100, 30))), 9), nowBangkok: "2026-12-01T12:00", symbol: "NVDA" }).blocked === "stale");
-t("stale 9 days → ok false but facts still reported (page refuses to save)", (function () {
-  var b = mkBars("2026-01-05", rep(100, 30));
-  var r = E.evaluateRules(b, { date: E.ymdAdd(lastDate(b), 9), nowBangkok: "2026-12-01T12:00", symbol: "NVDA" });
-  return r.ok === false && r.asOfBar === lastDate(b) && r.r1.state === "flat" && r.staleSource === false;
-})());
-t("stale 7 days → not blocked (boundary)", (function () {
-  var b = mkBars("2026-01-05", rep(100, 30));
-  var r = E.evaluateRules(b, { date: E.ymdAdd(lastDate(b), 7), nowBangkok: "2026-12-01T12:00", symbol: "NVDA" });
-  return r.ok === true && r.blocked === null;
-})());
-t("zero bars → no-bars, all na, ok false", (function () { var r = E.evaluateRules([], { date: "2026-10-01", nowBangkok: "2026-10-25T12:00", symbol: "K-GTECHRMF" }); return r.blocked === "no-bars" && r.r1.state === "na" && r.r2.state === "na" && r.r3.dipMet === null && r.ok === false; })());
-t("zero bars → every numeric field null, touchBounce null, conviction echoed", (function () {
-  var r = E.evaluateRules(null, { date: "2026-10-01", nowBangkok: "2026-10-25T12:00", symbol: "K-GTECHRMF", conviction: true });
-  return r.close === null && r.ema12 === null && r.sma200 === null && r.high1y === null && r.barsUsed === 0 && r.asOfBar === null &&
-    r.r2.touchBounce.met === null && r.r3.conviction === true && r.r3.buy === null;
-})());
 
 console.log("== rule 1 EMA ==");
 var NOW = "2027-01-01T12:00";
-function evalFlat(bars, extra) { return E.evaluateRules(bars, Object.assign({ date: lastDate(bars), nowBangkok: NOW, symbol: "NVDA" }, extra || {})); }
 var up = mkBars("2025-01-06", rep(100, 40).concat([101, 102, 103, 104, 105, 106, 107, 108]));
-var r = evalFlat(up);
-t("rising → bull, buy supported, sell not", r.r1.state === "bull" && r.r1.buy === true && r.r1.sell === false, r.r1);
 // expected cross index from the shared calculator (prev<= && now>)
-t("crossBarsAgo matches plain cross on shared EMA", r.r1.crossDir === "up" && r.r1.crossBarsAgo === expectedCrossAgo(up.map(function (b) { return b.close; })), { got: r.r1.crossBarsAgo, want: expectedCrossAgo(up.map(function (b) { return b.close; })) });
-t("hand value: flat 40 then first up bar → cross 7 bars ago", r.r1.crossBarsAgo === 7);   // ตัดที่แท่ง index 40 · as-of index 47
-tNear("ema12/ema26 as-of equal the shared calculator", r.ema12, TI.calculateEMA(up.map(function (b) { return b.close; }), 12)[47]);
-tNear("ema26 as-of equal the shared calculator", r.ema26, TI.calculateEMA(up.map(function (b) { return b.close; }), 26)[47]);
 var down = mkBars("2025-01-06", rep(100, 40).concat([99, 98, 97, 96, 95, 94, 93, 92]));
-t("falling → bear, sell supported, cross down 7 bars ago", (function () { var x = evalFlat(down); return x.r1.state === "bear" && x.r1.sell === true && x.r1.buy === false && x.r1.crossDir === "down" && x.r1.crossBarsAgo === 7; })());
-t("150 bars → r1 computed but r2 na (not 0)", (function () { var x = evalFlat(mkBars("2025-01-06", rep(100, 150))); return x.r1.state !== "na" && x.r2.state === "na" && x.r2.consecutive === null && x.sma200 === null; })());
-t("flat EMAs → state flat, no cross, buy/sell false (not null)", (function () { var x = evalFlat(mkBars("2025-01-06", rep(100, 150))); return x.r1.state === "flat" && x.r1.crossDir === null && x.r1.crossBarsAgo === null && x.r1.buy === false && x.r1.sell === false; })());
-t("25 bars → r1 na", evalFlat(mkBars("2026-01-05", rep(100, 25))).r1.state === "na");
-t("25 bars → r1 fields null (never 0/false), ema null", (function () { var x = evalFlat(mkBars("2026-01-05", rep(100, 25))); return x.r1.crossBarsAgo === null && x.r1.buy === null && x.r1.sell === null && x.ema12 === null && x.ema26 === null; })());
-t("26 bars → r1 computed (boundary)", evalFlat(mkBars("2026-01-05", rep(100, 26))).r1.state === "flat");
 
 console.log("== rule 2 SMA200 ==");
 var drop1 = mkBars("2025-01-06", rep(100, 204).concat([90]));
 var drop2 = mkBars("2025-01-06", rep(100, 203).concat([90, 90]));
-t("below 1 bar → not confirmed", (function () { var x = evalFlat(drop1); return x.r2.state === "below" && x.r2.consecutive === 1 && x.r2.breakConfirmed === false && x.r2.sell === false; })());
-t("below 1 bar → cross down on the as-of bar (0 bars ago)", (function () { var x = evalFlat(drop1); return x.r2.crossDir === "down" && x.r2.crossBarsAgo === 0; })());
-t("below 2 bars → confirmed sell", (function () { var x = evalFlat(drop2); return x.r2.consecutive === 2 && x.r2.breakConfirmed === true && x.r2.sell === true && x.r2.crossDir === "down" && x.r2.crossBarsAgo === 1; })());
-tNear("sma200 hand value (198×100 + 2×90)/200", evalFlat(drop2).sma200, 99.9, 1e-9);
-t("200 bars exactly → r2 computed, flat series sits at the line", (function () { var x = evalFlat(mkBars("2025-01-06", rep(100, 200))); return x.r2.state === "at" && x.r2.consecutive === 1 && x.r2.buy === false && x.r2.sell === false; })());
-t("199 bars → r2 na", evalFlat(mkBars("2025-01-06", rep(100, 199))).r2.state === "na");
 var reclaim = mkBars("2025-01-06", rep(100, 200).concat([95, 95, 95, 95, 95, 101, 101]));
-t("reclaim held 2 bars, cross 1 bar ago → buy", (function () { var x = evalFlat(reclaim); return x.r2.state === "above" && x.r2.consecutive === 2 && x.r2.crossDir === "up" && x.r2.crossBarsAgo === 1 && x.r2.reclaimHeld === true && x.r2.buy === true; })());
-t("reclaim 1 bar only → not held", (function () { var x = evalFlat(mkBars("2025-01-06", rep(100, 200).concat([95, 95, 95, 95, 95, 101]))); return x.r2.state === "above" && x.r2.consecutive === 1 && x.r2.reclaimHeld === false; })());
 // แก้ 2026-10-26 (review-2): fixture เดิม 20 แท่ง @101 (low 101) อยู่ในแถบแตะเอง (touchDate 2025-11-06 · touchSma 100.095)
 //   met เป็น false เพียงเพราะ as-of ปิดเท่ากับแท่งแตะ ไม่ใช่ "ไม่มีการแตะ" ตามชื่อ → เปลี่ยนเป็น close 104 / low 103.5
 //   sma[200] = (199×100 + 104)/200 = 100.02 → ขอบบน 3% = 103.0206 < 103.5 · sma[219] = (180×100 + 20×104)/200 = 100.4 → ขอบบน 103.412 < 103.5
 //   ทุกแท่งในหน้าต่าง (214..218) จึงไม่แตะ → touchDate null · ตัดขึ้นที่ index 200 (100 ≤ 100 แล้ว 104 > 100.02) → 19 แท่งก่อน as-of
 var oldReclaim = mkBars("2025-01-06", rep(100, 200).concat(rep(104, 20)), rep(100, 200).concat(rep(103.5, 20)));
-t("above for 20 bars, cross 19 bars ago → not reclaimHeld, no touch (lows 103.5 > SMA×1.03) → r2.buy false but state above", (function () { var x = evalFlat(oldReclaim); return x.r2.state === "above" && x.r2.crossBarsAgo === 19 && x.r2.reclaimHeld === false && x.r2.touchBounce.met === false && x.r2.touchBounce.touchDate === null && x.r2.buy === false && x.r2.sell === false; })(), evalFlat(oldReclaim).r2);
-t("cross 9 bars ago still counts as reclaim (boundary RECLAIM_MAX_BARS_AGO)", (function () {
-  var x = evalFlat(mkBars("2025-01-06", rep(100, 200).concat(rep(101, 10))));   // ตัดขึ้นที่ index 200 · as-of 209 → 9 แท่ง
-  return x.r2.crossBarsAgo === 9 && x.r2.reclaimHeld === true;
-})());
-t("cross 10 bars ago → no longer a reclaim", evalFlat(mkBars("2025-01-06", rep(100, 200).concat(rep(101, 11)))).r2.reclaimHeld === false);
-t("an at-bar breaks the streak", (function () {
-  // 200 flat (at) → 101 (above) → แท่งที่ปิดเท่า SMA พอดีไม่มีในชุดจริงง่าย ๆ จึงทดสอบผ่าน _internal.trailingState
-  var ts = E._internal.trailingState([1, 2, 2, 3, 3], [1, 1, 2, 2, 2]);   // states: at, above, at, above, above
-  return ts.state === "above" && ts.consecutive === 2;
-})());
 // touch & bounce (§3): มีแท่ง t ใน asOf−5…asOf−1 ที่ sma200[t]×0.97 ≤ low[t] ≤ sma200[t]×1.03 และแท่ง as-of close > sma200 และ close > close[t]
 // หมายเหตุ fixture: แท่งราบ 200 แท่งมี low = SMA พอดี จึง "แตะ" ตามนิยาม → ต้องคั่นด้วย 5 แท่งที่ low สูงกว่าแถบ 3%
 // ก่อนถึงแท่งแตะ ไม่งั้นหน้าต่าง 5 แท่งจะเห็นแท่งราบเป็นการแตะ (ดูเทสต์ "flat bar sitting on its SMA" ด้านล่าง)
@@ -176,130 +125,36 @@ var tb = mkBars("2025-01-06", base.concat([104.5, 104.5, 104.5, 104.5, 104.5, 10
 // index 205: low 100.5 · sma = (194×100 + 5×104.5 + 101)/200 = 20023.5/200 = 100.1175 · แถบ [97.114, 103.121] → แตะ
 //   index 206: low 104 vs sma (19300 + 522.5 + 101 + 104)/200 = 100.1375 → ขอบบน 103.14 < 104 → ไม่แตะ
 //   as-of 207 close 106 > sma (19200 + 522.5 + 101 + 104 + 106)/200 = 100.1675 และ > 101
-t("touch within 3% then higher close → met", (function () { var x = evalFlat(tb); return x.r2.touchBounce.met === true && x.r2.touchBounce.touchDate === tb[205].date && x.r2.buy === true; })(), evalFlat(tb).r2.touchBounce);
-tNear("touch reports the touch bar's low", evalFlat(tb).r2.touchBounce.touchLow, 100.5);
-tNear("touch reports sma200 on the touch bar (194×100 + 5×104.5 + 101)/200 = 100.1175", evalFlat(tb).r2.touchBounce.touchSma, 100.1175, 1e-9);
 var noTouch = mkBars("2025-01-06", base.concat([104, 105, 106, 107, 108, 109]), base.concat([103.5, 104.5, 105.5, 106.5, 107.5, 108.5]));
 // window 200..204: lows 103.5…107.5 vs ขอบบน 3%: sma[200] = (19900 + 104)/200 = 100.02 → 103.0206 · … · sma[204] = (19500 + 530)/200 = 100.15 → 103.1545 → ไม่แตะ
 // แก้ 2026-10-26 (7b-bands): ชื่อเดิม "more than 2%" · fixture เดิมยังใช้ได้ (low 103.5 = 3.48% เหนือ sma 100.02 > 3%)
-t("low more than 3% above SMA → not a touch", evalFlat(noTouch).r2.touchBounce.met === false, evalFlat(noTouch).r2.touchBounce);
-t("no touch → touchDate/touchLow/touchSma null", (function () { var tbx = evalFlat(noTouch).r2.touchBounce; return tbx.touchDate === null && tbx.touchLow === null && tbx.touchSma === null; })());
 var touchNoBounce = mkBars("2025-01-06", base.concat([101, 99, 99]), base.concat([100.5, 98, 98]));
 // ตรวจซ้ำ 7b-bands: ไม่ขึ้นกับความกว้างแถบ — as-of ปิด 99 < sma[202] = (19700 + 101 + 99 + 99)/200 = 99.995 → (ค) ไม่ผ่าน
-t("touched but as-of closes below SMA → not met", evalFlat(touchNoBounce).r2.touchBounce.met === false);
-t("touch older than 5 bars → ignored", (function () { var b = mkBars("2025-01-06", base.concat([101, 104, 105, 106, 107, 108, 109]), base.concat([100.5, 103.5, 104.5, 105.5, 106.5, 107.5, 108.5])); return evalFlat(b).r2.touchBounce.met === false; })());
 // index 200 แตะ (low 100.5 ≤ 100.005×1.03 = 103.005) · as-of 206 → หน้าต่าง 201..205 ไม่รวม
 //   ตรวจซ้ำ 7b-bands: แท่ง 201 low 103.5 vs sma (19800 + 101 + 104)/200 = 100.025 → ขอบบน 103.026 < 103.5 · แท่งถัดไป low สูงกว่าขอบเสมอ → ไม่แตะ
-t("touch exactly 5 bars ago (asOf−5) → still inside the window", (function () {
-  var b = mkBars("2025-01-06", base.concat([101, 104, 105, 106, 107, 108]), base.concat([100.5, 103.5, 104.5, 105.5, 106.5, 107.5]));
-  var x = evalFlat(b);   // as-of 205 → หน้าต่าง 200..204
-  return x.r2.touchBounce.met === true && x.r2.touchBounce.touchDate === b[200].date;
-})());
 // ข้อเท็จจริงตามนิยาม §3 ที่ fixture ของแผนมองข้าม — ล็อกไว้ตรง ๆ จะได้ไม่เงียบ
-t("flat bar sitting on its SMA (low = SMA ≤ band) is a touch by §3", (function () {
-  var b = mkBars("2025-01-06", base.concat([104, 105, 106]), base.concat([103.5, 104.5, 105.5]));   // แท่ง 199: low 100 = sma 100
-  var x = evalFlat(b);
-  return x.r2.touchBounce.met === true && x.r2.touchBounce.touchDate === b[199].date && x.r2.touchBounce.touchLow === 100 && x.r2.touchBounce.touchSma === 100;
-})());
 // แก้ 2026-10-26 (7b-bands · แถบ ±3%): เดิม "low 1.98% above SMA is still inside the 2% band" (closes 101,102,103,…)
 //   fixture เดิมยังผ่านแต่ด้วยเหตุผลอื่น — แท่ง 202 low 103 ≤ 100.03×1.03 = 103.0309 ก็เป็นการแตะไปด้วย จึงไม่ได้เช็คขอบ 3% อีกต่อไป
 //   fixture ใหม่: closes 101, 103, 104.5, 105, 106, 107, 108 (low = close ยกเว้นแท่ง 200 low 100.5) · as-of 206 · หน้าต่าง 201..205
 //   แท่ง 201: sma = (19800 + 101 + 103)/200 = 100.02 → ขอบบน 103.0206 ≥ low 103 (103/100.02 − 1 = 2.98%) → แตะ
 //   แท่ง 202..205: sma 100.0425 / 100.0675 / 100.0975 / 100.1325 → ขอบบน 103.044 / 103.070 / 103.100 / 103.136 < lows 104.5 / 105 / 106 / 107
 //   as-of 108 > sma (19300 + 734.5)/200 = 100.1725 และ > 103 · ไม่มีแท่งปิดใต้เส้นก่อน as-of → met · แตะแท่งเดียวคือ 201
-t("low 2.98% above SMA is still inside the 3% band", (function () {
-  var b = mkBars("2025-01-06", base.concat([101, 103, 104.5, 105, 106, 107, 108]), base.concat([100.5, 103, 104.5, 105, 106, 107, 108]));
-  var x = evalFlat(b);
-  return x.r2.touchBounce.met === true && x.r2.touchBounce.touchDate === b[201].date && x.r2.touchBounce.touchLow === 103 && Math.abs(x.r2.touchBounce.touchSma - 100.02) < 1e-9;
-})());
-t("several touches → the deepest (lowest low/SMA) is reported", (function () {
-  var b = mkBars("2025-01-06", base.concat([101, 102, 103]), base.concat([100.5, 101.5, 102.5]));   // แตะที่ 199 (1.000), 200 (1.00495), 201 (1.01485)
-  var x = evalFlat(b);
-  return x.r2.touchBounce.met === true && x.r2.touchBounce.touchDate === b[199].date;
-})());
 // แก้ 2026-10-26 (7b-bands · แถบ ±3%): เดิม "inclusive at exactly 2%" (low 102 ใน / 102.01 นอก · แท่งคั่น @103 · as-of 105)
 //   แท่งคั่น @103 อยู่ในแถบใหม่ (≤ 100×1.03) ทำให้ "outside" กลายเป็นแตะ → ย้ายขอบเป็น low 103 (= 100×1.03) ใน / 103.01 นอก
 //   แท่งคั่น @104.5 (> 103) · as-of ปิด 106 > sma 100 และ > close 103 · หน้าต่าง = index 1..5 (แท่ง 0 อยู่นอกหน้าต่าง)
-t("_internal.touchBounce: band is inclusive at exactly 3%", (function () {
-  var sma = rep(100, 7);
-  var mk = function (low, close) { return { date: "d", low: low, close: close }; };
-  var inside = E._internal.touchBounce([mk(100, 100), mk(103, 103), mk(104.5, 104.5), mk(104.5, 104.5), mk(104.5, 104.5), mk(104.5, 104.5), mk(106, 106)], sma);
-  var outside = E._internal.touchBounce([mk(100, 100), mk(103.01, 103.01), mk(104.5, 104.5), mk(104.5, 104.5), mk(104.5, 104.5), mk(104.5, 104.5), mk(106, 106)], sma);
-  return inside.met === true && inside.touchLow === 103 && outside.met === false && outside.touchLow === null;
-})());
-t("_internal.lastCross: up / down / none", (function () {
-  var up1 = E._internal.lastCross([1, 1, 2, 3], [1, 1, 1, 1]);     // prev 1<=1, now 2>1 → up, 1 bar ago
-  var dn = E._internal.lastCross([2, 2, 1], [1, 1, 1]);            // prev 2>=1, now 1<1? no… 1<1 false → none
-  var dn2 = E._internal.lastCross([2, 1, 0.5], [1, 1, 1]);         // prev 2>=1, now 1<1 false; i=2: prev 1>=1, now 0.5<1 → down, 0 ago
-  var none = E._internal.lastCross([1, 1, 1], [1, 1, 1]);
-  var gap = E._internal.lastCross([null, 1, 2], [null, null, 1]);  // ไม่มีคู่ที่ครบ → null
-  return up1 && up1.dir === "up" && up1.barsAgo === 1 && dn === null && dn2 && dn2.dir === "down" && dn2.barsAgo === 0 && none === null && gap === null;
-})());
 
 console.log("== rule 3 dip ==");
 var dipExact = mkBars("2025-01-06", rep(100, 100).concat([125]).concat(rep(100, 151)));   // 252 bars, high 125, last 100 → −20.0
-t("−20.0 exactly → dipMet", (function () { var x = evalFlat(dipExact, { conviction: true }); return Math.abs(x.r3.dd1yPct - (-20)) < 1e-12 && x.r3.dipMet === true && x.r3.buy === true && x.high1y === 125; })(), evalFlat(dipExact, { conviction: true }).r3);
-t("high1yDate is the bar that set the high", evalFlat(dipExact).high1yDate === dipExact[100].date);
-t("conviction false → dipMet but not buy", evalFlat(dipExact, { conviction: false }).r3.buy === false);
-t("conviction omitted → treated as false, echoed as boolean", (function () { var x = evalFlat(dipExact); return x.r3.conviction === false && x.r3.dipMet === true && x.r3.buy === false; })());
-t("−19.92 → not dip (raw, unrounded)", evalFlat(mkBars("2025-01-06", rep(100, 100).concat([125]).concat(rep(100, 150)).concat([100.1]))).r3.dipMet === false);
-tNear("−19.92 raw value", evalFlat(mkBars("2025-01-06", rep(100, 100).concat([125]).concat(rep(100, 150)).concat([100.1]))).r3.dd1yPct, -19.92, 1e-9);
-t("high outside 252-bar window ignored", (function () { var b = mkBars("2025-01-06", [200].concat(rep(100, 252))); var x = evalFlat(b); return x.high1y === 100 && x.r3.high1yWindowBars === 252; })());
-t("fewer than 252 bars → window is what we have, recorded", (function () { var x = evalFlat(mkBars("2025-01-06", rep(100, 30))); return x.high1yWindowBars === 30 && x.r3.high1yWindowBars === 30 && x.high1y === 100 && x.r3.dd1yPct === 0 && x.r3.dipMet === false; })());
-t("4 bars → r3 na (null, not 0)", (function () { var x = evalFlat(mkBars("2025-01-06", rep(100, 4))); return x.r3.dd1yPct === null && x.r3.dipMet === null && x.r3.buy === null && x.high1y === null && x.high1yWindowBars === null; })());
-t("cross-check: round1(dd1yPct) === ThesisEngine.drawdownPct(closes, 252)", (function () { var TE = require("../public/thesis-engine.js"); var c = dipExact.map(function (b) { return b.close; }); var x = evalFlat(dipExact); return Math.round(x.r3.dd1yPct * 10) / 10 === TE.drawdownPct(c, 252); })());
-t("cross-check on a messy series too", (function () {
-  var TE = require("../public/thesis-engine.js");
-  var closes = []; for (var i = 0; i < 300; i++) closes.push(100 + ((i * 37) % 23) - ((i * 11) % 7) + (i % 5) * 0.37);
-  var b = mkBars("2025-01-06", closes); var x = evalFlat(b);
-  return Math.round(x.r3.dd1yPct * 10) / 10 === TE.drawdownPct(closes, 252);
-})());
-t("rules frozen fields present", (function () { var x = evalFlat(up); return x.version === "dj-rules-1" && x.source === "yahoo:/api/ohlc" && typeof x.barsUsed === "number" && E.isYmd(x.asOfBar) && x.partialBarDropped === false; })());
-t("no NaN/undefined anywhere in a full rules object", (function () {
-  var bad = [];
-  function walk(v, p) {
-    if (v === undefined || (typeof v === "number" && !isFinite(v))) { bad.push(p); return; }
-    if (v && typeof v === "object") for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k)) walk(v[k], p + "." + k);
-  }
-  walk(evalFlat(tb, { conviction: true }), "rules"); walk(evalFlat(mkBars("2025-01-06", rep(100, 10))), "short"); walk(E.evaluateRules([], { date: "2026-10-01", nowBangkok: "2026-10-25T12:00", symbol: "X" }), "empty");
-  return bad.length === 0;
-})());
 
 // ============================================================
-// Task 4 — verdictFor (สเปก §4) · ตารางครบทุกช่อง รวมเคสของผู้ใช้
+// Task 4 — (เดิม verdictFor ของกฎ 3 ข้อ · ยกเลิก 2026-12-18 · ตาราง verdict7C อยู่ใน section M7C)
 //   buy  : supports = r1.buy r2.buy r3.buy · opposes = r1.sell r2.sell
 //   sell : supports = r1.sell r2.sell      · opposes = r1.buy r2.buy  (กฎ 3 ไม่เกี่ยวกับการขาย)
 //   hold/none/อื่น ๆ : n/a แต่ rulesSay ยังบันทึก · กฎ 1 และ 2 na ทั้งคู่ → unknown
 // ============================================================
 console.log("== verdict ==");
 function R(r1b, r1s, r2b, r2s, r3b, na) { return { r1: { buy: r1b, sell: r1s, state: na ? "na" : (r1b ? "bull" : r1s ? "bear" : "flat") }, r2: { buy: r2b, sell: r2s, state: na ? "na" : "above" }, r3: { buy: r3b, dipMet: r3b } }; }
-t("user case: sold on bad news while bull & above → against, opposes r1", (function () { var v = E.verdictFor("sell", R(true,false,false,false,false)); return v.compliance === "against" && v.opposes.join() === "r1" && v.supports.length === 0 && /กฎ 1/.test(v.why); })(), E.verdictFor("sell", R(true,false,false,false,false)));
-t("sell after confirmed break → per-rule", E.verdictFor("sell", R(false,true,false,true,false)).compliance === "per-rule");
-t("buy on dip with conviction, EMA bear → per-rule (supports r3) and opposes r1 listed", (function () { var v = E.verdictFor("buy", R(false,true,false,false,true)); return v.compliance === "per-rule" && v.supports.join() === "r3" && v.opposes.join() === "r1"; })());
-t("buy with nothing supporting → against", E.verdictFor("buy", R(false,false,false,false,false)).compliance === "against");
-t("hold → n/a but rulesSay filled", (function () { var v = E.verdictFor("hold", R(true,false,false,false,false)); return v.compliance === "n/a" && v.rulesSay === "buy"; })());
-t("rulesSay mixed when both sides supported", E.verdictFor("none", R(true,false,false,true,false)).rulesSay === "mixed");
-t("rulesSay none", E.verdictFor("none", R(false,false,false,false,false)).rulesSay === "none");
-t("r1 and r2 both na → unknown", E.verdictFor("sell", R(null,null,null,null,false,true)).compliance === "unknown");
-t("unknown action kind → n/a", E.verdictFor("wat", R(true,false,false,false,false)).compliance === "n/a");
 // ---- เพิ่มจากแผน: ล็อกข้อความและขอบตาราง §4 ----
-t("user case why is the §4 sentence verbatim", E.verdictFor("sell", R(true,false,false,false,false)).why === "กฎ 1: EMA12 ยังเหนือ EMA26 · กฎ 2: ยังไม่หลุด SMA200", E.verdictFor("sell", R(true,false,false,false,false)).why);
-t("na rule reads ข้อมูลไม่พอ in why", /กฎ 2: ข้อมูลไม่พอ/.test(E.verdictFor("sell", R(null,null,null,null,false,true)).why));
-t("sell never lists r3 (buy-only rule) in opposes", (function () { var v = E.verdictFor("sell", R(false,false,false,false,true)); return v.compliance === "against" && v.opposes.length === 0 && v.supports.length === 0 && v.rulesSay === "buy"; })());
-t("buy while r1 bull and r2 confirmed break → per-rule, opposes r2, rulesSay mixed", (function () { var v = E.verdictFor("buy", R(true,false,false,true,false)); return v.compliance === "per-rule" && v.supports.join() === "r1" && v.opposes.join() === "r2" && v.rulesSay === "mixed"; })());
-t("rulesSay sell when only sell-side rules fire (hold → n/a)", (function () { var v = E.verdictFor("hold", R(false,true,false,true,false)); return v.compliance === "n/a" && v.rulesSay === "sell"; })());
-t("hold with na rules → n/a (action not judged) and rulesSay none", (function () { var v = E.verdictFor("hold", R(null,null,null,null,false,true)); return v.compliance === "n/a" && v.rulesSay === "none"; })());
-t("only one of r1/r2 na → still judged, not unknown", (function () { var v = E.verdictFor("sell", { r1: { buy: true, sell: false, state: "bull" }, r2: { buy: null, sell: null, state: "na" }, r3: { buy: null } }); return v.compliance === "against" && v.opposes.join() === "r1" && /กฎ 2: ข้อมูลไม่พอ/.test(v.why); })());
-t("null / missing rules → unknown, arrays empty, why still a string", (function () { var a = E.verdictFor("buy", null), b = E.verdictFor("sell", {}); return a.compliance === "unknown" && a.supports.length === 0 && a.opposes.length === 0 && a.rulesSay === "none" && typeof a.why === "string" && b.compliance === "unknown"; })());
-t("why mentions กฎ 3 for buy, not for sell", /กฎ 3/.test(E.verdictFor("buy", R(false,false,false,false,true)).why) && !/กฎ 3/.test(E.verdictFor("sell", R(false,true,false,false,false)).why));
-t("verdict on a real rules object (bull, 48 bars → r2 na) sell → against", (function () { var v = E.verdictFor("sell", evalFlat(up)); return v.compliance === "against" && v.opposes.join() === "r1" && v.supports.length === 0 && /กฎ 2: ข้อมูลไม่พอ/.test(v.why); })());
-t("verdict on a real rules object (two closes 90 under SMA200, EMA bear) sell → per-rule r1,r2", (function () { var v = E.verdictFor("sell", evalFlat(drop2)); return v.compliance === "per-rule" && v.supports.join() === "r1,r2" && v.opposes.length === 0; })());
-t("verdict on no-bars rules → unknown", E.verdictFor("buy", E.evaluateRules([], { date: "2026-10-01", nowBangkok: "2026-10-25T12:00", symbol: "K-GTECHRMF" })).compliance === "unknown");
-t("no advisory wording / NaN / undefined in any verdict", (function () {
-  var all = [E.verdictFor("buy", R(true,true,true,true,true)), E.verdictFor("sell", R(true,true,true,true,true)), E.verdictFor("buy", R(null,null,null,null,false,true)), E.verdictFor("none", evalFlat(tb, { conviction: true })), E.verdictFor("buy", evalFlat(dipExact, { conviction: true })), E.verdictFor("buy", evalFlat(drop1))];
-  var s = JSON.stringify(all);
-  return !/NaN|undefined|Infinity/.test(s) && !/ควรซื้อ|ควรขาย|น่าซื้อ|น่าขาย|แนะนำซื้อ|จุดเข้า|ตัดขาดทุน/.test(s) && !/\b(Buy|Sell)\b/.test(s);
-})());
 
 // ============================================================
 // Task 5 — ผลจริงภายหลัง (สเปก §5.4) · actualAt / outcomes / reviewDue
@@ -322,6 +177,14 @@ t("gap > 7 days → no-data", E.outcomes(entry(), [{ date: "2026-08-31", close: 
 t("weekend target takes prior close within 7 days", (function () { var x = E.outcomes(entry({ date: "2026-09-04" }), [{ date: "2026-08-31", close: 100 }, { date: "2026-09-10", close: 104 }], "2026-10-25T12:00"); return x.horizons["7"].target === "2026-09-11" && x.horizons["7"].date === "2026-09-10"; })());
 t("split-adjusted history → ref from fresh series and basis flag", (function () { var x = E.outcomes(entry(), [{ date: "2026-08-31", close: 10 }, { date: "2026-09-08", close: 9.5 }], "2026-10-25T12:00"); return x.refClose === 10 && x.priceBasisChanged === true && Math.abs(x.horizons["7"].pct + 5) < 1e-9; })());
 t("as-of bar missing in fresh series → frozen close used", E.outcomes(entry(), [{ date: "2026-09-08", close: 103 }], "2026-10-25T12:00").refSource === "frozen");
+// 2026-12-18: rules ของ Model 7C (judge7C) เก็บวันของแท่งเป็น asOfDate ไม่ใช่ asOfBar — ราคาตั้งต้นต้องมาจากชุดสดของวันนั้นเหมือนเดิม
+t("Model 7C rules (asOfDate, no asOfBar) → ref from the fresh series of that day", (function () {
+  var x = E.outcomes(entry({ rules: { model: "m7c", asOfDate: "2026-08-31", close: 100 } }), [{ date: "2026-08-31", close: 10 }, { date: "2026-09-08", close: 9.5 }], "2026-10-25T12:00");
+  return x.refSource === "fresh" && x.refClose === 10 && x.priceBasisChanged === true && Math.abs(x.horizons["7"].pct + 5) < 1e-9;
+})());
+t("refDateOf: asOfBar first, then asOfDate, junk → null", E.refDateOf({ asOfBar: "2026-08-31", asOfDate: "2026-08-28" }) === "2026-08-31" &&
+  E.refDateOf({ asOfDate: "2026-08-28" }) === "2026-08-28" && E.refDateOf({ asOfBar: "x", asOfDate: "2026-02-30" }) === null &&
+  E.refDateOf(null) === null && E.refDateOf([]) === null && E.refDateOf({ asOfBar: null, asOfDate: "" }) === null);
 // แผนเขียนว่า date === "2026-10-16" ("falls back within 7 days") แต่คิดมือ: cutoff US ตี 2 = 2026-10-23 → แท่ง 10-24 ยังไม่ปิด
 // เป้า +7 = 2026-10-24 · แท่งล่าสุดที่ใช้ได้ = 2026-10-16 · ห่าง 24−16 = 8 วัน > MAX_GAP_DAYS 7 → actualAt คืน null → no-data
 // ค่าที่ถูกคือ no-data และ date null (แท่งที่ยังไม่ปิดก็ยังไม่ถูกใช้เหมือนเดิม) — ส่วน "ถอยกลับภายใน 7 วัน" ล็อกในเทสต์ถัดไป
@@ -703,7 +566,6 @@ t("no Date.now / new Date() in computations (pure)", !/Date\.now\(|new Date\(\)/
 t("engine does not touch DOM/fetch/storage", !/document\.|fetch\(|localStorage/.test(code));
 // ---- เพิ่มจากแผน: กติกา ES5 ข้ออื่นใน Global Constraints ----
 t("no class / optional chaining / Array includes-fill-find", !/\bclass\s/.test(code) && code.indexOf("?.") < 0 && !/\.includes\(|\.fill\(|\.find\(/.test(code));
-t("every documented export is a function", ["emptyDoc", "mergeDocs", "touch", "tombstone", "liveEntries", "liveTrades", "stats", "evaluateRules", "verdictFor", "outcomes", "reviewDue", "fifo", "buyBack", "actualAt", "asOfBars", "closedBarCutoff", "canonicalSymbol", "providerSymbol", "marketOf", "currencyOf", "newId"].every(function (k) { return typeof E[k] === "function"; }));
 
 // ============================================================
 // Task 7b-B — แก้ตามผลตรวจ Opus (review-1) · ค่าคาดหวังคิดมือทุกตัว (เลขอยู่ในคอมเมนต์)
@@ -722,7 +584,6 @@ var tbBreak = mkBars("2025-01-06", base.concat([99, 99, 101]), base.concat([98.5
   tNear("7b1 fixture: sma[201] = 99.99", s[201], 99.99, 1e-9);
   tNear("7b1 fixture: sma[202] = 99.995", s[202], 99.995, 1e-9);
 })();
-t("7b1: two closes under SMA200 right before as-of → not a bounce (met false, r2.buy false)", (function () { var x = evalFlat(tbBreak); return x.r2.touchBounce.met === false && x.r2.reclaimHeld === false && x.r2.buy === false && x.r2.state === "above"; })(), evalFlat(tbBreak).r2);
 // แก้ 2026-10-26 (7b-bands · แถบ ±3%): แท่งคั่นเดิม @103 อยู่ในแถบใหม่ (sma ≈ 100.03…100.075 → ขอบบน ≈ 103.03…103.08 ≥ 103)
 //   ทำให้แท่งคั่นเป็น "แตะ" ไปด้วย → ย้ายแท่งคั่นของ tbOne / tbCrash / tbBelow เป็น @104.5 (low 104.5) แล้วคิด sma ใหม่ทั้งหมด
 // 200 @100 · 5 แท่งคั่น @104.5 · แท่งแตะปิด 99 low 98.5 · as-of ปิด 101
@@ -731,29 +592,16 @@ t("7b1: two closes under SMA200 right before as-of → not a bounce (met false, 
 //   ปิดใต้ SMA ก่อน as-of: แท่ง 205 (99 < 100.1075) = 1 · แท่ง 204 ปิด 104.5 > sma → หยุด → 1 < 2 ผ่าน (ข)
 //   sma[206] = (193×100 + 522.5 + 99 + 101)/200 = 20022.5/200 = 100.1125 · as-of 101 > 100.1125 และ > 99 → met
 var tbOne = mkBars("2025-01-06", base.concat([104.5, 104.5, 104.5, 104.5, 104.5, 99, 101]), base.concat([104.5, 104.5, 104.5, 104.5, 104.5, 98.5, 101]));
-t("7b1: one close under SMA inside the band, then as-of above SMA and above the touch close → met, r2.buy", (function () { var x = evalFlat(tbOne); return x.r2.touchBounce.met === true && x.r2.touchBounce.touchDate === tbOne[205].date && x.r2.touchBounce.touchLow === 98.5 && x.r2.buy === true; })(), evalFlat(tbOne).r2);
-tNear("7b1: touchSma = 100.1075 (was 100.07 with @103 insulators)", evalFlat(tbOne).r2.touchBounce.touchSma, 100.1075, 1e-9);
 // ทะลุลงลึก: แท่ง 205 ปิด 79 low 78 · sma[205] = (19400 + 522.5 + 79)/200 = 20001.5/200 = 100.0075 → ขอบล่าง 100.0075×0.97 = 97.007275 > 78 → ไม่แตะ
 //   sma[206] = (19300 + 522.5 + 79 + 104)/200 = 20005.5/200 = 100.0275 · as-of 104 > 100.0275 และ > 79 — นิยามเดิม (ไม่มีขอบล่าง) จะนับว่าเด้ง
 //   (เดิม @103: sma 99.97 · ขอบล่าง 2% = 97.9706 · ชื่อเดิม "low 78 < 97.97")
 var tbCrash = mkBars("2025-01-06", base.concat([104.5, 104.5, 104.5, 104.5, 104.5, 79, 104]), base.concat([104.5, 104.5, 104.5, 104.5, 104.5, 78, 104]));
-t("7b1: crash bar far below the band (low 78 < 97.007) is not a touch → met false, r2.buy false", (function () { var x = evalFlat(tbCrash); return x.r2.touchBounce.met === false && x.r2.touchBounce.touchDate === null && x.r2.buy === false; })(), evalFlat(tbCrash).r2);
 // (ค) ครึ่งแรก: แท่งแตะปิด 99 low 99 (sma[205] = 100.1075 → ในแถบ) · as-of ปิด 100
 //   sma[206] = (19300 + 522.5 + 99 + 100)/200 = 20021.5/200 = 100.1075 · 100 > 99 (ผ่าน "สูงกว่าแท่งแตะ") แต่ 100 < 100.1075 → ไม่ผ่าน "close > sma200"
 //   สตรีคใต้เส้นก่อน as-of = 1 → (ข) ผ่าน · เงื่อนไขเดียวที่ทำให้ไม่นับคือ as-of ยังไม่ขึ้นเหนือ SMA200
 var tbBelow = mkBars("2025-01-06", base.concat([104.5, 104.5, 104.5, 104.5, 104.5, 99, 100]), base.concat([104.5, 104.5, 104.5, 104.5, 104.5, 99, 100]));
-t("7b1: as-of closes above the touch close but at/below SMA200 → met false (pins the first half of ค)", (function () { var x = evalFlat(tbBelow); return x.r2.touchBounce.met === false && x.r2.touchBounce.touchDate === tbBelow[205].date && x.r2.buy === false; })(), evalFlat(tbBelow).r2);
-tNear("7b1 fixture: as-of sma = 100.1075 > close 100 (was 100.07)", evalFlat(tbBelow).sma200, 100.1075, 1e-9);
 // แก้ 2026-10-26 (7b-bands): เดิม "inclusive at exactly −2% (low 98 vs sma 100), 97.99 is outside" และ TOUCH_BAND_PCT === 2
 //   ตอนนี้ 100×0.97 = 97 → low 97 ในแถบ · 96.99 นอก · แท่งคั่น @104.5 (เดิม @103 ซึ่งอยู่ในแถบใหม่) · as-of 106
-t("7b1: band lower edge is inclusive at exactly −3% (low 97 vs sma 100), 96.99 is outside", (function () {
-  var sma = rep(100, 7);
-  var mk = function (d, low, close) { return { date: d, low: low, close: close }; };
-  var tail = [mk("c", 104.5, 104.5), mk("d", 104.5, 104.5), mk("e", 104.5, 104.5), mk("f", 104.5, 104.5), mk("g", 106, 106)];
-  var inside = E._internal.touchBounce([mk("a", 104.5, 104.5), mk("b", 97, 99)].concat(tail), sma);    // 100×0.97 = 97 → ในแถบ · close 99 < sma แค่แท่งเดียว
-  var outside = E._internal.touchBounce([mk("a", 104.5, 104.5), mk("b", 96.99, 99)].concat(tail), sma);
-  return inside.met === true && inside.touchLow === 97 && inside.touchDate === "b" && outside.met === false && outside.touchDate === null && E.TOUCH_BAND_PCT === 3;
-})());
 
 console.log("== 7b-B.2 outcomes pending until the target bar has closed ==");
 // US entry 2026-10-16 (ศุกร์) → +7 = 2026-10-23 (ศุกร์) · ref = แท่ง 10-15 ปิด 100
@@ -789,7 +637,6 @@ console.log("== 7b-B.3 EPS_PCT at percentage thresholds ==");
 //   แต่เลขทศนิยมลอยได้ −19.999999999999993 → ต้องนับว่า dip (จอแสดง −20.0%) · 6 แท่ง >= MIN_DIP_BARS 5
 var dipFp = mkBars("2025-01-06", rep(100, 4).concat([100.05, 80.04]));
 t("7b3: EPS_PCT exported as 1e-9", E.EPS_PCT === 1e-9);
-t("7b3: 100.05 → 80.04 (fp −19.999999999999993) → dipMet true, buy with conviction", (function () { var x = evalFlat(dipFp, { conviction: true }); return x.high1y === 100.05 && x.r3.dd1yPct > -20 && x.r3.dd1yPct < -19.99999 && x.r3.dipMet === true && x.r3.buy === true; })(), evalFlat(dipFp, { conviction: true }).r3);
 // แก้ 2026-10-26 (7b-bands · แถบทรงตัว ±1% → ±2%): เดิม 13 → 13.13 (fp 1.000000000000006) ซึ่งอยู่ที่ขอบแถบเก่า
 //   ที่แถบ 2% คู่นั้นอยู่กลางแถบ (ผ่านโดยไม่ต้องพึ่ง EPS) จึงย้ายไปขอบใหม่ฝั่งลบ: 5.5 → 5.39
 //   (5.39 − 5.5)×100/5.5 = −0.11×100/5.5 = −2 ทางคณิตศาสตร์ · fp ได้ −2.0000000000000058 (หาด้วยสคริปต์ค้นใน scratchpad)
@@ -821,14 +668,6 @@ t("7b4: bar low \" \" and 0 both normalize to low = close in asOfBars", (functio
 //   low = close 101 → แตะ · as-of ปิด 106 > 100 และ > 101 · ก่อน as-of ไม่มีแท่งปิดใต้เส้น → met, touchLow 101
 //   ถ้า low " " / 0 ถูกอ่านเป็น 0 → 0 < 97 → ไม่แตะ → met false
 // แก้ 2026-10-26 (7b-bands · แถบ ±3%): แท่งคั่นเดิม @103 (as-of 105) อยู่ในแถบใหม่และจะกลายเป็นการแตะสำรอง → ย้ายเป็น @104.5 · as-of 106
-t("7b4: touch test treats low \" \" and low 0 as low = close", (function () {
-  var sma = rep(100, 7);
-  var mk = function (d, low, close) { return { date: d, low: low, close: close }; };
-  var tail = [mk("c", 104.5, 104.5), mk("d", 104.5, 104.5), mk("e", 104.5, 104.5), mk("f", 104.5, 104.5), mk("g", 106, 106)];
-  var sp = E._internal.touchBounce([mk("a", 104.5, 104.5), mk("b", " ", 101)].concat(tail), sma);
-  var zero = E._internal.touchBounce([mk("a", 104.5, 104.5), mk("b", 0, 101)].concat(tail), sma);
-  return sp.met === true && sp.touchLow === 101 && sp.touchDate === "b" && zero.met === true && zero.touchLow === 101 && zero.touchDate === "b";
-})());
 
 console.log("== 7b-B.6 FIFO: order, one currency per symbol, fees ==");
 // ซื้อ NVDA 1 @3500 สกุล THB แล้วขาย 1 @110 (ไม่ระบุสกุล → USD) · เดิมได้กำไร "−3390 USD" เงียบ ๆ
@@ -971,13 +810,6 @@ t("7b9: seconds do not move the boundary (16:59:59 still D−1, 17:00:00 D)", E.
 // fixture "flat" จบศุกร์ 2025-10-17 · บันทึกวันอาทิตย์ 2025-10-19 · now จันทร์ 2025-10-20 12:00 (cutoff US = 10-19)
 //   แท่งจันทร์ 2025-10-20 ที่มีในข้อมูลอยู่หลังวันบันทึก → ไม่ใช้ (ไม่ใช่ partial เพราะถูกกรองด้วยวันบันทึก)
 //   as-of = ศุกร์ 10-17 · staleDays = 19 − 17 = 2 <= 7 → ok
-t("7b9: weekend record date — fixture ends Friday 2025-10-17, record Sunday 2025-10-19 → as-of Friday, staleDays 2, ok", (function () {
-  var withMonday = flat.concat([{ date: "2025-10-20", close: 50, low: 50 }]);
-  var c = E.asOfBars(withMonday, "2025-10-19", "2025-10-20T12:00", "NVDA");
-  var r = E.evaluateRules(withMonday, { date: "2025-10-19", nowBangkok: "2025-10-20T12:00", symbol: "NVDA" });
-  return isWeekend("2025-10-19") && lastDate(flat) === "2025-10-17" && c.asOfBar === "2025-10-17" && c.staleDays === 2 && c.partialBarDropped === false && c.bars.length === 205 &&
-    r.ok === true && r.blocked === null && r.asOfBar === "2025-10-17" && r.close === 100;
-})());
 
 console.log("== 7b-B.5 blocked: bad-input / future / stale / no-bars ==");
 t("7b5: parseNow accepts YYYY-MM-DDTHH:mm, optional :ss, optional +07:00", (function () {
@@ -989,26 +821,9 @@ t("7b5: parseNow rejects Z, other offsets, a space for T, millis, bad clock valu
 t("7b5: closedBarCutoff refuses a toISOString()-style now (would be read 7 hours off)", E.closedBarCutoff("US", "2026-10-25T06:00:00.000Z") === null && E.closedBarCutoff("US", "2026-10-25T06:00Z") === null && E.closedBarCutoff("US", "2026-10-25T06:00+07:00") === "2026-10-24");
 t("7b5: isYmd rejects impossible calendar dates; leap day only in leap years", E.isYmd("2026-02-30") === false && E.isYmd("2026-02-29") === false && E.isYmd("2024-02-29") === true && E.isYmd("2026-13-01") === false && E.isYmd("2026-10-25") === true);
 // fixture "flat" = 205 วันทำการ @100 จบ 2025-10-17 (ศุกร์)
-function blockedOf(bars, date, now) { var r = E.evaluateRules(bars, { date: date, nowBangkok: now, symbol: "NVDA" }); return r; }
-t("7b5: now with a space instead of T → bad-input, ok false (not no-bars) even though bars exist", (function () { var r = blockedOf(flat, "2025-10-17", "2027-06-01 12:00"); return r.blocked === "bad-input" && r.ok === false; })(), blockedOf(flat, "2025-10-17", "2027-06-01 12:00").blocked);
-t("7b5: now ending Z or +08:00 → bad-input; +07:00 → ok", blockedOf(flat, "2025-10-17", "2025-10-20T12:00Z").blocked === "bad-input" && blockedOf(flat, "2025-10-17", "2025-10-20T12:00+08:00").blocked === "bad-input" && blockedOf(flat, "2025-10-17", "2025-10-20T12:00+07:00").ok === true);
-t("7b5: entry date not a calendar-valid YYYY-MM-DD → bad-input (2026-02-30, 2025-1-6, null)", ["2026-02-30", "2025-1-6", null, ""].every(function (d) { var r = blockedOf(flat, d, "2027-01-01T12:00"); return r.blocked === "bad-input" && r.ok === false; }));
-t("7b5: bad-input result keeps the safe empty shape (all na, no NaN/undefined)", (function () {
-  var r = blockedOf(flat, "2026-02-30", "2027-01-01T12:00");
-  return r.asOfBar === null && r.barsUsed === 0 && r.close === null && r.r1.state === "na" && r.r2.state === "na" && r.r3.dipMet === null && !/NaN|undefined|Infinity/.test(JSON.stringify(r));
-})());
 // อนาคต: วันที่บันทึก 2025-10-20 แต่ "วันนี้" กรุงเทพคือ 2025-10-19 → future · วันเดียวกับวันนี้ไม่ใช่อนาคต
 //   2025-10-19 (อาทิตย์) เวลา 12:00 · แท่ง as-of = ศุกร์ 2025-10-17 · ห่าง 2 วัน <= 7 → ok
-t("7b5: entry date after today (Bangkok) → future, ok false", (function () { var r = blockedOf(flat, "2025-10-20", "2025-10-19T12:00"); return r.blocked === "future" && r.ok === false; })(), blockedOf(flat, "2025-10-20", "2025-10-19T12:00").blocked);
-t("7b5: entry date == today → not future (ok, as-of Friday 2025-10-17)", (function () { var r = blockedOf(flat, "2025-10-19", "2025-10-19T12:00"); return r.ok === true && r.blocked === null && r.asOfBar === "2025-10-17"; })());
-t("7b5: zero bars + bad now → bad-input; zero bars + future → future; zero bars + valid request → no-bars", blockedOf([], "2026-10-01", "nope").blocked === "bad-input" && blockedOf([], "2026-10-26", "2026-10-25T12:00").blocked === "future" && blockedOf([], "2026-10-01", "2026-10-25T12:00").blocked === "no-bars");
 // สเปก §9: as-of เก่ากว่าวันบันทึก 8 วัน → stale (> MAX_STALE_DAYS 7) · 7 วัน → ok (มีเทสต์เดิมแล้ว ล็อกคู่กันอีกครั้งที่นี่)
-t("7b5: as-of 8 days before the record date → blocked stale; 7 days → ok", (function () {
-  var b = mkBars("2026-01-05", rep(100, 30));
-  var r8 = E.evaluateRules(b, { date: E.ymdAdd(lastDate(b), 8), nowBangkok: "2026-12-01T12:00", symbol: "NVDA" });
-  var r7 = E.evaluateRules(b, { date: E.ymdAdd(lastDate(b), 7), nowBangkok: "2026-12-01T12:00", symbol: "NVDA" });
-  return r8.blocked === "stale" && r8.ok === false && r7.ok === true && r7.blocked === null;
-})());
 
 // ============================================================
 // Task 7b-bands — ผู้ใช้ยืนยันแถบใหม่ 2026-10-26
@@ -1016,7 +831,6 @@ t("7b5: as-of 8 days before the record date → blocked stale; 7 days → ok", (
 //   "ขยับ +-2% ถือว่า ทรงๆตัว" → FLAT_BAND_PCT = 2 (|pct| ≤ 2 = flat ทั้งคาดถูก/ผิด และผลของ action)
 // ============================================================
 console.log("== 7b-bands touch ±3% · flat ±2% ==");
-t("bands: TOUCH_BAND_PCT 3, FLAT_BAND_PCT 2, EPS_PCT unchanged", E.TOUCH_BAND_PCT === 3 && E.FLAT_BAND_PCT === 2 && E.EPS_PCT === 1e-9);
 // (1) เข้าใกล้จากด้านบน (ไม่ลงมาแตะเส้น): 200 @100 · 10 แท่ง @104.5 · แท่ง 210 ปิด 104 low 103 · as-of 211 ปิด 105
 //   sma[210] = (189×100 + 10×104.5 + 104)/200 = 20049/200 = 100.245 → ขอบบน 3% = 103.25235 ≥ 103 → นับว่าแตะ
 //     (103/100.245 − 1 = 2.75% เหนือเส้น · ขอบบน 2% เดิม = 102.2499 < 103 → แถบเก่าไม่นับ) · low 103 > sma → ไม่ได้แตะเส้นจริง
@@ -1024,34 +838,15 @@ t("bands: TOUCH_BAND_PCT 3, FLAT_BAND_PCT 2, EPS_PCT unchanged", E.TOUCH_BAND_PC
 //   as-of: sma[211] = (188×100 + 1045 + 104 + 105)/200 = 20054/200 = 100.27 · 105 > 100.27 และ > 104 · ไม่มีแท่งปิดใต้เส้น → met
 //   ตัดขึ้นครั้งล่าสุดที่ index 200 → 11 แท่งก่อน as-of > 9 → reclaimHeld false → r2.buy มาจากแตะแล้วเด้งอย่างเดียว
 var nearAbove = mkBars("2025-01-06", base.concat(rep(104.5, 10)).concat([104, 105]), base.concat(rep(104.5, 10)).concat([103, 105]));
-t("7bb1: near from above (low 2.75% above SMA, never touches the line) then bounce → met, the only reason r2.buy is true", (function () {
-  var x = evalFlat(nearAbove), tbx = x.r2.touchBounce;
-  return tbx.met === true && tbx.touchDate === nearAbove[210].date && tbx.touchLow === 103 && Math.abs(tbx.touchSma - 100.245) < 1e-9 &&
-    tbx.touchLow > tbx.touchSma && tbx.touchLow > tbx.touchSma * 1.02 && x.r2.reclaimHeld === false && x.r2.crossBarsAgo === 11 && x.r2.buy === true;
-})(), evalFlat(nearAbove).r2);
 // (2)(3) ลงใต้เส้นแล้วเด้ง ด้วยโครงเดียวกับ tbOne (แท่งคั่น @104.5 · แท่ง 205 ปิด 99 · as-of 206 ปิด 101)
 //   sma[205] = 20021.5/200 = 100.1075 → ขอบล่าง 3% = 97.104275 (ขอบล่าง 2% เดิม = 98.10535)
 //   low 97.2 → 97.2/100.1075 − 1 = −2.90% → ในแถบ → met (แถบเก่าไม่นับ)
 //   low 96.6 → 96.6/100.1075 − 1 = −3.50% → นอกแถบ · แท่งคั่นก็ไม่แตะ → ไม่มีแท่งแตะเลย → met false, touchDate null
 var dip29 = mkBars("2025-01-06", base.concat([104.5, 104.5, 104.5, 104.5, 104.5, 99, 101]), base.concat([104.5, 104.5, 104.5, 104.5, 104.5, 97.2, 101]));
 var dip35 = mkBars("2025-01-06", base.concat([104.5, 104.5, 104.5, 104.5, 104.5, 99, 101]), base.concat([104.5, 104.5, 104.5, 104.5, 104.5, 96.6, 101]));
-t("7bb2: dip 2.9% below SMA200 then bounce → met, r2.buy", (function () { var x = evalFlat(dip29); return x.r2.touchBounce.met === true && x.r2.touchBounce.touchDate === dip29[205].date && x.r2.touchBounce.touchLow === 97.2 && x.r2.reclaimHeld === false && x.r2.buy === true; })(), evalFlat(dip29).r2);
-t("7bb3: dip 3.5% below SMA200 (insulated) → met false, no touch reported, r2.buy false", (function () { var x = evalFlat(dip35); return x.r2.touchBounce.met === false && x.r2.touchBounce.touchDate === null && x.r2.touchBounce.touchLow === null && x.r2.buy === false; })(), evalFlat(dip35).r2);
 // (4) ขอบแถบรวมปลาย: sma 100.17 ทุกแท่ง (ไม่ใช่เลขกลม) · low = sma×1.03 = 103.1751 และ low = sma×0.97 = 97.1649 ต้องนับว่าแตะ
 //   เอนจินคิด sma×(1 + 3/100) และ sma×(1 − 3/100) — 1 + 3/100 === 1.03 และ 1 − 3/100 === 0.97 ใน float (เช็คในเทสต์) จึงเท่ากันทุกบิต
 //   เลยขอบไป 0.001 → ไม่แตะ · แท่งคั่น @104.5 (> 103.1751) · as-of ปิด 106 > 100.17 และ > close แท่งแตะ (103.2 / 99)
-t("7bb4: _internal.touchBounce band edges are inclusive at sma×1.03 and sma×0.97 (sma 100.17); 0.001 beyond is outside", (function () {
-  var s = 100.17, sma = rep(s, 7);
-  var mk = function (d, low, close) { return { date: d, low: low, close: close }; };
-  var tail = [mk("c", 104.5, 104.5), mk("d", 104.5, 104.5), mk("e", 104.5, 104.5), mk("f", 104.5, 104.5), mk("g", 106, 106)];
-  var up = E._internal.touchBounce([mk("a", 104.5, 104.5), mk("b", s * 1.03, 103.2)].concat(tail), sma);
-  var lo = E._internal.touchBounce([mk("a", 104.5, 104.5), mk("b", s * 0.97, 99)].concat(tail), sma);
-  var upOut = E._internal.touchBounce([mk("a", 104.5, 104.5), mk("b", s * 1.03 + 0.001, 103.2)].concat(tail), sma);
-  var loOut = E._internal.touchBounce([mk("a", 104.5, 104.5), mk("b", s * 0.97 - 0.001, 99)].concat(tail), sma);
-  return 1 + 3 / 100 === 1.03 && 1 - 3 / 100 === 0.97 &&
-    up.met === true && up.touchDate === "b" && up.touchLow === s * 1.03 && lo.met === true && lo.touchDate === "b" && lo.touchLow === s * 0.97 &&
-    upOut.met === false && upOut.touchDate === null && loOut.met === false && loOut.touchDate === null;
-})());
 // (5) EPS ที่ขอบแถบ flat ใหม่: 5.5 → 5.61 = +2% พอดีทางทศนิยม แต่สูตรของเอนจิน (actual − ref)×100/ref ได้ 2.0000000000000058
 //   (หาด้วยสคริปต์ค้นคู่ราคาทศนิยม 2 ตำแหน่งที่ actual = ref×1.02 ใน scratchpad · 100 → 102 ได้ 2 พอดีจึงใช้ไม่ได้)
 //   ไม่มี EPS → 2.0000000000000058 > 2 → up ถูก · buy ดี · มี EPS → flat ทั้งสอง
@@ -1075,19 +870,8 @@ t("7bb6: +1.5% (used to be right/good under ±1%) is now flat for up/buy; −1.5
   return a.horizons["7"].pct === 1.5 && a.predicted === "flat" && a.actionResult === "flat" && b.horizons["7"].pct === -1.5 && b.predicted === "flat" && b.actionResult === "flat";
 })());
 // คำอธิบายกฎ 2 ใน verdict.why อ่านตัวเลขแถบจากค่าคงที่: tbOne → แตะแล้วเด้ง (reclaimHeld false) → "แตะหรือเข้าใกล้ SMA200 (±3%) แล้วเด้ง"
-t("7bb: rule-2 why reads แตะหรือเข้าใกล้ SMA200 (±3%) แล้วเด้ง (real rules object and a short one)", (function () {
-  var v = E.verdictFor("buy", evalFlat(tbOne));
-  var w = E.verdictFor("buy", { r1: { buy: false, sell: false, state: "flat" }, r2: { buy: true, sell: false, state: "above", reclaimHeld: false, touchBounce: { met: true } }, r3: { buy: false, dipMet: false } });
-  return v.why.indexOf("กฎ 2: แตะหรือเข้าใกล้ SMA200 (±3%) แล้วเด้ง") >= 0 && v.supports.indexOf("r2") >= 0 && w.why.indexOf("กฎ 2: แตะหรือเข้าใกล้ SMA200 (±" + E.TOUCH_BAND_PCT + "%) แล้วเด้ง") >= 0 && w.compliance === "per-rule";
-})(), E.verdictFor("buy", evalFlat(tbOne)).why);
 // เทสต์แตะทุกตัวที่ใช้แท่งคั่น @104.5 (tb / tbOne / tbCrash / tbBelow / dip29 / dip35) ต้องมีแท่งคั่นพ้นแถบ 3% จริง
 //   tbCrash / dip35 ล็อกไว้ข้างบนแล้วว่าไม่มีแท่งแตะในหน้าต่างเลย (touchDate null) · ที่นี่เช็คตรง ๆ บนแท่งคั่นล้วน (as-of 106)
-t("7bb: insulating bars @104.5 never touch (sma ≤ 100.1125 → upper edge ≤ 103.116)", (function () {
-  var closes = base.concat([104.5, 104.5, 104.5, 104.5, 104.5, 106]);
-  var bars = mkBars("2025-01-06", closes);
-  var x = E._internal.touchBounce(bars, TI.calculateSMA(closes, 200));   // as-of 205 · หน้าต่าง 200..204 = แท่งคั่นทั้งห้า
-  return x.met === false && x.touchDate === null;
-})());
 
 // ============================================================
 // Review-2 — ผลตรวจรอบสอง (2026-10-26) · ค่าคาดหวังคิดมือทุกตัว (เลขอยู่ในคอมเมนต์)
@@ -1206,41 +990,13 @@ console.log("== R2.4 touch band compared in percent with EPS_PCT (spec §3) ==")
 // sma 10.22 · low 9.9134 = −3% ทางทศนิยม · 10.22×0.97 = 9.913400000000001 > 9.9134 → ผลคูณดิบตัดทิ้ง
 //   (9.9134 − 10.22)×100/10.22 = −3.000000000000013 ≥ −3 − 1e-9 → แตะ
 // แท่งคั่น @10.6 (> 10.04×1.03 และ > 10.22×1.03 = 10.5266) · as-of ปิด 10.7 > sma และ > close แท่งแตะ (10.35 / 10.0)
-t("R2.4: decimal-exact +3% low (sma 10.04, low 10.3412 → 3.0000000000000147%) is a touch", (function () {
-  var mk = function (d, low, close) { return { date: d, low: low, close: close }; };
-  var tail = [mk("c", 10.6, 10.6), mk("d", 10.6, 10.6), mk("e", 10.6, 10.6), mk("f", 10.6, 10.6), mk("g", 10.7, 10.7)];
-  var x = E._internal.touchBounce([mk("a", 10.6, 10.6), mk("b", 10.3412, 10.35)].concat(tail), rep(10.04, 7));
-  return 10.04 * 1.03 < 10.3412 && x.met === true && x.touchDate === "b" && x.touchLow === 10.3412;
-})(), E._internal.touchBounce([{ date: "a", low: 10.6, close: 10.6 }, { date: "b", low: 10.3412, close: 10.35 }, { date: "c", low: 10.6, close: 10.6 }, { date: "d", low: 10.6, close: 10.6 }, { date: "e", low: 10.6, close: 10.6 }, { date: "f", low: 10.6, close: 10.6 }, { date: "g", low: 10.7, close: 10.7 }], rep(10.04, 7)));
-t("R2.4: decimal-exact −3% low (sma 10.22, low 9.9134 → −3.000000000000013%) is a touch", (function () {
-  var mk = function (d, low, close) { return { date: d, low: low, close: close }; };
-  var tail = [mk("c", 10.6, 10.6), mk("d", 10.6, 10.6), mk("e", 10.6, 10.6), mk("f", 10.6, 10.6), mk("g", 10.7, 10.7)];
-  var x = E._internal.touchBounce([mk("a", 10.6, 10.6), mk("b", 9.9134, 10.0)].concat(tail), rep(10.22, 7));
-  return 10.22 * 0.97 > 9.9134 && x.met === true && x.touchDate === "b" && x.touchLow === 9.9134;
-})());
-t("R2.4: 3.001% is still outside (sma 100, low 103.001)", (function () {
-  var mk = function (d, low, close) { return { date: d, low: low, close: close }; };
-  var tail = [mk("c", 104.5, 104.5), mk("d", 104.5, 104.5), mk("e", 104.5, 104.5), mk("f", 104.5, 104.5), mk("g", 106, 106)];
-  var x = E._internal.touchBounce([mk("a", 104.5, 104.5), mk("b", 103.001, 103.2)].concat(tail), rep(100, 7));
-  return x.met === false && x.touchDate === null;
-})());
 
 console.log("== R2.5 tests that pin what earlier fixtures could not ==");
 // (a) แตะหลายแท่ง แท่งลึกสุดไม่ใช่แท่งแรก: asOf−5 (index 1) low 102 = 1.02 · asOf−2 (index 4) low 99 = 0.99 → รายงาน index 4
 //   sma 100 ทุกแท่ง · close ทั้งสองแท่ง (102.5 / 100.5) เหนือเส้น → ไม่มีสตรีคใต้เส้น · as-of 106 > ทั้งคู่ → ทั้งคู่ cleared
 //   mutant "รายงานแท่งแรก" จะได้ index 1
-t("R2.5a: deeper touch at asOf−2 after a shallower one at asOf−5 → the deeper (later) one is reported", (function () {
-  var mk = function (d, low, close) { return { date: d, low: low, close: close }; };
-  var x = E._internal.touchBounce([mk("d0", 104.5, 104.5), mk("d1", 102, 102.5), mk("d2", 104.5, 104.5), mk("d3", 104.5, 104.5), mk("d4", 99, 100.5), mk("d5", 104.5, 104.5), mk("d6", 106, 106)], rep(100, 7));
-  return x.met === true && x.touchDate === "d4" && x.touchLow === 99;
-})());
 // (b) แท่งลึกสุด (index 2 low 97.5 = 0.975) ปิด 107 ≥ as-of 106 → ไม่ cleared · แท่งตื้น (index 4 low 101 = 1.01) ปิด 101.5 < 106 → cleared
 //   met = true เพราะแท่งตื้น → ต้องรายงานแท่งที่ทำให้นับ (index 4) ไม่ใช่แท่งลึกสุด · mutant "รายงานแท่งลึกสุดเสมอ" จะได้ index 2
-t("R2.5b: deepest touch not cleared + shallower cleared touch → met, and the cleared touch is the one reported", (function () {
-  var mk = function (d, low, close) { return { date: d, low: low, close: close }; };
-  var x = E._internal.touchBounce([mk("d0", 104.5, 104.5), mk("d1", 104.5, 104.5), mk("d2", 97.5, 107), mk("d3", 104.5, 104.5), mk("d4", 101, 101.5), mk("d5", 104.5, 104.5), mk("d6", 106, 106)], rep(100, 7));
-  return x.met === true && x.touchDate === "d4" && x.touchLow === 101 && x.touchSma === 100;
-})());
 // (c) ขอบแถบทรงตัวแคบ ๆ: 100 → 102.001 = (102.001 − 100)×100/100 = 2.0010000000000048 > 2 → up ถูก · buy ดี
 //   mutant แถบ 2 → 2.005 จะได้ flat
 t("R2.5c: +2.001% → predicted right, actionResult good (pins the band within 0.001)", (function () {
@@ -1248,10 +1004,6 @@ t("R2.5c: +2.001% → predicted right, actionResult good (pins the band within 0
   return x.horizons["7"].pct > 2.0009 && x.horizons["7"].pct < 2.0011 && x.predicted === "right" && x.actionResult === "good";
 })());
 // (d) กฎ 1 na อย่างเดียว กฎ 2 ใช้ได้ (ซื้อเข้ากฎ 2) → ตัดสินจากกฎ 2: per-rule · supports r2 · mutant "unknown เมื่อ r1 na" จะได้ unknown
-t("R2.5d: r1 na alone with r2 buy → per-rule (not unknown), supports r2", (function () {
-  var v = E.verdictFor("buy", { r1: { state: "na", buy: null, sell: null }, r2: { state: "above", buy: true, sell: false, reclaimHeld: true }, r3: { buy: false, dipMet: false } });
-  return v.compliance === "per-rule" && v.supports.join() === "r2" && v.opposes.length === 0 && /กฎ 1: ข้อมูลไม่พอ/.test(v.why);
-})());
 
 console.log("== R2.7 ES5 hygiene covers ES2015+ library methods too ==");
 // รายการใน Global Constraints + Object.assign/entries/values · String repeat/startsWith/endsWith/padStart/padEnd · findIndex · Number.is* · Array.from
@@ -1340,6 +1092,139 @@ t("R2.9: a newer stripped tombstone still wins the merge over the older full cop
   var a = E.mergeDocs({ entries: [full] }, { entries: [del] }).entries[0], b = E.mergeDocs({ entries: [del] }, { entries: [full] }).entries[0];
   return a.deletedAt === "2026-10-02T00:00:00Z" && b.deletedAt === "2026-10-02T00:00:00Z" && !("review" in a) && E.liveEntries({ entries: [a] }).length === 0;
 })());
+
+
+t("constants exported (Model 7C era)", E.HORIZONS.join() === "7,30,90" && E.FLAT_BAND_PCT === 2 && E.MAX_STALE_DAYS === 7 && E.MIN_SMA_BARS === 200 && E.FEELINGS.length === 8);
+
+// ============================================================
+// M7C — Model 7C แทนกฎ 3 ข้อ (2026-12-18 · สเปก docs/superpowers/specs/2026-12-18-model7c-only-design.md §3)
+//   judge7C(bars, { date, nowBangkok, symbol, watchlist }) ตัดแท่งด้วย asOfBars แล้วใช้ SystemTrading.indicatorsOf
+//   fixture ตรวจกับ indicatorsOf แล้ว (scratch probe): entry · sell · reduce · hold · short (< 200 แท่ง)
+// ============================================================
+console.log("== M7C judge7C ==");
+(function () {
+  var ST = require("../public/system-trading-engine.js");
+  var WL = ST.WATCHLIST.map(function (w) { return { ticker: w.ticker, grade: w.grade }; });
+  var NOW = "2026-10-24T12:00";   // เสาร์เที่ยง → แท่งสหรัฐ 2026-10-23 (ศุกร์) ปิดแล้ว
+  function endBars(endYmd, closes) {
+    var dates = [], d = endYmd;
+    while (dates.length < closes.length) { if (!isWeekend(d)) dates.unshift(d); d = E.ymdAdd(d, -1); }
+    return mkBars(dates[0], closes);
+  }
+  function seq(n, f) { var a = []; for (var i = 0; i < n; i++) a.push(f(i)); return a; }
+  var RISE = seq(260, function (i) { return 100 + 0.5 * i; });
+  var SELL = rep(100, 252).concat(rep(90, 8));
+  var REDUCE = seq(230, function (i) { return 100 + 0.5 * i; }).concat(seq(30, function (i) { return 214.5 - (i + 1); }));
+  var HOLD = (function () {
+    var a = seq(197, function (i) { return 100 + i; }), top = a[196], i;
+    for (i = 1; i <= 30; i++) a.push(top - 2 * i);
+    var low = a[a.length - 1];
+    for (i = 1; i <= 33; i++) a.push(low + (top - 1 - low) * i / 33);
+    return a;
+  })();
+  var SHORT = seq(150, function (i) { return 100 + 0.5 * i; });
+  function J(closes, o) {
+    o = o || {};
+    var bars = o.bars || endBars("2026-10-23", closes);
+    return E.judge7C(bars, { date: o.date || "2026-10-23", nowBangkok: o.now || NOW, symbol: o.symbol || "NVDA",
+      watchlist: Object.prototype.hasOwnProperty.call(o, "watchlist") ? o.watchlist : WL });
+  }
+  t("judge7C / verdict7C exported · M7C constants", typeof E.judge7C === "function" && typeof E.verdict7C === "function" &&
+    E.M7C_MODEL === "m7c" && E.M7C_VERSION === "m7c-1");
+  if (typeof E.judge7C !== "function" || typeof E.verdict7C !== "function") return;
+
+  var en = J(RISE);
+  t("rising closes → entry · all three conditions true · NVDA grade C in the default list",
+    en.ok === true && en.blocked === null && en.state === "entry" && en.aboveSma === true && en.emaUp === true && en.rocUp === true &&
+    en.inList === true && en.grade === "C" && en.model === "m7c" && en.version === "m7c-1" && en.reason === null, en);
+  var ref = ST.indicatorsOf(endBars("2026-10-23", RISE).map(function (b) { return [b.date, b.close]; }));
+  t("same numbers as SystemTrading.indicatorsOf on the same cut",
+    en.close === ref.close && en.ema12 === ref.ema12 && en.ema26 === ref.ema26 && en.sma200 === ref.sma200 && en.roc63 === ref.roc63 &&
+    en.bars === 260 && en.asOfDate === "2026-10-23", [en.ema12, ref.ema12, en.sma200, ref.sma200]);
+  var se = J(SELL);
+  t("close <= SMA200 → sell · aboveSma false", se.state === "sell" && se.aboveSma === false, [se.state, se.close, se.sma200]);
+  var rd = J(REDUCE);
+  t("EMA12 <= EMA26 above SMA200 → reduce", rd.state === "reduce" && rd.aboveSma === true && rd.emaUp === false, [rd.state, rd.ema12, rd.ema26]);
+  var hd = J(HOLD);
+  t("above SMA200 · EMA up · ROC 63 <= 0 → hold", hd.state === "hold" && hd.aboveSma === true && hd.emaUp === true && hd.rocUp === false,
+    [hd.state, hd.roc63]);
+  var sh = J(SHORT);
+  t("150 bars → unjudged (short) · sma200 null · ROC 63 still a number · nothing missing is 0",
+    sh.ok === true && sh.state === "unjudged" && sh.reason === "short" && sh.sma200 === null && sh.aboveSma === null &&
+    typeof sh.roc63 === "number" && sh.roc63 !== 0 && sh.emaUp === true, sh);
+  var ptt = J(RISE, { symbol: "PTT.BK" });
+  t("PTT.BK is not in the list → outside (conditions still reported)", ptt.state === "outside" && ptt.inList === false && ptt.grade === null &&
+    ptt.aboveSma === true, [ptt.state, ptt.inList]);
+  var gl = J(RISE, { symbol: "GOOGL" });
+  t("GOOGL reads as GOOG (the store's parseTicker) → in the default list, grade B", gl.inList === true && gl.grade === "B" && gl.state === "entry",
+    [gl.inList, gl.grade]);
+  var un = J(RISE, { watchlist: null });
+  t("list unknown → unjudged (list-unknown) · inList null · conditions still reported",
+    un.state === "unjudged" && un.reason === "list-unknown" && un.inList === null && un.emaUp === true, [un.state, un.reason]);
+  var own = J(RISE, { symbol: "PTT.BK", watchlist: [{ ticker: "NVDA", grade: "Z" }] });
+  t("a list of the user's own decides membership and grade", own.state === "outside" &&
+    J(RISE, { watchlist: [{ ticker: "NVDA", grade: "Z" }] }).grade === "Z");
+
+  var later = endBars("2026-10-23", RISE).concat([{ date: "2026-10-26", open: 1, high: 1, low: 1, close: 1, volume: 1 }]);
+  t("no look-ahead: a bar after the decision date changes nothing", JSON.stringify(J(null, { bars: later })) === JSON.stringify(en));
+  var early = J(RISE, { now: "2026-10-24T04:00" });   // US bar 2026-10-23 closes at 2026-10-24 05:00 Bangkok
+  t("no look-ahead: a bar not closed at nowBangkok is dropped", early.asOfDate === "2026-10-22" && early.partialBarDropped === true &&
+    early.bars === 259, [early.asOfDate, early.bars]);
+  t("date after today → blocked future · unjudged", (function () { var r = J(RISE, { date: "2026-10-30" }); return r.ok === false && r.blocked === "future" && r.state === "unjudged"; })());
+  t("bad now → blocked bad-input", J(RISE, { now: "nope" }).blocked === "bad-input");
+  t("no bars → blocked no-bars · unjudged (reason no-bars) · close null", (function () {
+    var r = J(null, { bars: [] }); return r.blocked === "no-bars" && r.state === "unjudged" && r.reason === "no-bars" && r.close === null && r.sma200 === null;
+  })());
+  t("last bar 10 days before the date → blocked stale · unjudged (reason stale)", (function () {
+    var r = J(null, { bars: endBars("2026-10-13", RISE), date: "2026-10-23" });
+    return r.blocked === "stale" && r.state === "unjudged" && r.reason === "stale" && r.asOfDate === "2026-10-13";
+  })());
+  t("outside wins over no-bars (an outside symbol is judged without fetching)", (function () {
+    var r = J(null, { bars: [], symbol: "PTT.BK" }); return r.state === "outside" && r.inList === false;
+  })());
+  t("bad bars inside (null, strings, NaN) are skipped, never read as 0", (function () {
+    var b = endBars("2026-10-23", RISE).concat([null, { date: "2026-10-23", close: "x" }, { date: "2026-10-22", close: NaN }]);
+    var r = J(null, { bars: b }); return r.state === "entry" && r.close === en.close;
+  })());
+
+  console.log("== M7C verdict7C ==");
+  function V(kind, r) { return E.verdict7C(kind, r); }
+  var v;
+  v = V("buy", en);
+  t("buy · entry → per-rule · supports sma ema roc · rulesSay buy · why", v.model === "m7c" && v.compliance === "per-rule" &&
+    v.supports.join() === "sma,ema,roc" && v.opposes.length === 0 && v.rulesSay === "buy" &&
+    v.why === "เหนือ SMA200 · EMA12 เหนือ EMA26 · ROC 63 วันเป็นบวก → ENTRY", v);
+  v = V("buy", se);
+  t("buy · sell → against · opposes include sma · rulesSay sell · why หลุด SMA200 → SELL", v.compliance === "against" &&
+    v.opposes.indexOf("sma") >= 0 && v.supports.length === 0 && v.rulesSay === "sell" && v.why === "หลุด SMA200 → SELL", v);
+  v = V("buy", rd);
+  t("buy · reduce → against · opposes ema (+roc) · why REDUCE 50%", v.compliance === "against" && v.opposes.indexOf("ema") >= 0 &&
+    v.opposes.indexOf("sma") < 0 && v.why === "เหนือ SMA200 · EMA12 ไม่เหนือ EMA26 → REDUCE 50%", v);
+  v = V("buy", hd);
+  t("buy · hold → against · opposes roc only · why HOLD", v.compliance === "against" && v.opposes.join() === "roc" && v.rulesSay === "none" &&
+    v.why === "เหนือ SMA200 · EMA12 เหนือ EMA26 · ROC 63 วันไม่เป็นบวก → HOLD", v);
+  v = V("sell", se);
+  t("sell · sell → per-rule · supports sell", v.compliance === "per-rule" && v.supports.join() === "sell" && v.opposes.length === 0, v);
+  v = V("sell", rd);
+  t("sell · reduce → per-rule · supports reduce", v.compliance === "per-rule" && v.supports.join() === "reduce", v);
+  v = V("sell", en);
+  t("sell · entry → against · opposes uptrend · why ends ยังเป็นขาขึ้น", v.compliance === "against" && v.opposes.join() === "uptrend" &&
+    /ยังเป็นขาขึ้น$/.test(v.why), v);
+  v = V("sell", hd);
+  t("sell · hold → against (still an uptrend)", v.compliance === "against" && v.opposes.join() === "uptrend", v);
+  t("buy · unjudged (short) → unknown · why", (function () { var x = V("buy", sh); return x.compliance === "unknown" && x.why === "ราคาย้อนหลังไม่ถึง 200 วัน คิด SMA200 ไม่ได้"; })());
+  t("sell · unjudged (list-unknown) → unknown · why", (function () { var x = V("sell", un); return x.compliance === "unknown" && x.why === "อ่านรายชื่อ Model 7C ไม่ได้"; })());
+  t("buy · unjudged (stale / no-bars) → unknown · ข้อมูลราคาไม่พอในวันนั้น", (function () {
+    var x = V("buy", J(null, { bars: [] })); return x.compliance === "unknown" && x.why === "ข้อมูลราคาไม่พอในวันนั้น";
+  })());
+  t("buy · outside → outside · why ไม่อยู่ในรายชื่อ Model 7C", (function () { var x = V("buy", ptt); return x.compliance === "outside" && x.why === "ไม่อยู่ในรายชื่อ Model 7C" && x.rulesSay === "none"; })());
+  t("hold · entry → n/a · rulesSay still buy", (function () { var x = V("hold", en); return x.compliance === "n/a" && x.rulesSay === "buy" && x.model === "m7c"; })());
+  t("none · sell → n/a · rulesSay sell", (function () { var x = V("none", se); return x.compliance === "n/a" && x.rulesSay === "sell"; })());
+  t("verdict7C on garbage rules → unknown, no throw", (function () { var x = V("buy", null); return x.compliance === "unknown" && x.model === "m7c"; })());
+
+  t("the three rules are gone from the engine", E.evaluateRules === undefined && E.verdictFor === undefined && E.RULES_VERSION === undefined &&
+    E.DIP_PCT === undefined && E.TOUCH_BAND_PCT === undefined && E.CONFIRM_BARS === undefined);
+})();
 
 // ---- สรุป (ต้องอยู่ท้ายสุดเสมอ · section ใหม่ให้แทรกเหนือบรรทัดนี้) ----
 console.log("");

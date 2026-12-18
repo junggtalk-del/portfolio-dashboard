@@ -1,6 +1,6 @@
 "use strict";
 // ============================================================
-// ผู้ใช้ BigCache: Wave 3 engine · Bitcoin Intelligence engine + หน้า · (กล่อง Action ใน home-action-test.js)
+// ผู้ใช้ BigCache: Wave 3 engine · Bitcoin Intelligence engine + หน้า (กล่อง Action บน /home ถูกลบแล้ว 2026-12-18 · Model 7C)
 //   node scripts/big-cache-consumers-test.js
 //
 // ย้าย cache ราคาก้อนใหญ่จาก localStorage ไป BigCache (IndexedDB · memory ใน VM) — "ย้ายที่เก็บเท่านั้น"

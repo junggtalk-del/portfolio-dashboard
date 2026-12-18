@@ -3,8 +3,9 @@
   // ============================================================
   // DECISION JOURNAL — ชั้นแสดงผล (render ลง #djRoot)
   //
-  // หน้านี้ไม่คิดกฎเอง: ทุกอย่างที่เป็นการคำนวณมาจาก window.DecisionJournal (เอนจิน pure)
-  // ตัวเลขทุกตัวในคำอธิบาย (แถบแตะ · แถบทรงตัว · ย่อ · จำนวนวันยืนยัน · ช่วงเวลา) อ่านจากค่าคงที่ของเอนจิน
+  // หน้านี้ไม่คิดกฎเอง: ทุกอย่างที่เป็นการคำนวณมาจาก window.DecisionJournal (เอนจิน pure) — ตัดสินด้วย Model 7C
+  //   (judge7C / verdict7C · 2026-12-18 กฎชุดเดิม (dj-rules-1) ถูกยกเลิก ผู้ใช้สั่ง "ต่อไปใช้ model7c เท่านั้น")
+  // ตัวเลขทุกตัวในคำอธิบาย (แถบทรงตัว · จำนวนแท่งขั้นต่ำ · อายุราคา · ช่วงเวลา) อ่านจากค่าคงที่ของเอนจิน
   // ห้ามพิมพ์ตัวเลขซ้ำในไฟล์นี้ — เปลี่ยนกติกาที่เอนจินแล้วหน้าต้องเปลี่ยนตามเอง
   //
   // สถานะที่หน้าต้องบอกตรง ๆ เสมอ: กำลังโหลด · ตรงกับเซิร์ฟเวอร์ · บันทึกบนเซิร์ฟเวอร์แล้ว
@@ -47,7 +48,7 @@
   function emptyForm() {
     return {
       symbol: "", date: "", event: "", feelings: [], direction: "", horizonDays: null, action: "",
-      conviction: false, plan: "", withTrade: false, qty: "", price: "", fee: "", currency: ""
+      plan: "", withTrade: false, qty: "", price: "", fee: "", currency: ""
     };
   }
   // ฟอร์มเพิ่ม/แก้ไม้จริง (ส่วน "ไม้จริง") — ค่าที่พิมพ์ค้างเป็นสตริงทั้งหมด
@@ -58,6 +59,8 @@
   var state = {
     doc: null,              // เอกสารล่าสุดที่โหลดได้ (null = ยังไม่รู้)
     holdings: [],           // แถวจาก /api/portfolio-holdings เฉพาะ isHolding
+    m7c: { status: "loading", watchlist: null, source: null, error: null },   // รายชื่อ Model 7C (m7cLoad)
+    m7cPromise: null,
     symbols: [],            // สัญลักษณ์ให้เลือก = holdings ∪ ที่เคยบันทึก (canonical · เรียง)
     form: emptyForm(),
     preview: null,          // ผลของปุ่ม "ดูว่ากฎบอกอะไร" (ดู previewRules)
@@ -86,9 +89,10 @@
     lastImport: null,       // { text } การนำเข้าล่าสุดที่ส่งขึ้นเซิร์ฟเวอร์ — ใช้บอกสถานะข้างปุ่มนำเข้า
     methodOpen: false,      // ผู้ใช้เปิด <details> วิธีคิดอยู่ไหม (วาดใหม่แล้วไม่พับเอง)
     openEntries: {},        // id → true ของแถวใน "บันทึกทั้งหมด" ที่ผู้ใช้กางดูรายละเอียดอยู่
-    haoShowAll: false,      // การ์ดผลของการทำตามกฎ: กาง "รายตัว" ทุกรายการอยู่ไหม (false = 10 รายการแรก · จำในหน่วยความจำเท่านั้น)
     locked: false,
     loadError: null,        // เหตุผลที่โหลดเอกสารไม่สำเร็จ (ข้อความไทย) หรือ null
+    rejudge: { status: "idle", n: 0, done: 0, failed: {} },   // ตัดสินบันทึกเก่าใหม่ด้วย Model 7C · failed: { SYMBOL: "fetch" | "ref" | "list" | "split" }
+    seenEntries: false,     // เคยได้เอกสารที่มีรายการจากเซิร์ฟเวอร์ (โหลด/ยืนยัน) — งานอัตโนมัติจึงไม่เชื่อคำตอบ data: null หลังจากนั้น
     serverLoaded: false,    // เคยได้สำเนาจากเซิร์ฟเวอร์แล้วหรือยัง (โหลดสำเร็จ / PUT สำเร็จ) — false = state.doc มีแค่ร่างในเครื่อง
     holdingsError: null,    // โหลดรายการหุ้นในพอร์ตไม่สำเร็จ (ไม่ร้ายแรง)
     formError: null,        // เหตุผลที่ปุ่มบันทึกไม่ส่ง (ข้อความไทย) หรือ null
@@ -232,23 +236,8 @@
       Array.isArray(d.entries) && Array.isArray(d.trades);
   }
 
-  // haLaunchedAt = วันเริ่มใช้กล่อง Action บนหน้าแรก (ymd) เป็นคีย์ระดับเอกสารที่กล่องเขียน
-  //   mergeDocs ของเอนจินทิ้งคีย์ที่ไม่รู้จัก → ทุกครั้งที่หน้านี้รวมเอกสารต้องก๊อปกลับเอง ไม่งั้นบันทึกจากหน้านี้ลบวันเริ่มทิ้ง
-  //   launchOf(a, b, …) = ค่า ymd ตัวแรกตามลำดับที่ส่งมา · ไม่มีเลย = null (ไม่ใส่คีย์ ไม่ส่ง null)
-  function launchOf() {
-    var D = E();
-    for (var i = 0; i < arguments.length; i++) {
-      var d = arguments[i];
-      if (d && typeof d === "object" && D.isYmd(d.haLaunchedAt)) return d.haLaunchedAt;
-    }
-    return null;
-  }
-  function withLaunch(doc, ymd) {
-    if (doc && typeof doc === "object" && ymd) doc.haLaunchedAt = ymd;
-    return doc;
-  }
-  // mergeDocs + คง haLaunchedAt (ค่าของ a ก่อน b — ผู้เรียกวางสำเนาเซิร์ฟเวอร์ไว้เป็น a)
-  function mergeKeep(a, b) { return withLaunch(E().mergeDocs(a, b), launchOf(a, b)); }
+  // mergeKeep = mergeDocs ของเอนจิน (2026-12-18: เลิกก๊อป haLaunchedAt ของกล่องเดิมกลับ — คีย์นั้นหายไปพร้อมกล่อง)
+  function mergeKeep(a, b) { return E().mergeDocs(a, b); }
 
   // ---------------- โหลดข้อมูล ----------------
   function applyDoc(r) {
@@ -262,6 +251,7 @@
       state.doc = E().emptyDoc();                 // เซิร์ฟเวอร์ยังไม่มีแถวนี้ = ยังไม่เคยบันทึก
     } else if (isDocShape(data)) {
       state.doc = data;
+      if (data.entries.length || data.trades.length) state.seenEntries = true;
     } else {
       // ห้ามเอาของผิดรูปมาแสดงเป็นข้อมูล และห้ามแทนที่ของเดิมที่เคยโหลดได้
       state.syncState = "error";
@@ -297,7 +287,7 @@
     }
     each(state.holdings, function (h) { add(h.canonicalSymbol); });
     if (state.doc) {
-      each(D.liveEntries(state.doc), function (e) { add(e.symbol); });
+      each(userEntries(state.doc), function (e) { add(e.symbol); });
       each(D.liveTrades(state.doc), function (x) { add(x.symbol); });
     }
     out.sort();
@@ -325,6 +315,7 @@
     state.syncNote = null;
     state.loadError = null;
     render();
+    m7cLoad();   // รายชื่อ Model 7C อ่านใหม่ทุกครั้งที่โหลด (สำเนาบนเซิร์ฟเวอร์อาจเปลี่ยนจากอีกเครื่อง)
     var p = Promise.all([getJson(DOC_URL), getJson(HOLDINGS_URL)]).then(function (res) {
       if (seq !== loadSeq) return;              // มีรอบใหม่กว่าเริ่มไปแล้ว — คำตอบนี้เก่า
       applyHoldings(res[1]);
@@ -338,6 +329,10 @@
       render();
       var sent = (ok && pending) ? putDoc(pending) : Promise.resolve(undefined);
       if (!ok) return sent;
+      // ล้างบันทึกของกล่องเดิม (ต่อคิวหลังร่างที่ค้าง) — ล้มเหลวก็ไม่กระทบการแสดงผล (หน้าไม่แสดงของกล่องเดิมอยู่แล้ว)
+      sent = sent.then(function (r) { return runPurge().then(function () { return r; }, function () { return r; }); });
+      // ตัดสินบันทึกเก่าใหม่ด้วย Model 7C (หลังล้างกล่องเดิม ก่อนคิดผลจริง — ผลจริงใช้วันของแท่งใน rules ใหม่)
+      sent = sent.then(function (r) { return runRejudge().then(function () { return r; }, function () { return r; }); });
       // ผลจริง +7/+30/+90 ของทุกบันทึก (ไม่เก็บใน doc — คิดจากราคาจริงทุกครั้งที่เปิดหน้า สเปก §5.1)
       return sent.then(function (r) { return loadOutcomes().then(function () { return r; }); });
     });
@@ -373,6 +368,272 @@
     var p = putChain ? putChain.then(run, run) : run();
     putChain = p;
     return p;
+  }
+
+  // ---------------- งานเขียนอัตโนมัติ (2026-12-18): ล้างกล่องเดิม · ตัดสินบันทึกเก่าใหม่ด้วย Model 7C ----------------
+  // autoWrite(label, build): ต่อคิวเดียวกับการบันทึก (putChain) → GET สด → build(สำเนาสด) → ตรวจขนาด → PUT → GET ยืนยัน
+  //   build คืน { doc, changed } หรือ null (ไม่มีอะไรต้องทำ) · changed = รายการที่เปลี่ยน (ใช้ยืนยันหลัง PUT)
+  //   ไม่ส่งเลยเมื่อ GET ไม่สำเร็จ · ไม่มีคีย์ data · data ผิดรูป · data เป็น null ทั้งที่เคยเห็นเอกสารที่มีของ (state.seenEntries)
+  //   — คำตอบแบบนั้นแปลว่าอ่านไม่ครบ ถ้าส่งทับจะลบบันทึกทั้งหมดบนเซิร์ฟเวอร์ · ไม่เขียนร่าง (งานนี้ลองใหม่เองตอนเปิดหน้าครั้งถัดไป)
+  //   → Promise<{ ok, n, reason }> ไม่ reject
+  function autoWrite(label, build) {
+    function done(ok, n, reason) { return { ok: ok, n: n, reason: reason }; }
+    function run() {
+      var D = E();
+      var changed = [];
+      return getJson(DOC_URL).then(function (r) {
+        if (!r.ok) return done(false, 0, "get");
+        var body = r.body;
+        if (!body || typeof body !== "object" || !Object.prototype.hasOwnProperty.call(body, "data")) return done(false, 0, "no-data");
+        var server;
+        if (body.data === null) {
+          if (state.seenEntries) return done(false, 0, "null-after-data");
+          server = D.emptyDoc();
+        } else if (isDocShape(body.data)) {
+          server = body.data;
+        } else {
+          return done(false, 0, "malformed");
+        }
+        var out = build(server);
+        if (!out || !out.doc) return done(true, 0, "nothing");
+        changed = arr(out.changed);
+        if (D.docBytes(out.doc) > D.MAX_DOC_BYTES) return done(false, 0, "size");
+        return sendJson(DOC_URL, "PUT", { data: out.doc }).then(function (w) {
+          if (!w.ok) return done(false, 0, "put");
+          return getJson(DOC_URL).then(function (c) {
+            var cd = c.ok && c.body ? c.body.data : null;
+            if (!isDocShape(cd) || !covers(cd, { entries: changed, trades: [] })) return done(false, 0, "confirm");
+            state.doc = state.doc ? D.mergeDocs(cd, state.doc) : cd;
+            if (cd.entries.length || cd.trades.length) state.seenEntries = true;
+            return done(true, changed.length, null);
+          });
+        });
+      }).then(null, function (e) {
+        logError("งานอัตโนมัติ " + label, e);
+        return done(false, 0, "error");
+      });
+    }
+    var p = putChain ? putChain.then(run, run) : run();
+    putChain = p;
+    return p;
+  }
+
+  // ---- ล้างบันทึกของกล่องเดิม (สเปก §4 · ผู้ใช้สั่ง "ลบออกไปด้วยเลย เริ่มใหม่กับ model7C") ----
+  var PURGE_BACKUP_KEY = "dj_purge_home_action_v1";
+  var HA_LS_PREFIX = "home_action_";
+  // ตราประทับของ tombstone ต้องใหม่กว่ารายการเดิมเสมอ (อีกเครื่องที่นาฬิกาเดินเร็วอาจเขียนรายการไว้ "ในอนาคต") — ไม่งั้น mergeDocs ให้ตัวเดิมชนะ
+  function laterStamp(stamp, prev) {
+    var p = Date.parse(prev);
+    if (typeof prev !== "string" || !isFinite(p) || prev < stamp) return stamp;
+    return new Date(p + 1).toISOString();
+  }
+  function hasOldBox(doc) {
+    if (!doc || typeof doc !== "object") return false;
+    if (Object.prototype.hasOwnProperty.call(doc, "haLaunchedAt")) return true;
+    var hit = false;
+    each(E().liveEntries(doc), function (e) { if (isOldBox(e)) hit = true; });
+    return hit;
+  }
+  function oldBoxEntries(doc) {
+    var out = [];
+    each(E().liveEntries(doc), function (e) { if (isOldBox(e)) out.push(e); });
+    return out;
+  }
+  // purgeBuild(stamp)(server) → สำเนาของ server ที่ entry ของกล่องเดิมทุกตัวเป็น tombstone + ไม่มี haLaunchedAt · ไม่มีอะไรต้องทำ = null
+  function purgeBuild(stamp) {
+    return function (server) {
+      var D = E();
+      if (!hasOldBox(server)) return null;
+      var changed = [], entries = [], k;
+      each(server.entries, function (e) {
+        if (isOldBox(e) && !(e && e.deletedAt)) {
+          var copy = {};
+          for (k in e) if (Object.prototype.hasOwnProperty.call(e, k)) copy[k] = e[k];
+          var tomb = D.tombstone(copy, laterStamp(stamp, e.updatedAt));
+          if (tomb) { changed.push(tomb); entries.push(tomb); return; }
+        }
+        entries.push(e);
+      });
+      var doc = {};
+      for (k in server) if (Object.prototype.hasOwnProperty.call(server, k) && k !== "haLaunchedAt") doc[k] = server[k];
+      doc.entries = entries;
+      doc.updatedAt = stamp;
+      return { doc: doc, changed: changed };
+    };
+  }
+  function purgeLocalKeys() {
+    var keys = [];
+    try {
+      var ls = window.localStorage;
+      if (!ls) return;
+      for (var i = 0; i < ls.length; i++) {
+        var key = ls.key(i);
+        if (typeof key === "string" && key.indexOf(HA_LS_PREFIX) === 0) keys.push(key);
+      }
+    } catch (e) { return; }
+    each(keys, function (key) { lsRemove(key); });
+  }
+  // สำรองครั้งเดียวใน BigCache (IndexedDB) ก่อนงานที่ลบ/เปลี่ยนของเดิม — มีอยู่แล้ว = ไม่เขียนทับ · ไม่มี BigCache/เขียนไม่ได้ = ทำงานต่อ
+  function backupOnce(key, make) {
+    var bc = window.BigCache;
+    if (!bc || typeof bc.get !== "function" || typeof bc.set !== "function") return Promise.resolve(false);
+    return Promise.resolve(bc.get(key)).then(function (have) {
+      if (have != null) return false;
+      return Promise.resolve(bc.set(key, make())).then(function (ok) { return ok === true; });
+    }).then(null, function () { return false; });
+  }
+  // ---- ตัดสินบันทึกเก่าใหม่ด้วย Model 7C ครั้งเดียว (สเปก §5 · ผู้ใช้เลือก "(1) ตัดสินใหม่ด้วย Model 7C") ----
+  //   เป้าหมาย = บันทึกของผู้ใช้ที่ rules ยังไม่ใช่ Model 7C · ตัดสินจากราคาที่รู้ได้ตอนเขียน (createdAt เวลากรุงเทพ)
+  //   · createdAt เสีย → 23:59 ของวันที่บันทึก · หุ้นนอกรายชื่อตัดสินได้เลย (ไม่ดึงราคา) · ดึงราคาไม่ได้ = คงของเดิม + ชิปบอกเหตุ
+  //   · อ่านรายชื่อไม่ได้ = ไม่ตัดสินเลย (รอเปิดหน้าครั้งถัดไป) · สำรองบันทึกเดิมทั้งก้อนครั้งเดียวก่อน PUT
+  //   · ตอน PUT แทนเฉพาะรายการที่สำเนาสดยังไม่ถูกลบ · updatedAt เท่าตอนตัดสิน · ยังไม่ใช่ Model 7C (ไม่ทับสิ่งที่แก้จากที่อื่นระหว่างนั้น)
+  var REJUDGE_BACKUP_KEY = "dj_backup_before_m7c_v1";
+  function bangkokOf(iso) {
+    if (typeof iso !== "string") return null;
+    var ms = Date.parse(iso);
+    if (!isFinite(ms)) return null;
+    return new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 16);
+  }
+  function rejudgeNow(e) {
+    var at = bangkokOf(e.createdAt);
+    if (at) return at;
+    return E().isYmd(e.date) ? e.date + "T23:59" : null;
+  }
+  // บันทึกที่ต้องตัดสิน (ใหม่) ด้วย Model 7C: กฎชุดเดิม (dj-rules-1) · หรือบันทึกตอนอ่านรายชื่อ Model 7C ไม่ได้ (m7c ·
+  //   unjudged · list-unknown — ผู้ตรวจรอบสุดท้าย I1: ไม่งั้นค้างเป็น "ไม่รู้" ตลอดไป) — ตัดสิน ณ เวลาที่เขียน เท่ากับที่ฟอร์มจะตัดสิน
+  function needsRejudge(e) {
+    var r = obj(e.rules);
+    if (r.model !== E().M7C_MODEL) return true;
+    return r.state === "unjudged" && r.reason === "list-unknown";
+  }
+  function rejudgeTargets(doc) {
+    var out = [];
+    each(userEntries(doc), function (e) { if (needsRejudge(e)) out.push(e); });
+    return out;
+  }
+  // ราคาอ้างอิงของบันทึก (ที่ outcomes ใช้คิด +7/+30/+90 · คาดถูก): วันของแท่งอ้างอิง หรือราคาปิดที่แช่แข็งไว้
+  function hasRef(rules) {
+    var r = obj(rules);
+    return E().refDateOf(r) !== null || (typeof r.close === "number" && isFinite(r.close) && r.close > 0);
+  }
+  // rules ที่แช่แข็ง = ผลของ judge7C ไม่รวม ok/blocked + staleSource (รูปเดียวกับที่ฟอร์มบันทึก)
+  function frozenRules(r, sourceType) {
+    var out = {}, k;
+    for (k in r) if (Object.prototype.hasOwnProperty.call(r, k) && k !== "ok" && k !== "blocked") out[k] = r[k];
+    out.staleSource = sourceType === "SERVER_CACHED_DATA";
+    return out;
+  }
+  function rejudgeBuild(judged, stamp) {
+    return function (server) {
+      var byId = {}, changed = [], entries = [], k;
+      each(judged, function (j) { byId[j.id] = j; });
+      each(server.entries, function (e) {
+        var j = e && typeof e.id === "string" && Object.prototype.hasOwnProperty.call(byId, e.id) ? byId[e.id] : null;
+        if (j && !e.deletedAt && e.updatedAt === j.base && needsRejudge(e) && !isOldBox(e)) {
+          var copy = {};
+          for (k in e) if (Object.prototype.hasOwnProperty.call(e, k)) copy[k] = e[k];
+          copy.rules = j.rules;
+          copy.verdict = j.verdict;
+          copy.updatedAt = laterStamp(stamp, e.updatedAt);
+          changed.push(copy);
+          entries.push(copy);
+          return;
+        }
+        entries.push(e);
+      });
+      if (!changed.length) return null;
+      var doc = {};
+      for (k in server) if (Object.prototype.hasOwnProperty.call(server, k)) doc[k] = server[k];
+      doc.entries = entries;
+      doc.updatedAt = stamp;
+      return { doc: doc, changed: changed };
+    };
+  }
+  function runRejudge() {
+    var D = E();
+    var targets = state.serverLoaded ? rejudgeTargets(state.doc) : [];
+    if (!targets.length) {
+      state.rejudge = state.rejudge.status === "done" ? { status: "done", n: state.rejudge.n, done: state.rejudge.done, failed: {} }
+        : { status: "idle", n: 0, done: 0, failed: {} };
+      return Promise.resolve(state.rejudge);
+    }
+    var run = { status: "running", n: targets.length, done: 0, failed: {} };
+    state.rejudge = run;
+    safeRender("เริ่มตัดสินบันทึกเก่าใหม่");
+    var bySym = {}, syms = [];
+    each(targets, function (e) {
+      var sym = D.canonicalSymbol(e.symbol) || "";
+      if (!Object.prototype.hasOwnProperty.call(bySym, sym)) { bySym[sym] = []; syms.push(sym); }
+      bySym[sym].push(e);
+    });
+    var judged = [];
+    // → false (nothing judged) when the new rules would lose the price reference the entry has: prices that no longer
+    //   reach its date (0 bars now · a short server cache) — the entry keeps its rules and is tried again next load
+    //   (final review C1: the reference is what +7/+30/+90 and คาดถูก are measured from)
+    function judgeOne(e, bars, sourceType, watch) {
+      var r = D.judge7C(bars, { date: e.date, nowBangkok: rejudgeNow(e), symbol: e.symbol, watchlist: watch });
+      var rules = frozenRules(r, sourceType);
+      if (hasRef(e.rules) && !hasRef(rules)) return false;
+      judged.push({ id: e.id, base: e.updatedAt, rules: rules, verdict: D.verdict7C(obj(e.action).kind, rules) });
+      return true;
+    }
+    function finish(status, n) {
+      if (state.rejudge !== run) return run;     // มีรอบใหม่กว่าเริ่มแล้ว
+      run.status = status;
+      run.done = n;
+      safeRender("ตัดสินบันทึกเก่าใหม่");
+      return run;
+    }
+    return m7cReady().then(function (list) {
+      list = list || {};
+      if (list.status !== "ok" || !Array.isArray(list.watchlist)) {
+        each(syms, function (s) { run.failed[s] = list.split ? "split" : "list"; });
+        return finish("waiting", 0);
+      }
+      var watch = list.watchlist;
+      // every symbol's prices are fetched — those outside the list too: judged "outside" all the same, but the as-of bar
+      // and close are what the entry's outcomes are measured from (final review C1 · spec §4.2), as the form records them
+      return pool(syms, OHLC_CONCURRENCY, function (sym) {
+        var min = null;
+        each(bySym[sym], function (e) { if (D.isYmd(e.date) && (min === null || e.date < min)) min = e.date; });
+        var start = min ? D.ymdAdd(min, -HISTORY_DAYS) : null;
+        return fetchBars(sym, start).then(function (res) {
+          if (!res.ok) { run.failed[sym] = "fetch"; return; }
+          each(bySym[sym], function (e) { if (!judgeOne(e, res.bars, res.sourceType, watch)) run.failed[sym] = "ref"; });
+        }).then(null, function (err) {
+          logError("ตัดสินบันทึกเก่าใหม่ " + sym, err);
+          run.failed[sym] = "fetch";
+        });
+      }).then(function () {
+        if (!judged.length) return finish("waiting", 0);
+        var stamp = nowIso();
+        var snapshot = JSON.parse(JSON.stringify(targets));
+        return backupOnce(REJUDGE_BACKUP_KEY, function () { return { at: stamp, entries: snapshot }; }).then(function () {
+          return autoWrite("ตัดสินบันทึกเก่าใหม่", rejudgeBuild(judged, stamp));
+        }).then(function (res) {
+          if (!res.ok) return finish("waiting", 0);
+          var failedAny = false, s;
+          for (s in run.failed) if (Object.prototype.hasOwnProperty.call(run.failed, s)) failedAny = true;
+          return finish(failedAny || res.n < targets.length ? "waiting" : "done", res.n);
+        });
+      });
+    }).then(null, function (err) {
+      logError("ตัดสินบันทึกเก่าใหม่", err);
+      return finish("waiting", 0);
+    });
+  }
+
+  function runPurge() {
+    purgeLocalKeys();
+    if (!state.serverLoaded || !hasOldBox(state.doc)) return Promise.resolve({ ok: true, n: 0, reason: "nothing" });
+    var stamp = nowIso();
+    var snapshot = JSON.parse(JSON.stringify(oldBoxEntries(state.doc)));
+    return backupOnce(PURGE_BACKUP_KEY, function () { return { at: stamp, entries: snapshot }; }).then(function () {
+      return autoWrite("ล้างกล่องเดิม", purgeBuild(stamp));
+    }).then(function (res) {
+      if (res.ok && res.n) safeRender("ล้างกล่องเดิม");
+      return res;
+    });
   }
 
   // doc ครอบ sub ครบไหม: ทุกรายการ (ที่มี id) ของ sub อยู่ใน doc ด้วยตราประทับเท่ากันหรือใหม่กว่า
@@ -476,8 +737,7 @@
       else return fail("ข้อมูลบนเซิร์ฟเวอร์ผิดรูป จึงไม่ส่งทับ");
       var bytes;
       try {
-        // haLaunchedAt: สำเนาเซิร์ฟเวอร์ก่อน → ของที่จะส่ง → ที่หน้านี้โหลดไว้ (ไม่มีเลย = ไม่ใส่คีย์)
-        merged = withLaunch(D.mergeDocs(server, full), launchOf(server, full, state.doc));
+        merged = D.mergeDocs(server, full);
         bytes = D.docBytes(merged);
       } catch (e) {
         merged = null;
@@ -622,7 +882,7 @@
     if (!D || !state.doc) return Promise.resolve();
     var groups = {}, syms = [];
     try {
-      each(D.liveEntries(state.doc), function (e) {
+      each(userEntries(state.doc), function (e) {
         var sym = D.canonicalSymbol(e.symbol);
         if (!sym || !D.isYmd(e.date) || typeof e.id !== "string") return;
         var g = groups[sym];
@@ -695,7 +955,6 @@
     var h = valOf("djHorizon"), hn = Number(h);
     f.horizonDays = (h !== "" && isFinite(hn)) ? hn : null;
     f.action = valOf("djAction");
-    f.conviction = checkedOf("djConviction");
     f.plan = valOf("djPlan");
     f.withTrade = checkedOf("djWithTrade");
     f.qty = valOf("djQty");
@@ -713,7 +972,6 @@
     setV("djDirection", f.direction);
     setV("djHorizon", f.horizonDays == null ? "" : String(f.horizonDays));
     setV("djAction", f.action);
-    setC("djConviction", f.conviction);
     setV("djPlan", f.plan);
     setC("djWithTrade", f.withTrade);
     setV("djQty", f.qty);
@@ -729,21 +987,91 @@
   }
   function isTradeAction(kind) { return kind === "buy" || kind === "sell"; }
 
-  // ---------------- ดูว่ากฎบอกอะไร ----------------
-  // preview = { status, symbol, date, now, bars, sourceType, notFound, error, memo }
-  //   status: loading | bad-symbol | blocked (future/bad-input/stale) | failed | no-bars | ok
-  //   now ถูกแช่ไว้ตอนดู — ตอนบันทึกคิดกฎซ้ำจากแท่งชุดเดิมและเวลาเดิม (สิ่งที่บันทึก = สิ่งที่เห็นบนจอ)
-  function rulesFor(p, conviction) {
-    var key = conviction ? "y" : "n";
-    if (!p.memo) p.memo = {};
-    if (!p.memo[key]) {
-      var r = E().evaluateRules(p.bars || [], { date: p.date, nowBangkok: p.now, symbol: p.symbol, conviction: conviction });
-      r.staleSource = p.sourceType === "SERVER_CACHED_DATA";   // /api/ohlc ดึงสดไม่ได้ ใช้สำเนาบนเซิร์ฟเวอร์
-      p.memo[key] = r;
-    }
-    return p.memo[key];
+  // ---------------- รายชื่อ Model 7C (สเปก 2026-12-18 §3 "The watchlist") ----------------
+  // อ่านสำเนาค่าตั้งบนเซิร์ฟเวอร์ (?doc=sdt) ทุกครั้งที่โหลดหน้า ก่อนตัดสินอะไร แล้วใช้ตัวที่ใหม่กว่า (savedAt) ระหว่างค่าตั้งของ
+  //   เครื่องนี้ (sdtConfig_v2) กับสำเนาบนเซิร์ฟเวอร์ — คำตัดสินถูกแช่แข็ง เครื่องแรกที่เปิดหน้าจึงต้องไม่ล็อกรายชื่อเก่าของตัวเองไว้
+  //   ไม่มีสำเนาและไม่มีค่าตั้งของเครื่องนี้ = ผู้ใช้ไม่เคยแก้ → รายชื่อตั้งต้นของ Model 7C
+  //   อ่านสำเนาไม่ได้และไม่มีค่าตั้งของเครื่องนี้ = ไม่รู้รายชื่อ (status "unknown") → ไม่แช่แข็งอะไร: ฟอร์มบันทึกเป็น "ตัดสินไม่ได้"
+  //   และการตัดสินบันทึกเก่าใหม่รอรอบหน้า · สมาชิกภาพใช้ parseTicker ของ store (เอนจินทำ) ตัวเดียวกับหน้า Model 7C
+  function m7cOwnConfig(S) {
+    var keys = S.KEYS || {}, raw = null;
+    each([keys.config, keys.configV1], function (k) {
+      if (raw || typeof k !== "string") return;
+      var txt = lsGet(k);
+      if (!txt) return;
+      try {
+        var o = JSON.parse(txt);
+        if (o && typeof o === "object" && !Array.isArray(o)) raw = o;
+      } catch (e) { /* ค่าเสีย = ไม่มีค่าตั้งของเครื่องนี้ */ }
+    });
+    if (!raw) return null;
+    var cfg = S.cleanConfig(raw);
+    // บันทึกก่อนรอบแปดไม่มี savedAt = ผู้ใช้แก้เอง แต่เก่ากว่าทุกตรา (กติกาเดียวกับ SystemTradingStore.loadConfig)
+    if (!Object.prototype.hasOwnProperty.call(raw, "savedAt")) cfg.savedAt = 1;
+    return cfg;
   }
-  function convictionNow() { return state.form.action === "buy" && state.form.conviction === true; }
+  function stampOf(v) { return typeof v === "number" && isFinite(v) && v > 0 ? v : 0; }
+  function m7cListOf(S, cfg) {
+    var out = [];
+    each(S.watchlistOf(cfg), function (w) {
+      if (w && typeof w.ticker === "string") out.push({ ticker: w.ticker, grade: typeof w.grade === "string" ? w.grade : null });
+    });
+    return out;
+  }
+  var m7cSeq = 0;
+  var M7C_SPLIT_TEXT = "ค่าตั้งของเครื่องนี้ไม่ตรงกับชุดบนเซิร์ฟเวอร์ — เลือกชุดที่หน้า System Daily Trading";
+  function m7cLoad() {
+    var S = window.SystemTradingStore;
+    var seq = ++m7cSeq;
+    if (!S || typeof S.readRemoteConfig !== "function" || typeof S.cleanConfig !== "function" || typeof S.watchlistOf !== "function") {
+      state.m7c = { status: "unknown", watchlist: null, source: null, error: "โหลดตัวอ่านค่าตั้ง Model 7C ไม่สำเร็จ" };
+      state.m7cPromise = Promise.resolve(state.m7c);
+      return state.m7cPromise;
+    }
+    state.m7c = { status: "loading", watchlist: null, source: null, error: null };
+    var p = Promise.resolve().then(function () { return S.readRemoteConfig(); }).then(null, function (e) {
+      return { state: "error", error: String((e && e.message) || e || "") };
+    }).then(function (rc) {
+      var own = null, cfg = null, source = null, split = false, next;
+      try { own = m7cOwnConfig(S); } catch (e) { own = null; }
+      if (rc && rc.state === "ok" && rc.config) {
+        // two sets of settings (2026-12-18 · the user: "หน้าเวบ แสดง 3 สัญญาณ แต่หน้า mobile แสดง 2 สัญญาณ"): this
+        // browser's list and the copy's differ → neither is assumed — "newer" can be the stale one (settings saved before
+        // round eight are stamped 1; a test browser writes the same copy) and a verdict is frozen. The list is unknown
+        // until the user picks a set at System Daily Trading (its two-sets card): nothing is judged against it meanwhile.
+        try { split = !!own && JSON.stringify(m7cListOf(S, own)) !== JSON.stringify(m7cListOf(S, rc.config)); } catch (e) { split = true; }
+        if (split) cfg = null;
+        else if (own && stampOf(own.savedAt) >= stampOf(rc.savedAt)) { cfg = own; source = "own"; }
+        else { cfg = rc.config; source = "remote"; }
+      } else if (rc && rc.state === "none") {
+        if (own) { cfg = own; source = "own"; } else { cfg = S.cleanConfig(null); source = "default"; }
+      } else if (own) { cfg = own; source = "own"; }
+      try {
+        next = split ? { status: "unknown", watchlist: null, source: null, split: true, error: M7C_SPLIT_TEXT }
+          : cfg ? { status: "ok", watchlist: m7cListOf(S, cfg), source: source, error: null }
+          : { status: "unknown", watchlist: null, source: null, error: (rc && rc.error) || "" };
+      } catch (e) { next = { status: "unknown", watchlist: null, source: null, error: String((e && e.message) || e || "") }; }
+      if (seq === m7cSeq) state.m7c = next;
+      return next;
+    });
+    state.m7cPromise = p;
+    return p;
+  }
+  function m7cReady() { return state.m7cPromise || m7cLoad(); }
+
+  // ---------------- ดูว่ากฎบอกอะไร (Model 7C) ----------------
+  // preview = { status, symbol, date, now, bars, sourceType, notFound, error, watchlist, m7cStatus, memo }
+  //   status: loading | bad-symbol | blocked (future/bad-input/stale/no-engine) | failed | no-bars | ok
+  //   now + watchlist ถูกแช่ไว้ตอนดู — ตอนบันทึกคิดซ้ำจากแท่ง เวลา และรายชื่อชุดเดิม (สิ่งที่บันทึก = สิ่งที่เห็นบนจอ)
+  function rulesFor(p) {
+    if (!p.memo) p.memo = {};
+    if (!p.memo.r) {
+      var r = E().judge7C(p.bars || [], { date: p.date, nowBangkok: p.now, symbol: p.symbol, watchlist: p.watchlist || null });
+      r.staleSource = p.sourceType === "SERVER_CACHED_DATA";   // /api/ohlc ดึงสดไม่ได้ ใช้สำเนาบนเซิร์ฟเวอร์
+      p.memo.r = r;
+    }
+    return p.memo.r;
+  }
 
   function previewRules() {
     readForm();
@@ -761,7 +1089,7 @@
       return Promise.resolve();
     }
     // วันที่ใช้ไม่ได้ / อยู่ในอนาคต → เอนจินบอกได้ทันทีโดยไม่ต้องดึงราคา
-    var pre = D.evaluateRules([], { date: date, nowBangkok: now, symbol: sym, conviction: false });
+    var pre = D.judge7C([], { date: date, nowBangkok: now, symbol: sym, watchlist: null });
     if (pre.blocked === "bad-input" || pre.blocked === "future") {
       state.preview = { status: "blocked", blocked: pre.blocked, symbol: sym, date: date, now: now, bars: [], memo: {} };
       render();
@@ -769,15 +1097,20 @@
     }
     state.preview = { status: "loading", symbol: sym, date: date, now: now };
     render();
-    return fetchBars(sym, D.ymdAdd(date, -HISTORY_DAYS)).then(function (res) {
+    return Promise.all([fetchBars(sym, D.ymdAdd(date, -HISTORY_DAYS)), m7cReady()]).then(function (all) {
       if (seq !== previewSeq) return;
+      var res = all[0], list = all[1] || {};
       if (!res.ok) {
         state.preview = { status: "failed", symbol: sym, date: date, now: now, error: res.error || "" };
         render();
         return;
       }
-      var p = { status: "", symbol: sym, date: date, now: now, bars: res.bars, sourceType: res.sourceType, notFound: !!res.notFound, memo: {} };
-      var rules = rulesFor(p, false);
+      var p = {
+        status: "", symbol: sym, date: date, now: now, bars: res.bars, sourceType: res.sourceType, notFound: !!res.notFound,
+        watchlist: list.status === "ok" ? list.watchlist : null, m7cStatus: list.status === "ok" ? "ok" : "unknown",
+        m7cError: list.error || "", m7cSplit: !!list.split, memo: {}
+      };
+      var rules = rulesFor(p);
       p.status = rules.ok ? "ok" : (rules.blocked === "no-bars" ? "no-bars" : "blocked");
       p.blocked = rules.blocked;
       state.preview = p;
@@ -823,8 +1156,7 @@
     if (!findKey(D.ACTIONS, f.action)) missing.push("ทำอะไร");
     if (missing.length) return refuse("ยังไม่ได้เลือก: " + missing.join(" · "));
 
-    var conviction = f.action === "buy" && f.conviction === true;
-    var full = rulesFor(p, conviction);
+    var full = rulesFor(p);
     if (!(full.ok || full.blocked === "no-bars")) return refuse("ยังบันทึกไม่ได้ — ดูเหตุผลในกล่องกฎด้านบน");
     var rules = {}, k;
     for (k in full) {
@@ -840,9 +1172,9 @@
       date: p.date, symbol: p.symbol, label: "",
       context: { event: trimStr(f.event), feelings: feelings, note: "" },
       view: { direction: f.direction, horizonDays: f.horizonDays },
-      action: { kind: f.action, plan: trimStr(f.plan), conviction: conviction, tradeIds: [] },
+      action: { kind: f.action, plan: trimStr(f.plan), tradeIds: [] },
       rules: rules,
-      verdict: D.verdictFor(f.action, rules),
+      verdict: D.verdict7C(f.action, rules),
       review: { reviewedAt: null, selfVerdict: null, lesson: "" }
     };
     var trades = [];
@@ -898,7 +1230,7 @@
     state.confirmDelId = null;
     state.logMsg = null;
     var found = null;
-    if (state.doc) each(D.liveEntries(state.doc), function (e) { if (!found && e.id === id) found = e; });
+    if (state.doc) each(userEntries(state.doc), function (e) { if (!found && e.id === id) found = e; });
     if (!found) {
       state.logMsg = "ไม่พบบันทึกนี้ (อาจถูกลบไปแล้ว) — ไม่ได้ส่งอะไร";
       safeRender("ลบไม่สำเร็จ");
@@ -956,7 +1288,7 @@
   function dueList() {
     var D = E(), out = [];
     if (!state.doc) return out;
-    each(D.liveEntries(state.doc), function (e) {
+    each(userEntries(state.doc), function (e) {
       if (typeof e.id !== "string") return;
       var o = state.outcomesById[e.id];
       if (o && typeof o === "object" && D.reviewDue(e, o)) out.push({ e: e, o: o });
@@ -989,7 +1321,7 @@
     }
     if (state.saving) return no("กำลังบันทึกรายการก่อนหน้าอยู่ — รอสักครู่แล้วกดอีกครั้ง");
     var found = null;
-    if (state.doc) each(D.liveEntries(state.doc), function (e) { if (!found && e.id === id) found = e; });
+    if (state.doc) each(userEntries(state.doc), function (e) { if (!found && e.id === id) found = e; });
     if (!found) return no("ไม่พบบันทึกนี้ (อาจถูกลบไปแล้ว) — ไม่ได้ส่งอะไร");
     if (!D.reviewDue(found, state.outcomesById[id])) return no("บันทึกนี้ยังไม่ถึงกำหนดทบทวน หรือทบทวนไปแล้ว — ไม่ได้ส่งอะไร");
     if (REVIEW_VERDICTS.indexOf(verdict) < 0) return no("เลือกก่อนว่ามองย้อนกลับไปแล้ว ตัดสินใจครั้งนี้ถูก ผิด หรือก้ำกึ่ง");
@@ -1219,11 +1551,11 @@
       entriesSub = "ไม้จริง " + D.liveTrades(state.doc).length + " · รอทบทวน " + dueN +
         (state.outcomesLoading ? " · กำลังดึงราคา…" : "");
     }
-    var entriesTile = tileHtml({ n: known ? String(D.liveEntries(state.doc).length) : "—", label: "บันทึกทั้งหมด", sub: entriesSub,
+    var entriesTile = tileHtml({ n: known ? String(userEntries(state.doc).length) : "—", label: "บันทึกทั้งหมด", sub: entriesSub,
       hue: "indigo", ico: "fileText", href: "#djLog" });
     var tiles = dueLink + '<div class="dj-tiles">' + entriesTile + factTiles(known) + "</div>";
     if (!known && state.doc) {
-      tiles += '<p class="dj-note">เฉพาะร่างในเครื่องนี้: บันทึก ' + D.liveEntries(state.doc).length + " · ไม้จริง " +
+      tiles += '<p class="dj-note">เฉพาะร่างในเครื่องนี้: บันทึก ' + userEntries(state.doc).length + " · ไม้จริง " +
         D.liveTrades(state.doc).length + " — ยังไม่รู้ว่าบนเซิร์ฟเวอร์มีอะไร</p>";
     }
     var hnote = state.holdingsError
@@ -1241,17 +1573,18 @@
     if (!state.doc) return null;
     try { return D.fifo(D.liveTrades(state.doc), lastCloses()); } catch (e) { logError("คิดไม้จริง", e); return null; }
   }
-  // สถิติ (ตามกฎ · คาดถูก · ตารางสถิติ) นับเฉพาะบันทึกที่เขียนเองบนหน้านี้ — entry จากกล่อง Action (source "home-action")
+  // สถิติ (ตามกฎ · คาดถูก · ตารางสถิติ) นับบันทึกของผู้ใช้ (userEntries) — เดิมกันรายการของกล่อง Action ออกตรงนี้บนหน้านี้ — entry จากกล่อง Action (source "home-action")
   //   ไม่มี view/verdict ไม่ใช่คำทำนายของผู้ใช้ จึงไม่เข้าสถิติ · แต่ยังขึ้นในบันทึกทั้งหมดและนับในกล่อง "บันทึกทั้งหมด"
-  function manualEntries() {
+  //   2026-12-18: นับเฉพาะคำตัดสินของ Model 7C — บันทึกที่ยังรอตัดสินใหม่ (กฎชุดเดิม (dj-rules-1)) ไม่เข้ากล่อง/สถิติ/ตัวกรอง
+  function statEntries() {
     var out = [];
-    if (state.doc) each(E().liveEntries(state.doc), function (e) { if (!isHomeAction(e)) out.push(e); });
+    each(userEntries(state.doc), function (e) { if (isM7c(e.verdict)) out.push(e); });
     return out;
   }
   function statsNow() {
     var D = E();
     if (!state.doc) return null;
-    try { return D.stats(manualEntries(), state.outcomesById); } catch (e) { logError("คิดสถิติ", e); return null; }
+    try { return D.stats(statEntries(), state.outcomesById); } catch (e) { logError("คิดสถิติ", e); return null; }
   }
   // สีไอคอนของกล่อง = ป้ายจำหมวด · สถานะกำไร/ขาดทุน = pnlCls ตัวเดียวกับตัวเลข (ล็อกอยู่ = XXX ไม่ลงสี)
   //   dj-8: สถานะนั้นเป็นโทนของการ์ดแก้วด้วย กำไร → gc-calm · ขาดทุน → gc-danger · ศูนย์/ล็อกอยู่ → gc-neutral (สีบอกได้ว่ากำไรหรือขาดทุน)
@@ -1278,12 +1611,12 @@
     function realized(label, sub) { return tileHtml({ n: "—", label: label, sub: sub, hue: "sky", ico: "barChart" }); }
     if (!known) return rule("—") + pred("—") + opened("—") + realized(realizedLabel);
     var per = 0, judgedC = 0;
-    each(manualEntries(), function (e) {
+    each(statEntries(), function (e) {
       var c = obj(e.verdict).compliance;
       if (c === "per-rule") { per++; judgedC++; } else if (c === "against") judgedC++;
     });
     var out = rule(judgedC ? per + " / " + judgedC : "—",
-      judgedC ? "จากการซื้อ/ขายที่ตัดสินได้" : "ยังไม่มีการซื้อ/ขายที่ตัดสินได้");
+      judgedC ? "จากการซื้อ/ขายที่ Model 7C ตัดสินได้" : "ยังไม่มีการซื้อ/ขายที่ Model 7C ตัดสินได้");
     var st = statsNow();
     var bp = st ? st.byPrediction : null;
     var predSub = state.outcomesLoading ? "กำลังดึงราคา… ตัวเลขอาจยังไม่ครบ"
@@ -1340,7 +1673,7 @@
     wrong: { cls: "is-bad", text: "คาดผิด" },
     flat: { cls: "is-muted", text: "ทรงตัว" }
   };
-  var COMPLIANCE_KEYS = ["per-rule", "against", "unknown", "n/a"];
+  var COMPLIANCE_KEYS = ["per-rule", "against", "unknown", "outside", "n/a"];
 
   function obj(x) { return x && typeof x === "object" && !Array.isArray(x) ? x : {}; }
   function arr(x) { return Array.isArray(x) ? x : []; }
@@ -1367,9 +1700,7 @@
   function searchText(e) {
     var D = E(), ctx = obj(e.context), act = obj(e.action), v = obj(e.verdict), vw = obj(e.view);
     var bits = [D.canonicalSymbol(e.symbol) || String(e.symbol || ""), String(e.date || ""), ctx.event, act.plan, obj(e.review).lesson, v.why,
-      thaiOf(D.ACTIONS, actionKindOf(e)), (VERDICT_VIEW[v.compliance] || {}).text, thaiOf(D.DIRECTIONS, vw.direction)];
-    var resp = obj(e.ha).response;
-    if (isHomeAction(e) && Object.prototype.hasOwnProperty.call(HA_RESPONSE_VIEW, resp)) bits.push(HA_RESPONSE_VIEW[resp].text);
+      thaiOf(D.ACTIONS, obj(e.action).kind), (VERDICT_VIEW[v.compliance] || {}).text, thaiOf(D.DIRECTIONS, vw.direction)];
     each(arr(ctx.feelings), function (k) { bits.push(thaiOf(D.FEELINGS, k)); });
     var out = [];
     each(bits, function (b) { if (typeof b === "string" && b) out.push(b); });
@@ -1386,8 +1717,8 @@
     var D = E(), f = state.filters;
     if (f.symbol && D.canonicalSymbol(e.symbol) !== f.symbol) return false;
     if (f.feeling && arr(obj(e.context).feelings).indexOf(f.feeling) < 0) return false;
-    if (f.compliance && obj(e.verdict).compliance !== f.compliance) return false;
-    if (f.action && actionKindOf(e) !== f.action) return false;
+    if (f.compliance && (!isM7c(e.verdict) || obj(e.verdict).compliance !== f.compliance)) return false;
+    if (f.action && obj(e.action).kind !== f.action) return false;
     if (f.q && trimStr(f.q) && !matchesSearch(e, f.q)) return false;
     return true;
   }
@@ -1431,25 +1762,34 @@
       "</div>";
   }
 
-  // ชิป "กฎบอกว่า" จาก rules ที่แช่แข็ง · สีตามคำตัดสินที่แช่แข็ง: สนับสนุนสิ่งที่ทำ = เขียว · ค้าน = แดง · อื่น ๆ = เทา
-  function logRuleChips(rules, verdict) {
-    var sup = arr(verdict.supports), opp = arr(verdict.opposes);
-    function chip(rid, text) {
-      var cls = sup.indexOf(rid) >= 0 ? "is-good" : (opp.indexOf(rid) >= 0 ? "is-bad" : "is-muted");
-      return '<span class="dj-rchip ' + cls + '">' + esc(text) + "</span>";
-    }
-    var r1 = obj(rules.r1), r2 = obj(rules.r2), r3 = obj(rules.r3), tb = obj(r2.touchBounce);
-    var t1 = r1.state === "bull" ? "กฎ 1 EMA ขาขึ้น" : (r1.state === "bear" ? "กฎ 1 EMA ขาลง" :
-      (r1.state === "flat" ? "กฎ 1 EMA เท่ากัน" : "กฎ 1 ข้อมูลไม่พอ"));
-    var t2;
-    if (r2.state === "above" || r2.state === "below" || r2.state === "at") {
-      t2 = "กฎ 2 " + (r2.state === "above" ? "เหนือ" : (r2.state === "below" ? "ใต้" : "ที่")) + " SMA200";
-      if (r2.breakConfirmed === true) t2 += " · หลุดยืนยัน";
-      if (r2.reclaimHeld === true) t2 += " · ยืนได้";
-      if (tb.met === true) t2 += " · แตะหรือเข้าใกล้แล้วเด้ง";
-    } else t2 = "กฎ 2 ข้อมูลไม่พอ";
-    var t3 = isNum(r3.dd1yPct) ? "กฎ 3 " + fmtPct(r3.dd1yPct, 1) + " จากจุดสูงสุด 1 ปี" : "กฎ 3 ข้อมูลไม่พอ";
-    return chip("r1", t1) + chip("r2", t2) + chip("r3", t3);
+  // ชิป "Model 7C บอกว่า" จาก rules ที่แช่แข็ง (2026-12-18) · สีตามคำตัดสินที่แช่แข็ง (condCls): สนับสนุนสิ่งที่ทำ = เขียว ·
+  //   ค้าน = แดง · อื่น ๆ = เทา · บันทึกที่ rules ยังไม่ใช่ Model 7C (รอตัดสินใหม่) → ชิปสถานะชิปเดียว ไม่แสดงกฎเดิม
+  function isM7c(x) { return obj(x).model === E().M7C_MODEL; }
+  function verdictView(verdict, e) {
+    if (!isM7c(verdict)) return { cls: "is-muted", text: rejudgeChipText(e) };
+    return VERDICT_VIEW[verdict.compliance] || VERDICT_VIEW["n/a"];
+  }
+  // บันทึกที่ยังเป็นกฎชุดเดิม (dj-rules-1): รอตัดสินใหม่ · ถ้ารอบล่าสุดตัดสินหุ้นตัวนั้นไม่ได้ บอกเหตุ
+  function rejudgeChipText(e) {
+    var sym = e ? E().canonicalSymbol(e.symbol) || "" : null;
+    var why = sym !== null && Object.prototype.hasOwnProperty.call(obj(state.rejudge.failed), sym) ? state.rejudge.failed[sym] : null;
+    if (why === "fetch") return "ยังตัดสินใหม่ไม่ได้ — ดึงราคาไม่ได้";
+    if (why === "ref") return "ยังตัดสินใหม่ไม่ได้ — ราคาที่ได้ไม่ถึงวันของบันทึก (ราคาอ้างอิงเดิมยังอยู่)";
+    if (why === "list") return "ยังตัดสินใหม่ไม่ได้ — อ่านรายชื่อ Model 7C ไม่ได้";
+    if (why === "split") return "ยังตัดสินใหม่ไม่ได้ — ค่าตั้ง Model 7C สองชุดไม่ตรงกัน (เลือกที่หน้า System Daily Trading)";
+    return "รอตัดสินใหม่ด้วย Model 7C";
+  }
+  function logRuleChips(rules, verdict, e) {
+    function chip(cls, text) { return '<span class="dj-rchip ' + cls + '">' + esc(text) + "</span>"; }
+    if (!isM7c(rules)) return chip("is-muted", rejudgeChipText(e));
+    if (rules.state === "outside") return chip("is-muted", "ไม่อยู่ในรายชื่อ Model 7C");
+    var out = chip(condCls("sma", verdict), rules.aboveSma === true ? "เหนือ SMA200" : (rules.aboveSma === false ? "ไม่เหนือ SMA200" : "SMA200 ข้อมูลไม่พอ")) +
+      chip(condCls("ema", verdict), rules.emaUp === true ? "EMA12 เหนือ EMA26" : (rules.emaUp === false ? "EMA12 ไม่เหนือ EMA26" : "EMA ข้อมูลไม่พอ")) +
+      chip(condCls("roc", verdict), isNum(rules.roc63) ? "ROC 63 วัน " + fmtPct(rules.roc63, 1) : "ROC 63 วัน ข้อมูลไม่พอ");
+    var sv = M7C_STATE_VIEW[rules.state];
+    if (sv && rules.state !== "unjudged") out += chip(sv.cls, sv.tag);
+    if (rules.inList === true && typeof rules.grade === "string" && rules.grade) out += chip("is-muted", "เกรด " + rules.grade);
+    return out;
   }
 
   function horizonCells(o, own) {
@@ -1484,7 +1824,7 @@
   }
 
   // ผลที่ช่วงของตัวเอง: คาดถูก/ผิด/ทรงตัว + ผลของการซื้อ/ขาย (ค่าจาก outcomes ของเอนจิน)
-  //   kind = actionKindOf(e) (สิ่งที่ทำจริง) — ไม่ได้ซื้อ/ขายจริง = ไม่มีบรรทัด "ผลของการ…" แม้เอนจินตัดสินจากฝั่งที่เก็บไว้
+  //   kind = obj(e.action).kind (สิ่งที่ทำจริง) — ไม่ได้ซื้อ/ขายจริง = ไม่มีบรรทัด "ผลของการ…" แม้เอนจินตัดสินจากฝั่งที่เก็บไว้
   function ownResult(o, view, kind) {
     var D = E();
     var own = view.horizonDays;
@@ -1531,7 +1871,7 @@
       return '<div class="dj-out"><div class="dj-out-msg"><span>ยังไม่ได้ดึงราคา — ผลจริงยังไม่รู้</span>' + retry + "</div></div>";
     }
     var ref = isNum(o.refClose)
-      ? "ราคาตั้งต้น " + fmtNum(o.refClose, 2) + (rules.asOfBar ? " (" + rules.asOfBar + ")" : "")
+      ? "ราคาตั้งต้น " + fmtNum(o.refClose, 2) + (E().refDateOf(rules) ? " (" + E().refDateOf(rules) + ")" : "")
       : "ไม่มีราคาตั้งต้น — ผลจริงคิดไม่ได้";
     var head = '<div class="dj-out-head"><span>' + esc(ref) + "</span>" +
       (o.lastClosedBar ? "<span>ราคาถึง " + esc(o.lastClosedBar) + "</span>" : "") + "</div>";
@@ -1542,11 +1882,11 @@
     if (o.priceBasisChanged === true) {
       notes += '<p class="dj-warn">ราคาย้อนหลังถูกปรับ (เช่น แตกพาร์) เทียบจากชุดราคาปัจจุบัน</p>';
     } else if (o.refSource === "frozen" && o.lastClosedBar) {
-      notes += '<p class="dj-warn">ไม่พบราคาวัน ' + esc(rules.asOfBar || "—") + " ในชุดราคาปัจจุบัน — เทียบกับราคาที่บันทึกไว้ตอนนั้น</p>";
+      notes += '<p class="dj-warn">ไม่พบราคาวัน ' + esc(E().refDateOf(rules) || "—") + " ในชุดราคาปัจจุบัน — เทียบกับราคาที่บันทึกไว้ตอนนั้น</p>";
     }
     if (err) notes += '<p class="dj-warn">ดึงราคาใหม่ไม่สำเร็จ (' + esc(err) + ") — แสดงผลจากราคาที่ดึงได้ก่อนหน้า</p>";
     var own = isNum(view.horizonDays) ? String(view.horizonDays) : "";
-    return '<div class="dj-out">' + head + horizonCells(o, own) + ownResult(o, view, actionKindOf(e)) + notes + "</div>";
+    return '<div class="dj-out">' + head + horizonCells(o, own) + ownResult(o, view, obj(e.action).kind) + notes + "</div>";
   }
 
   // ขายแล้วซื้อกลับ (สเปก §5.4 ท้าย) — ราคาต่อหน่วยของไม้จริง (ราคาตลาด ไม่ใช่ยอดเงินส่วนตัว จึงไม่ซ่อนตอนล็อก)
@@ -1588,8 +1928,8 @@
   // ส่วนที่การ์ดไทม์ไลน์และการ์ดทบทวนใช้ร่วมกัน (ทุกค่ามาจากสิ่งที่แช่แข็งไว้ตอนบันทึก)
   function entryHeadHtml(e, extra) {
     var D = E();
-    var kind = actionKindOf(e), verdict = obj(e.verdict);
-    var vv = VERDICT_VIEW[verdict.compliance] || VERDICT_VIEW["n/a"];
+    var kind = obj(e.action).kind, verdict = obj(e.verdict);
+    var vv = verdictView(verdict, e);
     var sym = D.canonicalSymbol(e.symbol) || String(e.symbol || "");
     return '<div class="dj-entry-head">' +
       '<span class="dj-entry-date">' + esc(e.date) + "</span>" +
@@ -1597,10 +1937,11 @@
       '<span class="dj-act" data-hue="' + (ACT_HUE[kind] || "slate") + '">' + esc(thaiOf(D.ACTIONS, kind) || "ไม่ระบุ") + "</span>" +
       (extra || "") + pill(vv.cls, vv.text) + "</div>";
   }
-  function rulesSayHtml(rules, verdict) {
-    return '<div class="dj-entry-rules"><span class="dj-entry-k">กฎบอกว่า:</span>' + logRuleChips(rules, verdict) +
-      (rules.asOfBar ? '<span class="dj-muted">จากราคาปิด ' + esc(rules.asOfBar) + "</span>" : "") + "</div>" +
-      (verdict.why ? '<p class="dj-entry-why">' + esc(verdict.why) + "</p>" : "");
+  function rulesSayHtml(rules, verdict, e) {
+    var m = isM7c(rules);
+    return '<div class="dj-entry-rules"><span class="dj-entry-k">Model 7C บอกว่า:</span>' + logRuleChips(rules, verdict, e) +
+      (m && rules.asOfDate ? '<span class="dj-muted">จากราคาปิด ' + esc(rules.asOfDate) + "</span>" : "") + "</div>" +
+      (m && isM7c(verdict) && verdict.why ? '<p class="dj-entry-why">' + esc(verdict.why) + "</p>" : "");
   }
   // สิ่งที่คิดตอนนั้น: คาดว่า · เห็นอะไร · รู้สึก · แผน
   function thoughtHtml(ctx, view, act) {
@@ -1623,43 +1964,15 @@
       (plan ? '<p class="dj-entry-plan"><span class="dj-entry-k">แผน:</span> ' + esc(plan) + "</p>" : "");
   }
 
-  // ---- entry จากกล่อง Action บนหน้าแรก (source "home-action") ----
-  // ไม่มี view/verdict (ไม่ใช่คำทำนายของผู้ใช้) → แถวแสดงชิปที่มา + คำตอบ แทนป้ายตามกฎ/แหกกฎ · รายละเอียดมีแค่ผลจริง + ปุ่มลบ
-  //   ข้อความเหตุการณ์อ่านจาก context.event ที่กล่องเขียนเป็นภาษาไทยไว้แล้ว — แถว/ตัวกรอง/ค้นหาไม่เรียกเอนจินของกล่อง
-  //   (dj-7: หน้านี้โหลด home-action-engine.js แล้ว แต่ใช้แค่ summary() ในการ์ด "ผลของการทำตามกฎ" — ดู renderHaOutcome)
+  // ---- entry จากกล่อง "ต้องทำอะไรวันนี้" เดิมบนหน้าแรก (source "home-action") ----
+  // ยกเลิก 2026-12-18 (ผู้ใช้: ต่อไปใช้ Model 7C เท่านั้น · ลบของเก่าทิ้ง) — หน้านี้ไม่แสดง ไม่นับ และล้างทิ้งทุกครั้งที่เปิด (runPurge)
   var HA_SOURCE = "home-action";
-  var HA_RESPONSE_VIEW = {
-    done: { hue: "green", text: "ทำแล้ว" },
-    skipped: { hue: "amber", text: "ไม่ทำ" },
-    unanswered: { hue: "slate", text: "ไม่ได้ตอบ" }
-  };
-  function isHomeAction(e) { return !!e && typeof e === "object" && e.source === HA_SOURCE; }
-  // "ทำอะไร" ที่แสดง/กรอง/ค้นหา = สิ่งที่ทำจริง (dj-7 · 2026-11-19) — คิดตอนแสดงผลเท่านั้น ไม่แตะค่าที่เก็บ
-  //   entry จากกล่องเก็บ action.kind = ฝั่งของกฎเสมอ แม้ตอบ "ไม่ทำ" · บันทึกที่เขียนเอง → action.kind เดิม
-  //   ทำแล้ว → ha.side · ไม่ทำ/ไม่ได้ตอบ + ฝั่งซื้อ → none "ไม่ทำอะไร" · + ฝั่งขาย → hold "ถือต่อ"
-  //   ไม่รู้คำตอบหรือไม่รู้ฝั่ง (ข้อมูลเก่า/เสีย) → action.kind ที่เก็บไว้ (ไม่เดาฝั่ง)
-  function actionKindOf(e) {
-    var stored = obj(obj(e).action).kind;
-    if (!isHomeAction(e)) return stored;
-    var ha = obj(e.ha), side = ha.side;
-    if (side !== "buy" && side !== "sell") return stored;
-    if (ha.response === "done") return side;
-    if (ha.response === "skipped" || ha.response === "unanswered") return side === "buy" ? "none" : "hold";
-    return stored;
-  }
-  function haChipHtml(e) {
-    var ha = obj(e.ha);
-    var rv = Object.prototype.hasOwnProperty.call(HA_RESPONSE_VIEW, ha.response) ? HA_RESPONSE_VIEW[ha.response] : null;
-    var text = "จากกล่อง Action · กฎ " + (isNum(ha.rule) ? ha.rule : "?") + (rv ? " · " + rv.text : "");
-    return '<span class="dj-ha-chip" data-hue="' + (rv ? rv.hue : "slate") + '">' + esc(text) + "</span>";
-  }
-  // บรรทัดย่อย: เหตุการณ์ · ราคาปิดวันสัญญาณ (rules.close) · ราคาที่ทำจริง (ha.execPrice) — ราคาตลาดต่อหน่วย ไม่ใช่ยอดเงิน
-  function haRowSubHtml(e) {
-    var ha = obj(e.ha), rules = obj(e.rules), ctx = obj(e.context);
-    var ev = typeof ctx.event === "string" ? trimStr(ctx.event) : "";
-    var text = (ev ? ev + " · " : "") + "ราคาสัญญาณ " + (isNum(rules.close) ? fmtNum(rules.close, 2) : "—") +
-      " · ทำจริงที่ " + (isNum(ha.execPrice) ? fmtNum(ha.execPrice, 2) : "—");
-    return '<span class="dj-row-sub"><span>' + esc(text) + "</span></span>";
+  function isOldBox(e) { return !!e && typeof e === "object" && e.source === HA_SOURCE; }
+  // บันทึกของผู้ใช้ = รายการที่ยังไม่ลบ ยกเว้นของกล่องเดิม — ทุกทางที่แสดงผล/นับ/ค้นหาใช้ตัวนี้
+  function userEntries(doc) {
+    var out = [];
+    if (doc) each(E().liveEntries(doc), function (e) { if (!isOldBox(e)) out.push(e); });
+    return out;
   }
 
   // ---- แถวย่อของบันทึก (รายการใน "บันทึกทั้งหมด") ----
@@ -1691,8 +2004,8 @@
   }
   function entryRowHtml(e) {
     var D = E();
-    var kind = actionKindOf(e), verdict = obj(e.verdict), view = obj(e.view), ctx = obj(e.context), rv = obj(e.review);
-    var vv = VERDICT_VIEW[verdict.compliance] || VERDICT_VIEW["n/a"];
+    var kind = obj(e.action).kind, verdict = obj(e.verdict), view = obj(e.view), ctx = obj(e.context), rv = obj(e.review);
+    var vv = verdictView(verdict, e);
     var sym = D.canonicalSymbol(e.symbol) || String(e.symbol || "");
     var feel = "";
     each(D.FEELINGS, function (x) {
@@ -1702,9 +2015,7 @@
     });
     var dir = (view.direction === "up" || view.direction === "down") ? "คาด" + thaiOf(D.DIRECTIONS, view.direction) : "ไม่แน่ใจทิศทาง";
     var hz = isNum(view.horizonDays) ? horizonLabel(view.horizonDays) : "—";
-    var fromBox = isHomeAction(e);
     // ซ้าย (วันที่ · สัญลักษณ์ · ทำอะไร · อารมณ์) ตัดบรรทัดภายในตัวเอง · ขวา (ตามกฎ/แหกกฎ + ลูกศร) ค้างมุมบนขวาเสมอ
-    // entry จากกล่อง Action: ขวาเป็นชิปที่มา + คำตอบ · บรรทัดล่างเป็นเหตุการณ์ + ราคา (ไม่มีคาดว่า → ไม่มีผลที่ช่วงที่คาด)
     return '<span class="dj-row-top"><span class="dj-row-id">' +
       '<span class="dj-entry-date">' + esc(e.date) + "</span>" +
       '<strong class="dj-entry-sym">' + esc(sym) + "</strong>" +
@@ -1712,12 +2023,11 @@
       (feel ? '<span class="dj-row-feels">' + feel + "</span>" : "") +
       (rv.reviewedAt ? '<span class="dj-row-rv">ทบทวนแล้ว</span>' : "") +
       "</span>" +
-      '<span class="dj-row-end">' + (fromBox ? haChipHtml(e) : pill(vv.cls, vv.text)) +
+      '<span class="dj-row-end">' + pill(vv.cls, vv.text) +
       '<span class="dj-row-chev" aria-hidden="true">' + icon("chevron") + "</span></span>" +
       "</span>" +
-      (fromBox ? haRowSubHtml(e)
-        : '<span class="dj-row-sub"><span>' + esc(dir + " · " + hz) + '</span><span class="dj-row-arrow" aria-hidden="true">→</span>' +
-          rowResultHtml(e) + "</span>");
+      '<span class="dj-row-sub"><span>' + esc(dir + " · " + hz) + '</span><span class="dj-row-arrow" aria-hidden="true">→</span>' +
+      rowResultHtml(e) + "</span>";
   }
 
   // การ์ดบันทึก = แถวย่อ (summary) + รายละเอียดเต็มเมื่อกาง · รายละเอียดอยู่ใน DOM เสมอ (แค่พับไว้)
@@ -1727,10 +2037,7 @@
     var ctx = obj(e.context), view = obj(e.view), act = obj(e.action), rules = obj(e.rules), verdict = obj(e.verdict);
     var sym = D.canonicalSymbol(e.symbol) || String(e.symbol || "");
     var open = !!state.openEntries[e.id] || state.confirmDelId === e.id;
-    // entry จากกล่อง Action: ไม่มี r1/r2/r3 · ไม่มีคาดว่า/อารมณ์/แผน · ไม่ทบทวน → บอกที่มา + ผลจริง + ปุ่มลบ
-    var body = isHomeAction(e)
-      ? '<p class="dj-ha-note">บันทึกจากกล่อง Action บนหน้าแรก · ไม่นับในสถิติและไม่เข้าคิวทบทวน</p>' + outcomeBlock(e)
-      : rulesSayHtml(rules, verdict) + thoughtHtml(ctx, view, act) + outcomeBlock(e) + buyBackLine(e, trades) + lessonBlock(obj(e.review));
+    var body = rulesSayHtml(rules, verdict, e) + thoughtHtml(ctx, view, act) + outcomeBlock(e) + buyBackLine(e, trades) + lessonBlock(obj(e.review));
     return '<article class="dj-card dj-entry" data-dj-entry="' + esc(e.id) + '">' +
       '<details class="dj-entry-det" data-dj-open="' + esc(e.id) + '"' + (open ? " open" : "") + ">" +
       '<summary class="dj-entry-sum" id="' + esc("djRow-" + e.id) + '">' + entryRowHtml(e) + "</summary>" +
@@ -1739,6 +2046,15 @@
       "</div></details></article>";
   }
 
+  // บรรทัดบอกงานตัดสินบันทึกเก่าใหม่ (เหนือรายการบันทึก)
+  function rejudgeLine() {
+    var r = state.rejudge;
+    function line(text) { return '<p class="dj-note dj-rejudge" role="status">' + esc(text) + "</p>"; }
+    if (r.status === "running") return line("กำลังตัดสินบันทึกเก่าใหม่ด้วย Model 7C (" + r.n + " รายการ)");
+    if (r.done > 0) return line("ตัดสินใหม่แล้ว " + r.done + " รายการ" + (r.status === "waiting" ? " · ที่เหลือจะลองอีกครั้งเมื่อเปิดหน้านี้ครั้งถัดไป" : ""));
+    if (r.status === "waiting") return line("ยังตัดสินบันทึกเก่าใหม่ด้วย Model 7C ไม่ได้ — จะลองอีกครั้งเมื่อเปิดหน้านี้ครั้งถัดไป");
+    return "";
+  }
   function renderLog() {
     var D = E();
     var title = "บันทึกทั้งหมด";
@@ -1747,8 +2063,8 @@
       var why = state.loading ? "กำลังโหลดบันทึก…" : "ยังโหลดบันทึกจากเซิร์ฟเวอร์ไม่ได้ — ดูสถานะที่ด้านบนของหน้า";
       return block("djLog", title, "", '<p class="dj-placeholder">' + esc(why) + "</p>", look);
     }
-    var msg = state.logMsg ? '<div class="dj-form-msg dj-log-msg" role="alert">' + esc(state.logMsg) + "</div>" : "";
-    var all = D.liveEntries(state.doc).slice().sort(entryCmp);
+    var msg = (state.logMsg ? '<div class="dj-form-msg dj-log-msg" role="alert">' + esc(state.logMsg) + "</div>" : "") + rejudgeLine();
+    var all = userEntries(state.doc).slice().sort(entryCmp);
     if (!all.length) {
       return block("djLog", title, "", msg +
         '<p class="dj-placeholder">ยังไม่มีบันทึก — เริ่มจาก “บันทึกใหม่” ระบบจะเติมราคาจริงให้เมื่อถึงกำหนด</p>', look);
@@ -1797,7 +2113,7 @@
       main += '<b>—</b> <span class="dj-muted">ไม่มีราคาของช่วงที่ครบกำหนด</span>';
     }
     var sub = [];
-    var from = rules.asOfBar || "—";
+    var from = E().refDateOf(rules) || "—";
     sub.push("ราคาปิด " + from + " → " + (scored && H.date ? H.date : (H.target || "—")));
     if (o.lastClosedBar && !(scored && H.date === o.lastClosedBar)) {
       var last = sym ? closeOn(sym, o.lastClosedBar) : null;
@@ -1818,7 +2134,7 @@
     if (o.priceBasisChanged === true) {
       notes += '<p class="dj-warn">ราคาย้อนหลังถูกปรับ (เช่น แตกพาร์) เทียบจากชุดราคาปัจจุบัน</p>';
     } else if (o.refSource === "frozen" && o.lastClosedBar) {
-      notes += '<p class="dj-warn">ไม่พบราคาวัน ' + esc(rules.asOfBar || "—") + " ในชุดราคาปัจจุบัน — เทียบกับราคาที่บันทึกไว้ตอนนั้น</p>";
+      notes += '<p class="dj-warn">ไม่พบราคาวัน ' + esc(E().refDateOf(rules) || "—") + " ในชุดราคาปัจจุบัน — เทียบกับราคาที่บันทึกไว้ตอนนั้น</p>";
     }
     var btns = "";
     each(REVIEW_VERDICTS, function (k) {
@@ -1832,9 +2148,9 @@
     return '<article class="dj-card dj-rv" data-dj-review="' + id + '">' +
       entryHeadHtml(e, '<span class="dj-rv-due">' + esc(due) + "</span>") +
       '<div class="dj-rv-then"><span class="dj-entry-k">ตอนนั้น</span>' + thoughtHtml(ctx, view, act) + "</div>" +
-      rulesSayHtml(rules, verdict) +
+      rulesSayHtml(rules, verdict, e) +
       reviewPriceHtml(e, o, H) +
-      ownResult(o, view, actionKindOf(e)) +
+      ownResult(o, view, obj(e.action).kind) +
       notes +
       '<div class="dj-rv-ask"><span class="dj-field-l" id="' + esc("djRvAsk-" + e.id) + '">มองย้อนกลับไป การตัดสินใจครั้งนี้</span>' +
       '<div class="dj-rv-verdicts" role="group" aria-labelledby="' + esc("djRvAsk-" + e.id) + '">' + btns + "</div></div>" +
@@ -1852,7 +2168,7 @@
   function reviewPriceWarn() {
     var D = E(), syms = [], seen = {};
     var today = todayYmd();
-    each(D.liveEntries(state.doc), function (e) {
+    each(userEntries(state.doc), function (e) {
       var sym = D.canonicalSymbol(e.symbol);
       if (!sym || seen[sym] || !state.priceErrBySymbol[sym]) return;
       if (obj(e.review).reviewedAt || state.outcomesById[e.id]) return;
@@ -1911,7 +2227,7 @@
   }
   function liveEntryById(id) {
     var D = E(), f = null;
-    if (state.doc && typeof id === "string") each(D.liveEntries(state.doc), function (x) { if (!f && x.id === id) f = x; });
+    if (state.doc && typeof id === "string") each(userEntries(state.doc), function (x) { if (!f && x.id === id) f = x; });
     return f;
   }
 
@@ -2296,7 +2612,7 @@
     if (typeof x.entryId !== "string" || x.entryId === "") return '<span class="dj-muted">—</span>';
     var en = liveEntryById(x.entryId);
     if (!en) return '<span class="dj-muted">บันทึกถูกลบ</span>';
-    return esc(String(en.date || "") + " · " + (thaiOf(D.ACTIONS, actionKindOf(en)) || "—"));
+    return esc(String(en.date || "") + " · " + (thaiOf(D.ACTIONS, obj(en.action).kind) || "—"));
   }
 
   function tradeActions(x, sym) {
@@ -2342,7 +2658,7 @@
       var note = typeof x.note === "string" ? trimStr(x.note) : "";
       rows += '<tr class="dj-trow' + (state.tradeEditId === x.id ? " is-editing" : "") + '" data-dj-trade="' + esc(x.id) + '">' +
         '<td><span class="dj-cell-date">' + esc(x.date || "—") + "</span></td>" +
-        '<td><span class="dj-sym">' + esc(sym) + "</span>" + (isSdtTrade(x) ? ' <span class="dj-ha-chip dj-sdt-chip" data-hue="blue">System Trading</span>' : "") +
+        '<td><span class="dj-sym">' + esc(sym) + "</span>" + (isSdtTrade(x) ? ' <span class="dj-sdt-chip" data-hue="blue">System Trading</span>' : "") +
           (note ? '<span class="dj-cell-s dj-cell-note">' + esc(note) + "</span>" : "") + "</td>" +
         "<td>" + esc(thaiOf(D.ACTIONS, x.side) || "—") + "</td>" +
         '<td class="dj-num dj-qty">' + esc(personal(fmtQty(numIn(x.qty)))) + "</td>" +
@@ -2386,10 +2702,10 @@
     each(["buy", "sell"], function (k) { sideOpts.push({ value: k, label: thaiOf(D.ACTIONS, k) }); });
     var curOpts = [{ value: "THB", label: "THB" }, { value: "USD", label: "USD" }];
     if (state.doc) {
-      each(D.liveEntries(state.doc).slice().sort(entryCmp), function (e) {
+      each(userEntries(state.doc).slice().sort(entryCmp), function (e) {
         if (typeof e.id !== "string" || seen[e.id]) return;
         seen[e.id] = 1;
-        entOpts.push({ value: e.id, label: String(e.date || "") + " · " + (D.canonicalSymbol(e.symbol) || "—") + " · " + (thaiOf(D.ACTIONS, actionKindOf(e)) || "—") });
+        entOpts.push({ value: e.id, label: String(e.date || "") + " · " + (D.canonicalSymbol(e.symbol) || "—") + " · " + (thaiOf(D.ACTIONS, obj(e.action).kind) || "—") });
       });
     }
     if (f.entryId && !seen[f.entryId]) entOpts.push({ value: f.entryId, label: "บันทึกที่ถูกลบแล้ว" });
@@ -2517,14 +2833,9 @@
       var why = state.loading ? "กำลังโหลดบันทึก…" : "ยังโหลดบันทึกจากเซิร์ฟเวอร์ไม่ได้ — ดูสถานะที่ด้านบนของหน้า";
       return block("djStats", title, "", '<p class="dj-placeholder">' + esc(why) + "</p>", look);
     }
-    var liveN = D.liveEntries(state.doc).length;
-    var manualN = manualEntries().length;
-    var haN = liveN - manualN;
+    var liveN = userEntries(state.doc).length;
     if (!liveN) {
       return block("djStats", title, "", '<p class="dj-placeholder">ยังไม่มีบันทึก — สถิติจะขึ้นเมื่อบันทึกครบกำหนดตามช่วงที่คาดไว้</p>', look);
-    }
-    if (!manualN) {
-      return block("djStats", title, "", '<p class="dj-placeholder">ยังไม่มีบันทึกที่เขียนเอง — รายการจากกล่อง Action ไม่นับในสถิติ · สถิติจะขึ้นเมื่อบันทึกครบกำหนดตามช่วงที่คาดไว้</p>', look);
     }
     var st = statsNow();
     if (!st) return block("djStats", title, "", '<div class="dj-out-msg is-bad"><span><strong>คิดสถิติไม่สำเร็จ</strong> — ลองรีเฟรชหน้า</span></div>', look);
@@ -2532,9 +2843,6 @@
     var body = '<p class="dj-stats-note">กลุ่มที่ครบกำหนดน้อยกว่า ' + esc(D.MIN_STAT_N) + " รายการ แสดงแค่จำนวน พร้อมคำว่า “" + THIN_TEXT + "”" +
       " · ผลดี = ซื้อแล้วราคาขึ้น หรือขายแล้วราคาลง เกิน ±" + esc(pctText(D.FLAT_BAND_PCT)) +
       " · เฉลี่ยในทิศที่ทำ: ขายแล้วราคาลงนับเป็นบวก</p>";
-    if (haN > 0) {
-      body += '<p class="dj-stats-note">ไม่นับรายการจากกล่อง Action บนหน้าแรก (' + esc(haN) + " รายการ) — รายการเหล่านั้นไม่ได้คาดทิศทางไว้</p>";
-    }
     if (state.outcomesLoading) body += '<p class="dj-stats-note" role="status">กำลังดึงราคา… ตัวเลขอาจยังไม่ครบ</p>';
 
     var bc = st.byCompliance, pr = bc["per-rule"], ag = bc.against;
@@ -2558,280 +2866,6 @@
       feelRows ? groupTable(feelRows) : '<p class="dj-placeholder">ยังไม่มีบันทึกที่เลือกอารมณ์</p>');
     body += statCard("pink", "target", "ตามที่คาดไว้", "", predTable(st.byPrediction));
     return block("djStats", title, sub, body, look);
-  }
-
-  // ---------------- ผลของการทำตามกฎ (จากกล่อง Action) — dj-7 (2026-11-19) ----------------
-  // ทุกช่องมาจาก HomeActionEngine.summary() ตัวเดียวกับกล่อง "ต้องทำอะไรวันนี้" บนหน้าแรก (allTime = ทุกสัญญาณที่บันทึกไว้
-  //   ไม่ตัดที่ 90 วันแบบกล่อง) กับ state.outcomesById ชุดเดียวกับบันทึกทั้งหมด — หน้าแค่ปัดและใส่ป้าย ไม่คิดผลเอง
-  //   แถว: ทำแล้ว = followed · ไม่ทำ / ไม่ได้ตอบ = missed (อ่านว่า "ถ้าทำตามกฎจะได้") · คอลัมน์ = ช่วงของเอนจิน (D.HORIZONS)
-  //   ช่อง: ผลต่อพอร์ตเฉลี่ย % + จำนวนที่ครบช่วงแล้ว · มีรายการแต่ยังไม่มีที่ครบ = รอผล · กลุ่มไม่มีรายการเลย = —
-  //     เงินรวมแยกสกุล (ไม่บวกข้ามสกุล · ล็อกอยู่ = XXX ทุกสกุล) · เงินรวมมาจากบางแถว (moneyN < n) → "จาก k รายการที่มีฐานเงิน"
-  //   ใต้ตาราง (Addendum A): "รายตัว (ใหม่สุดก่อน)" — rows ของ summary เดียวกัน รายการละ กล่องบอกอะไร → คุณทำอะไร →
-  //     ผลต่อพอร์ต % ต่อช่วง (H.impactPct ตัวเดียวกับที่ตารางเฉลี่ย) → ประโยคสรุป · 10 รายการแรก + ดูทั้งหมด/ย่อ (ดู haoItemsHtml)
-  var HAO_TITLE = "ผลของการทำตามกฎ (จากกล่อง Action)";
-  var HAO_ROWS = [
-    { key: "followed", label: "ทำแล้ว" },
-    { key: "missed", label: "ไม่ทำ / ไม่ได้ตอบ (ถ้าทำจะได้)" }
-  ];
-  function haEngine() {
-    var H = window.HomeActionEngine;
-    return H && typeof H.summary === "function" ? H : null;
-  }
-  // สกุลที่มีเงินรวม: THB ก่อน แล้วเรียงตามรหัส (ลำดับเดียวกับกล่องบนหน้าแรก)
-  function haoCcys(money) {
-    var keys = [], k;
-    for (k in money) if (Object.prototype.hasOwnProperty.call(money, k) && isNum(money[k])) keys.push(k);
-    keys.sort(function (a, b) { return a === "THB" ? -1 : (b === "THB" ? 1 : (a < b ? -1 : (a > b ? 1 : 0))); });
-    return keys;
-  }
-  // total = จำนวนรายการของกลุ่ม (ทุกช่วง · จาก counts ของ summary เดียวกัน) — 0 = ไม่มีผลอะไรจะมา → "—" ไม่ใช่ "รอผล"
-  function haoCell(acc, key, days, total) {
-    var at = ' data-dj-hao="' + key + ":" + days + '"';
-    if (!(total > 0)) return '<td class="dj-num dj-hao-cell"' + at + '><span class="dj-hao-none">—</span></td>';
-    if (!acc || !(acc.n > 0) || !isNum(acc.avgPct)) {
-      return '<td class="dj-num dj-hao-cell"' + at + '><span class="dj-hao-wait">รอผล</span></td>';
-    }
-    // สีตามค่าที่แสดง (ปัดแล้ว) — 0.0% / ฿0 ไม่ลงสี
-    //   % ลงสีตามเครื่องหมายเสมอ แม้ล็อก Privacy (แบบ groupRow ของสถิติ) — % ไม่ใช่เงินและเครื่องหมายอยู่ในข้อความแล้ว
-    //   เงินใช้ pnlCls (ล็อกอยู่ = XXX ไม่ลงสี)
-    var shown = Number(acc.avgPct.toFixed(1));
-    var pctCls = shown > 0 ? " dj-up" : (shown < 0 ? " dj-down" : "");
-    var out = '<td class="dj-num dj-hao-cell"' + at + '><b class="dj-hao-pct' + pctCls + '">' +
-      esc(fmtPct(acc.avgPct, 1)) + '</b><span class="dj-hao-n">' + esc(acc.n + " รายการ") + "</span>";
-    var money = obj(acc.money), moneyN = obj(acc.moneyN);
-    each(haoCcys(money), function (c) {
-      var amt = money[c], k = moneyN[c];
-      out += '<span class="dj-hao-m"><span class="dj-hao-ccy">' + esc(c) + '</span> <span class="dj-hao-amt' +
-        pnlCls(Number(amt.toFixed(moneyDp(c)))) + '">' + esc(moneySigned(amt, c, true)) + "</span>" +
-        (isNum(k) && k < acc.n ? '<span class="dj-hao-base">' + esc("จาก " + k + " รายการที่มีฐานเงิน") + "</span>" : "") + "</span>";
-    });
-    return out + "</td>";
-  }
-
-  // ---- รายตัว (Addendum A · 2026-11-19) — ใต้ตารางสรุปในการ์ดเดียวกัน ----
-  //   ชุดรายการ = rows ของ summary(allTime) ชุดเดียวกับตาราง (ใหม่→เก่า · ไม่รวมที่ถูกลบ) · 10 รายการแรก + ปุ่มดูทั้งหมด/ย่อ
-  //   ช่อง = ผลต่อพอร์ต % ผ่าน H.impactPct(entry, ราคาขยับของช่วงนั้นใน state.outcomesById) — ฟังก์ชันเดียวกับที่ summary() เฉลี่ย
-  //     ค่าเฉลี่ยของรายการที่มีผลในกลุ่ม/ช่วงหนึ่งจึงเท่าช่องในตารางเสมอ · % ลงสีตามเครื่องหมายแม้ล็อก (แบบตาราง) · เงินอยู่ในประโยคเท่านั้น
-  //   ประโยคสรุป = ช่วงยาวสุดที่มีผล · |ผล| ≤ เกณฑ์ทรงตัวของ Journal (FLAT_BAND_PCT + EPS_PCT) = "ราคาแทบไม่ขยับ"
-  var HAO_ITEMS_MAX = 10;
-  // ผลวัดของช่วง h แบบ horizonOf ของเอนจินกล่อง → { status: scored | pending | no-data | none, pct }
-  //   none = ยังไม่มีผลของรายการนี้เลย · scored ที่ pct ไม่ใช่ตัวเลข / status ที่ไม่รู้จัก = no-data
-  function haoHz(oc, h) {
-    if (!oc) return { status: "none", pct: null };
-    var hz = obj(obj(oc.horizons)[String(h)]);
-    if (hz.status === "scored" && isNum(hz.pct)) return { status: "scored", pct: hz.pct };
-    return { status: hz.status === "pending" ? "pending" : "no-data", pct: null };
-  }
-  // ช่องของรายการ: ip = ผลต่อพอร์ต % (null = ไม่มีผล) · status = สถานะของช่วงนั้น ("none" เมื่อคิดผลไม่ได้เลย)
-  function haoItemCell(id, h, ip, status) {
-    var inner;
-    if (isNum(ip)) {
-      var shown = Number(ip.toFixed(1));   // สีตามค่าที่แสดง (ปัดแล้ว) — 0.0% ไม่ลงสี
-      inner = '<b class="dj-hao-ipct' + (shown > 0 ? " dj-up" : (shown < 0 ? " dj-down" : "")) + '">' + esc(fmtPct(ip, 1)) + "</b>";
-    } else if (status === "pending") {
-      inner = '<span class="dj-hao-wait">รอผล</span>';
-    } else {
-      inner = '<span class="dj-hao-none">—</span>';
-    }
-    return '<td class="dj-hao-icell" data-dj-hao-icell="' + esc(id + ":" + h) + '">' + inner + "</td>";
-  }
-  // ประโยคสรุปของรายการเดียว → { tone: up | down | flat | wait | bad, html (esc แล้ว) }
-  //   best = { h, pct, ip } ของช่วงยาวสุดที่มีผล หรือ null
-  //   ไม่ทำ/ไม่ได้ตอบ: ราคาไปทางที่กฎบอก = "พลาด" (down) · ไปทางตรงข้าม = "ดี" (up) · ไม่รู้คำตอบ = บอกแค่ผลถ้าทำตามกฎ (flat)
-  //   ไม่มีผล: ดึงราคาไม่สำเร็จ · กำลังดึง · ไม่รู้ฝั่ง · ยังไม่ได้ดึงราคา (ไม่มี outcome) · ไม่มีราคาที่ใช้คิด (no-data ไม่ใช่ "ยังไม่ครบ")
-  //     · ยังไม่ครบช่วงแรก (มี outcome และทุกช่วง pending เท่านั้น)
-  function haoVerdict(H, D, e, o) {
-    var resp = o.resp, best = o.best, text, tone;
-    if (best) {
-      var span = horizonLabel(best.h), ip = best.ip;
-      if (Math.abs(ip) <= D.FLAT_BAND_PCT + D.EPS_PCT) {
-        tone = "flat";
-        text = "ราคาแทบไม่ขยับ (±" + pctText(D.FLAT_BAND_PCT) + ") ใน " + span + " — ทำหรือไม่ทำผลใกล้กัน";
-      } else if (resp === "done") {
-        tone = ip > 0 ? "up" : "down";
-        text = (ip > 0 ? "ทำแล้วได้ " : "ทำแล้วเสีย ") + fmtPct(ip, 1) + " ใน " + span;
-      } else if (resp === "skipped" || resp === "unanswered") {
-        tone = ip > 0 ? "down" : "up";
-        text = HA_RESPONSE_VIEW[resp].text + (ip > 0 ? "แล้วพลาด: ถ้าทำจะได้ " : "แล้วดี: ถ้าทำจะเสีย ") + fmtPct(ip, 1) + " ใน " + span;
-      } else {
-        tone = "flat";
-        text = "ถ้าทำตามกฎจะ" + (ip > 0 ? "ได้ " : "เสีย ") + fmtPct(ip, 1) + " ใน " + span;
-      }
-      // ราคาขยับจริงของช่วงนั้น (ก่อนกลับเครื่องหมายฝั่งขาย) · ปัดแล้วเป็น 0 = ไม่ขยับ
-      //   ตัวเลขรูปแบบเดียวกับ fmtPct ของช่องและ % ในประโยค (toFixed — ไม่มีคอมมาหลักพัน)
-      text += Number(Math.abs(best.pct).toFixed(1)) === 0 ? " (ราคาไม่ขยับ)"
-        : " (ราคา" + (best.pct > 0 ? "ขึ้น " : "ลง ") + Math.abs(best.pct).toFixed(1) + "%)";
-      var html = esc(text);
-      var m = obj(H.impactMoney(e, best.pct));
-      if (isNum(m.amount) && typeof m.currency === "string") {
-        html += " · ≈ " + '<span class="dj-hao-iamt' + pnlCls(Number(m.amount.toFixed(moneyDp(m.currency)))) + '">' +
-          esc(moneySigned(m.amount, m.currency, true)) + "</span>";
-      }
-      return { tone: tone, html: html };
-    }
-    if (!o.oc && state.priceErrBySymbol[o.sym]) return { tone: "bad", html: esc("ดึงราคาไม่สำเร็จ — ยังไม่รู้ผล") };
-    if (!o.oc && state.outcomesLoading) return { tone: "wait", html: esc("กำลังดึงราคา…") };
-    if (!o.sideKnown) return { tone: "bad", html: esc("ไม่รู้ฝั่งของสัญญาณ — คิดผลไม่ได้") };
-    // ไม่มีผลเลย (ยังไม่ได้ดึง/คิด) — สัญญาณเก่าก็เป็นได้ จึงไม่บอกว่า "ยังไม่ครบ"
-    if (!o.oc) return { tone: "wait", html: esc("ยังไม่รู้ผล — ยังไม่ได้ดึงราคา") };
-    // no-data = ครบแล้วแต่ไม่มีราคาที่ใช้คิด (แท่งวันเป้าหมาย หรือราคาปิดวันสัญญาณ) — ไม่ใช่ "ยังไม่ครบ"
-    if (o.noData) return { tone: "bad", html: esc("ไม่มีราคาที่ใช้คิดผล — ยังไม่รู้ผล") };
-    // เหลือแต่ช่วงที่ pending จริง
-    return { tone: "wait", html: esc("ยังไม่ครบ " + horizonLabel(o.shortest) + " — รอผล") };
-  }
-  // ป้ายแถวของตารางเล็ก = กลุ่มเดียวกับตารางสรุป: ทำแล้ว → ได้/เสีย · ไม่ทำ/ไม่ได้ตอบ → ถ้าทำจะได้
-  //   คำตอบที่ไม่รู้จัก summary() ไม่นับในกลุ่มไหน → ผลต่อพอร์ต (ไม่ให้อ่านเหมือนอยู่แถว "ไม่ทำ")
-  function haoRowLabel(resp) {
-    if (resp === "done") return "ได้/เสีย";
-    return resp === "skipped" || resp === "unanswered" ? "ถ้าทำจะได้" : "ผลต่อพอร์ต";
-  }
-  // หนึ่งรายการ: บรรทัด 1 = กล่องบอกอะไร · บรรทัด 2 = คุณทำอะไรจริง (actionKindOf) · ตารางเล็กตามช่วง · ประโยคสรุป
-  //   ราคาที่ทำจริงเป็นราคาตลาดต่อหน่วย (ไม่ซ่อน) · เงินมีแค่ในประโยค (moneySigned personal → ล็อกอยู่ = XXX)
-  function haoItemHtml(H, D, row, e, hzs, shortest) {
-    var id = String(row.id), resp = row.response;
-    var sym = D.canonicalSymbol(e.symbol) || String(e.symbol || "");
-    var oc = state.outcomesById[id];
-    if (!oc || typeof oc !== "object") oc = null;
-    var sideKnown = row.side === "buy" || row.side === "sell";
-    // ชื่อกฎจากเอนจินกล่อง · กฎที่ไม่มีชื่อ → "กฎ <n>" / "กฎ ?" แบบชิปของแถวในบันทึก
-    var labels = obj(H.RULE_LABEL);
-    var ruleTxt = Object.prototype.hasOwnProperty.call(labels, String(row.rule)) ? labels[row.rule] : "กฎ " + (isNum(row.rule) ? row.rule : "?");
-    var kt = typeof H.kindThai === "function" ? H.kindThai(row.kind) : null;
-    var sig = '<span class="dj-nw">' + esc(row.date) + "</span> · <b>" + esc(sym) + "</b> · " +
-      esc(ruleTxt + " · ระบบบอก: " + (sideKnown ? thaiOf(D.ACTIONS, row.side) : "ไม่รู้ฝั่ง") + (kt ? " (" + kt + ")" : ""));
-    var rv = Object.prototype.hasOwnProperty.call(HA_RESPONSE_VIEW, resp) ? HA_RESPONSE_VIEW[resp] : null;
-    var did = thaiOf(D.ACTIONS, actionKindOf(e));
-    if (resp === "done" && isNum(row.execPrice)) did += (did ? " " : "") + "ที่ " + fmtNum(row.execPrice, 2);
-    var you = "คุณ: " + (rv ? rv.text : "ไม่รู้คำตอบ") + (did ? " (" + did + ")" : "");
-
-    var head = "<thead><tr><td></td>", cells = "", best = null, noData = false;
-    each(hzs, function (h) {
-      var hz = haoHz(oc, h);
-      var ip = sideKnown && hz.status === "scored" ? H.impactPct(e, hz.pct) : null;
-      if (isNum(ip) && (!best || h > best.h)) best = { h: h, pct: hz.pct, ip: ip };
-      if (hz.status === "no-data") noData = true;
-      head += '<th scope="col">' + esc(horizonLabel(h)) + "</th>";
-      cells += haoItemCell(id, h, ip, sideKnown ? hz.status : "none");
-    });
-    var v = haoVerdict(H, D, e, { resp: resp, best: best, oc: oc, sym: sym, sideKnown: sideKnown, noData: noData, shortest: shortest });
-    return '<li class="dj-hao-item" data-dj-hao-item="' + esc(id) + '">' +
-      '<p class="dj-hao-isig">' + sig + "</p>" +
-      '<p class="dj-hao-iyou">' + esc(you) + "</p>" +
-      '<table class="dj-hao-itable">' + head + "</tr></thead><tbody><tr>" +
-      '<th scope="row" class="dj-hao-ilabel">' + esc(haoRowLabel(resp)) + "</th>" + cells + "</tr></tbody></table>" +
-      '<p class="dj-hao-verdict" data-tone="' + v.tone + '">' + v.html + "</p></li>";
-  }
-  // หัวย่อย + รายการ (rows ของ summary · entry ตัวจริงจาก live ตาม id) + ปุ่มดูทั้งหมด/ย่อเมื่อเกิน HAO_ITEMS_MAX
-  function haoItemsHtml(H, D, live, rows, hzs) {
-    var byId = {}, list = [];
-    each(live, function (e) { if (e && typeof e.id === "string") byId[e.id] = e; });
-    each(rows, function (r) { if (r && typeof r.id === "string" && Object.prototype.hasOwnProperty.call(byId, r.id)) list.push(r); });
-    if (!list.length) return "";
-    var shortest = hzs[0];
-    each(hzs, function (h) { if (h < shortest) shortest = h; });
-    var all = state.haoShowAll === true;
-    var out = "";
-    each(all ? list : list.slice(0, HAO_ITEMS_MAX), function (r) { out += haoItemHtml(H, D, r, byId[r.id], hzs, shortest); });
-    var more = list.length <= HAO_ITEMS_MAX ? "" :
-      '<button type="button" class="dj-btn dj-hao-more gc-btn gc-btn-ghost" data-dj-hao-more="1" aria-expanded="' + (all ? "true" : "false") + '">' +
-      esc(all ? "ย่อ" : "ดูทั้งหมด (" + list.length + ")") + "</button>";
-    return '<h3 class="dj-hao-ititle">รายตัว (ใหม่สุดก่อน)</h3><ol class="dj-hao-items">' + out + "</ol>" + more;
-  }
-  // ปุ่มดูทั้งหมด/ย่อ: วาดใหม่เฉพาะการ์ดนี้ (ฟอร์ม/ส่วนอื่นไม่ถูกแตะ) แล้วคืนโฟกัสให้ปุ่ม
-  //   กางออก = ไม่เลื่อนจอ (อ่านรายการที่เพิ่งโผล่ต่อได้) · ย่อ = เลื่อนให้เห็นปุ่ม (ไม่ค้างอยู่ใต้การ์ดที่หดแล้ว)
-  function toggleHaoItems() {
-    state.haoShowAll = !state.haoShowAll;
-    state.locked = privacyLocked();
-    var el = setSection("djHaOut", renderHaOutcome());
-    if (!el) return;
-    wire(el);
-    var b = null;
-    try { b = el.querySelector("[data-dj-hao-more]"); } catch (e) { b = null; }
-    if (!b) return;
-    try {
-      if (typeof b.focus === "function") b.focus({ preventScroll: true });
-      if (!state.haoShowAll && typeof b.scrollIntoView === "function") b.scrollIntoView({ block: "nearest" });
-    } catch (e2) { /* ไม่เป็นไร — แค่โฟกัส/เลื่อนจอไม่ได้ */ }
-  }
-  function renderHaOutcome() {
-    var D = E();
-    var look = { ico: "activity", hue: "teal", cls: GLASS_SECTION };
-    var sub = '<span class="dj-block-note">ทุกสัญญาณที่บันทึกไว้ · ผลต่อพอร์ตเฉลี่ยนับจากราคาปิดวันสัญญาณ</span>';
-    function card(body) { return block("djHaOut", HAO_TITLE, sub, body, look); }
-    function note(text) { return card('<p class="dj-placeholder">' + esc(text) + "</p>"); }
-    function bad(text) { return card('<div class="dj-out-msg is-bad" role="status"><span><strong>' + esc(text) + "</strong> — ลองรีเฟรชหน้า</span></div>"); }
-    if (!(state.serverLoaded && !!state.doc)) {
-      return note(state.loading ? "กำลังโหลดบันทึก…" : "ยังโหลดบันทึกจากเซิร์ฟเวอร์ไม่ได้ — ดูสถานะที่ด้านบนของหน้า");
-    }
-    var live = D.liveEntries(state.doc);
-    var haSyms = [], seenSym = {}, noOutcome = {};
-    each(live, function (e) {
-      if (!isHomeAction(e)) return;
-      var sym = D.canonicalSymbol(e.symbol) || String(e.symbol);
-      if (!seenSym[sym]) { seenSym[sym] = 1; haSyms.push(sym); }
-      if (!state.outcomesById[e.id]) noOutcome[sym] = 1;
-    });
-    if (!haSyms.length) return note('ยังไม่มีรายการจากกล่อง Action — ตอบในกล่อง "ต้องทำอะไรวันนี้" บนหน้าแรกแล้วผลจะสรุปที่นี่');
-    var H = haEngine();
-    if (!H) return bad("โหลดตัวคำนวณสรุปไม่สำเร็จ");
-    var hzs = [], sums = [], now = nowBangkok();
-    each(D.HORIZONS, function (h) { if (isNum(h) && h > 0) hzs.push(h); });
-    try {
-      each(hzs, function (h) { sums.push(H.summary(live, state.outcomesById, { nowBangkok: now, horizonDays: h, D: D, allTime: true })); });
-    } catch (e) {
-      logError("คิดผลของการทำตามกฎ", e);
-      return bad("คิดผลของการทำตามกฎไม่สำเร็จ");
-    }
-    if (!hzs.length) return bad("คิดผลของการทำตามกฎไม่สำเร็จ");
-
-    var body = state.outcomesLoading ? '<p class="dj-stats-note" role="status">กำลังดึงราคา… ตัวเลขอาจยังไม่ครบ</p>' : "";
-    var head = '<thead><tr><th scope="col">กลุ่ม</th>';
-    each(hzs, function (h) { head += '<th scope="col" class="dj-num">' + esc(horizonLabel(h)) + "</th>"; });
-    var rows = "";
-    each(HAO_ROWS, function (r) {
-      rows += '<tr><th scope="row">' + esc(r.label) + "</th>";
-      each(hzs, function (h, i) {
-        var c = sums[i].counts;
-        var total = r.key === "followed" ? c.done : c.skipped + c.unanswered;
-        rows += haoCell(sums[i][r.key], r.key, h, total);
-      });
-      rows += "</tr>";
-    });
-    body += '<div class="dj-table-wrap"><table class="dj-table dj-hao-table">' + head + "</tr></thead><tbody>" + rows + "</tbody></table></div>";
-
-    // ท้ายการ์ด: ที่ยังรอที่ช่วงยาวสุด · สัญลักษณ์ที่ดึงราคาไม่สำเร็จ · วิธีอ่าน
-    //   รอผล = แถวที่การ์ดนับ (rows ของ summary) ที่ช่วงยาวสุด status "pending" จริงเท่านั้น — counts.pending ของ summary รวม no-data
-    //     (ยังไม่มีผล / ดึงราคาไม่ได้) ซึ่งไม่ใช่ "ยังไม่ครบ" · ระหว่างดึงราคายังไม่รู้ → ไม่แสดงบรรทัดนี้
-    //   ดึงราคาไม่สำเร็จ: มีรายการที่ยังไม่มีผลเลย = ยังไม่นับ (ไม่ใช่ "ยังไม่ครบ") · มีผลจากรอบก่อนครบ = ใช้ผลเดิม (loadOutcomes ไม่ลบผลเก่า)
-    var longest = hzs.length - 1;
-    for (var i = 0; i < hzs.length; i++) if (hzs[i] > hzs[longest]) longest = i;
-    var longKey = String(hzs[longest]), pend = 0;
-    each(sums[longest].rows, function (row) {
-      var oc = row && typeof row.id === "string" ? state.outcomesById[row.id] : null;
-      if (obj(obj(obj(oc).horizons)[longKey]).status === "pending") pend++;
-    });
-    if (!state.outcomesLoading && pend > 0) {
-      body += '<p class="dj-hao-foot">' + esc("รอผล " + pend + " รายการ (ยังไม่ครบ " + horizonLabel(hzs[longest]) + ")") + "</p>";
-    }
-    var errNew = [], errOld = [];
-    each(haSyms, function (s) { if (state.priceErrBySymbol[s]) (noOutcome[s] ? errNew : errOld).push(s); });
-    if (errNew.length) {
-      body += '<p class="dj-hao-foot is-bad">' + esc("ดึงราคาไม่สำเร็จ: " + errNew.join(", ") + " — รายการของสัญลักษณ์นี้ที่ยังไม่มีผลยังไม่นับในตาราง") + "</p>";
-    }
-    if (errOld.length) {
-      body += '<p class="dj-hao-foot is-bad">' + esc("ดึงราคาใหม่ไม่สำเร็จ: " + errOld.join(", ") + " — ใช้ผลจากราคาที่ดึงได้ก่อนหน้า") + "</p>";
-    }
-    body += '<p class="dj-hao-foot">' + esc('ขาย = ราคาลงคือได้ · แถว "ไม่ทำ" อ่านว่าถ้าทำตามกฎจะได้เท่านี้') + "</p>";
-
-    // รายตัว (Addendum A): rows ของ summary ชุดเดียวกับตาราง — rows เหมือนกันทุกช่วง (ต่างกันแค่ impactPct/money ของช่วงที่เลือก)
-    //   พังแค่ส่วนนี้ → บอกในการ์ด ตารางสรุปด้านบนยังอยู่
-    try {
-      body += haoItemsHtml(H, D, live, sums[0].rows, hzs);
-    } catch (e) {
-      logError("วาดรายการรายตัวของผลการทำตามกฎ", e);
-      body += '<p class="dj-hao-foot is-bad">' + esc("แสดงรายการรายตัวไม่สำเร็จ — ลองรีเฟรชหน้า") + "</p>";
-    }
-    return card(body);
   }
 
   // ---------------- บันทึกใหม่: ฟอร์ม ----------------
@@ -2887,7 +2921,6 @@
     each(D.DIRECTIONS, function (x) { dirOpts.push({ value: x.key, label: x.thai }); });
     each(D.HORIZONS, function (h) { hzOpts.push({ value: h, label: horizonLabel(h) }); });
     each(D.ACTIONS, function (x) { actOpts.push({ value: x.key, label: x.thai }); });
-    var dip = esc(pctText(Math.abs(D.DIP_PCT)));
     var tradeOk = isTradeAction(f.action);
     var curOpts = '<option value=""' + (f.currency === "" ? " selected" : "") + ">ตามตลาดของสัญลักษณ์</option>" +
       '<option value="THB"' + (f.currency === "THB" ? " selected" : "") + ">THB</option>" +
@@ -2923,10 +2956,6 @@
         fieldBox("djHorizon", "ภายใน" + req, selectHtml("djHorizon", "horizon", hzOpts, f.horizonDays == null ? "" : f.horizonDays, "ภายใน"), "") +
         fieldBox("djAction", "ทำอะไร" + req, selectHtml("djAction", "action", actOpts, f.action, "ทำอะไร"),
           "ที่ทำจริง ไม่ใช่ที่คิดว่าจะทำ") +
-        '<div class="dj-field dj-field-check">' +
-        '<label id="djConvictionWrap" class="dj-check' + (f.action === "buy" ? "" : " dj-hidden") + '">' +
-        '<input type="checkbox" id="djConviction" data-dj-field="conviction"' + (f.conviction ? " checked" : "") + ">" +
-        "<span>ศึกษามาดี / มั่นใจ <span class=\"dj-field-h\">(ใช้กับกฎ 3 ย่อ ≥ " + dip + ")</span></span></label></div>" +
         '<div class="dj-field dj-field-wide dj-field-trade">' +
         '<label id="djWithTradeWrap" class="dj-check' + (tradeOk ? "" : " dj-hidden") + '">' +
         '<input type="checkbox" id="djWithTrade" data-dj-field="withTrade"' + (f.withTrade ? " checked" : "") + ">" +
@@ -2941,7 +2970,7 @@
       step(4, "amber", "แผน / หมายเหตุ <span class=\"dj-step-opt\">(ไม่บังคับ)</span>", "",
         '<div class="dj-field">' +
         '<textarea id="djPlan" class="dj-textarea is-short gc-field" rows="2" aria-labelledby="djStep4T" placeholder="เช่น ถ้าหลุดแนวรับจะทำอะไรต่อ">' + esc(f.plan) + "</textarea></div>") +
-      step(5, "violet", "ดูว่ากฎบอกอะไร", "ดึงราคาปิดแล้วบอกว่ากฎ 3 ข้อว่าอย่างไร — ต้องดูก่อนจึงบันทึกได้",
+      step(5, "violet", "ดูว่ากฎบอกอะไร", "ดึงราคาปิดแล้วบอกว่า Model 7C ว่าอย่างไร — ต้องดูก่อนจึงบันทึกได้",
         '<div id="djRulePanel" class="dj-rule-panel" aria-live="polite">' + renderPanel() + "</div>") +
       "</div>" +
       '<div id="djFormMsgBox">' + formMsgHtml() + "</div>" +
@@ -2962,79 +2991,61 @@
     return syncPill() + '<span class="dj-sync-note">' + esc(state.lastSave.symbol + " · " + state.lastSave.date) + "</span>";
   }
 
-  // ---------------- บันทึกใหม่: แผงกฎ ----------------
+  // ---------------- บันทึกใหม่: แผง Model 7C (2026-12-18) ----------------
   var VERDICT_VIEW = {
-    "per-rule": { cls: "is-good", text: "ตามกฎ", note: "มีกฎอย่างน้อยหนึ่งข้อสนับสนุนสิ่งที่ทำ" },
-    against: { cls: "is-bad", text: "แหกกฎ", note: "ไม่มีกฎข้อไหนสนับสนุนสิ่งที่ทำ" },
-    unknown: { cls: "is-muted", text: "ตัดสินไม่ได้", note: "ข้อมูลราคาไม่พอทั้งกฎ 1 และกฎ 2" },
-    "n/a": { cls: "is-muted", text: "ไม่เกี่ยว", note: "ถือต่อ / ไม่ทำอะไร ไม่ตัดสิน แต่เก็บไว้ว่ากฎบอกอะไรในวันนั้น" }
+    "per-rule": { cls: "is-good", text: "ตามกฎ", note: "Model 7C สนับสนุนสิ่งที่ทำ" },
+    against: { cls: "is-bad", text: "แหกกฎ", note: "Model 7C ไม่สนับสนุนสิ่งที่ทำ" },
+    unknown: { cls: "is-muted", text: "ตัดสินไม่ได้", note: "ข้อมูลไม่พอให้ Model 7C ตัดสิน" },
+    outside: { cls: "is-muted", text: "นอกรายชื่อ", note: "ไม่อยู่ในรายชื่อ Model 7C — ไม่ตัดสิน และไม่นับในสถิติ" },
+    "n/a": { cls: "is-muted", text: "ไม่เกี่ยว", note: "ถือต่อ / ไม่ทำอะไร ไม่ตัดสิน แต่เก็บไว้ว่า Model 7C บอกอะไรในวันนั้น" }
+  };
+  // คำย่อของกติกา (สเปก §3 "The copy" · ข้อความของผู้ใช้)
+  var M7C_SHORT = "ตามกฎ Model 7C: ซื้อเมื่อเหนือ SMA200 + EMA12 เหนือ EMA26 + ROC 63 วันเป็นบวก · ขายเมื่อหลุด SMA200 หรือ EMA12 ลงมาใต้ EMA26 (REDUCE 50%) · ไม่ใช่คำแนะนำการลงทุน";
+  var M7C_STATE_VIEW = {
+    entry: { cls: "is-good", tag: "ENTRY", text: "ENTRY — ซื้อเข้ากฎ" },
+    sell: { cls: "is-bad", tag: "SELL", text: "SELL — ขายทั้งหมด" },
+    reduce: { cls: "is-warn", tag: "REDUCE 50%", text: "REDUCE 50% — ลดครึ่ง" },
+    hold: { cls: "is-muted", tag: "HOLD", text: "HOLD — ถือต่อ ไม่ซื้อเพิ่ม" },
+    outside: { cls: "is-muted", tag: "นอกรายชื่อ", text: "ไม่อยู่ในรายชื่อ Model 7C — ไม่ตัดสิน" },
+    unjudged: { cls: "is-muted", tag: "ตัดสินไม่ได้", text: "ยังตัดสินไม่ได้" }
   };
 
-  function crossText(dir, ago) {
-    if (dir !== "up" && dir !== "down") return "";
-    var word = dir === "up" ? "ตัดขึ้น" : "ตัดลง";
-    if (ago === 0) return " · " + word + "บนแท่งนี้";
-    if (typeof ago === "number") return " · " + word + "เมื่อ " + ago + " แท่งก่อน";
-    return "";
+  // สีของเงื่อนไขเทียบกับสิ่งที่ทำ: สนับสนุน = เขียว · ค้าน = แดง · อื่น ๆ = เทา
+  //   ขายตามกฎ: supports "sell" = แถว SMA200 · "reduce" = แถว EMA · ขายตอนยังเป็นขาขึ้น (opposes "uptrend") = แถว SMA200 + EMA
+  function condCls(id, verdict) {
+    var sup = arr(obj(verdict).supports), opp = arr(obj(verdict).opposes);
+    if (sup.indexOf(id) >= 0 || (id === "sma" && sup.indexOf("sell") >= 0) || (id === "ema" && sup.indexOf("reduce") >= 0)) return "is-good";
+    if (opp.indexOf(id) >= 0 || (opp.indexOf("uptrend") >= 0 && (id === "sma" || id === "ema"))) return "is-bad";
+    return "is-muted";
   }
-
-  // ป้ายบอกว่ากฎข้อนี้สนับสนุนฝั่งไหน · สีเทียบกับสิ่งที่ทำ: สนับสนุนสิ่งที่ทำ = เขียว · ค้าน = แดง · อื่น ๆ = เทา
-  function ruleChips(rid, rule, verdict, buyOnly) {
-    var cls = verdict.supports.indexOf(rid) >= 0 ? "is-good" : (verdict.opposes.indexOf(rid) >= 0 ? "is-bad" : "is-muted");
-    if (!rule || (rule.buy == null && rule.sell == null)) return pill("is-muted", "ข้อมูลไม่พอ");
-    var out = "";
-    if (rule.buy === true) out += pill(cls, "สนับสนุน ซื้อ");
-    if (!buyOnly && rule.sell === true) out += pill(cls, "สนับสนุน ขาย");
-    return out || pill("is-muted", "ไม่สนับสนุนฝั่งไหน");
-  }
+  function condText(v) { return v === true ? "✓ ผ่าน" : (v === false ? "✗ ไม่ผ่าน" : "ข้อมูลไม่พอ"); }
 
   function ruleRow(name, stateText, chips, hint) {
     return '<li class="dj-rule"><div class="dj-rule-name">' + name + '</div><div class="dj-rule-state">' + stateText + "</div>" +
       '<div class="dj-rule-chips">' + chips + '</div><div class="dj-rule-hint">' + hint + "</div></li>";
   }
 
-  function rulesList(rules, verdict) {
+  // สามเงื่อนไขของ Model 7C บนแท่ง as-of — ตัวเลขทุกตัวมาจาก judge7C (ไม่คิดเอง)
+  function m7cRows(rules, verdict) {
     var D = E();
-    var conf = esc(D.CONFIRM_BARS);
-    var r1 = rules.r1, r2 = rules.r2, r3 = rules.r3;
-    var s1;
-    if (!r1 || r1.state === "na") s1 = "ข้อมูลราคาไม่พอ (ต้องมีอย่างน้อย " + esc(D.MIN_EMA_BARS) + " แท่ง)";
-    else {
-      var rel = r1.state === "bull" ? "เหนือ" : (r1.state === "bear" ? "ใต้" : "เท่ากับ");
-      s1 = "EMA12 <span class=\"dj-num\">" + fmtNum(rules.ema12, 2) + "</span> " + rel + " EMA26 <span class=\"dj-num\">" +
-        fmtNum(rules.ema26, 2) + "</span>" + esc(crossText(r1.crossDir, r1.crossBarsAgo));
-    }
-    var s2;
-    if (!r2 || r2.state === "na") s2 = "ข้อมูลราคาไม่พอ (ต้องมีอย่างน้อย " + esc(D.MIN_SMA_BARS) + " แท่ง)";
-    else {
-      var rel2 = r2.state === "above" ? "เหนือ" : (r2.state === "below" ? "ใต้" : "เท่ากับ");
-      s2 = "ปิด" + rel2 + " SMA200 <span class=\"dj-num\">" + fmtNum(rules.sma200, 2) + "</span>" +
-        (typeof r2.consecutive === "number" ? " มา " + r2.consecutive + " วันติดกัน" : "");
-      if (r2.breakConfirmed === true) s2 += " · หลุดยืนยันแล้ว";
-      if (r2.reclaimHeld === true) s2 += " · เพิ่งกลับขึ้นมายืนได้";
-      var tb = r2.touchBounce || {};
-      if (tb.met === true) s2 += " · แตะหรือเข้าใกล้เส้นเมื่อ " + esc(tb.touchDate) + " แล้วเด้ง";
-      else if (tb.touchDate) s2 += " · เข้าใกล้เส้นเมื่อ " + esc(tb.touchDate) + " แต่ยังไม่นับว่าเด้ง";
-    }
-    var s3;
-    if (!r3 || typeof r3.dd1yPct !== "number") s3 = "ข้อมูลราคาไม่พอ";
-    else {
-      s3 = "ห่างจุดสูงสุด 1 ปี <span class=\"dj-num\">" + fmtNum(rules.high1y, 2) + "</span> (" + esc(rules.high1yDate) + ") <span class=\"dj-num\">" +
-        fmtPct(r3.dd1yPct, 1) + "</span>";
-      if (typeof rules.high1yWindowBars === "number" && rules.high1yWindowBars < D.HIGH1Y_BARS) {
-        s3 += " · ใช้ราคา " + rules.high1yWindowBars + " แท่งเท่าที่มี";
-      }
-      if (r3.dipMet === true) s3 += r3.conviction ? " · ติ๊กศึกษามาดีแล้ว" : " · ยังไม่ได้ติ๊กศึกษามาดี";
-    }
+    var s1 = typeof rules.aboveSma !== "boolean" ? "ข้อมูลราคาไม่พอ (ต้องมีอย่างน้อย " + esc(D.MIN_SMA_BARS) + " แท่ง)" :
+      "ปิด <span class=\"dj-num\">" + fmtNum(rules.close, 2) + "</span> " + (rules.aboveSma ? "เหนือ" : "ไม่เหนือ") +
+      " SMA200 <span class=\"dj-num\">" + fmtNum(rules.sma200, 2) + "</span>";
+    var s2 = typeof rules.emaUp !== "boolean" ? "ข้อมูลราคาไม่พอ" :
+      "EMA12 <span class=\"dj-num\">" + fmtNum(rules.ema12, 2) + "</span> " + (rules.emaUp ? "เหนือ" : "ไม่เหนือ") +
+      " EMA26 <span class=\"dj-num\">" + fmtNum(rules.ema26, 2) + "</span>";
+    var s3 = typeof rules.rocUp !== "boolean" ? "ข้อมูลราคาไม่พอ" :
+      "ROC 63 วัน <span class=\"dj-num\">" + esc(fmtPct(rules.roc63, 1)) + "</span>";
     return '<ul class="dj-rules">' +
-      ruleRow("กฎ 1 · EMA12/EMA26", s1, ruleChips("r1", r1, verdict, false),
-        "ซื้อเข้ากฎเมื่อ EMA12 เหนือ EMA26 · ขายเข้ากฎเมื่อ EMA12 ใต้ EMA26") +
-      ruleRow("กฎ 2 · SMA200", s2, ruleChips("r2", r2, verdict, false),
-        "ขายเข้ากฎเมื่อปิดใต้เส้น ≥ " + conf + " วัน · ซื้อเข้ากฎเมื่อกลับขึ้นมายืน ≥ " + conf +
-        " วัน หรือแตะหรือเข้าใกล้เส้น ±" + esc(pctText(D.TOUCH_BAND_PCT)) + " แล้วเด้ง") +
-      ruleRow("กฎ 3 · ย่อจากจุดสูงสุด 1 ปี", s3, ruleChips("r3", r3 && typeof r3.dd1yPct === "number" ? { buy: r3.buy, sell: null } : null, verdict, true),
-        "ซื้อเข้ากฎเมื่อย่อ ≥ " + esc(pctText(Math.abs(D.DIP_PCT))) + " และติ๊กว่าศึกษามาดี · ไม่เกี่ยวกับการขาย") +
+      ruleRow("เหนือ SMA200", s1, pill(condCls("sma", verdict), condText(rules.aboveSma)), "ปิดไม่เกิน SMA200 = SELL ขายทั้งหมด") +
+      ruleRow("EMA12 เหนือ EMA26", s2, pill(condCls("ema", verdict), condText(rules.emaUp)), "EMA12 ลงมาไม่เกิน EMA26 ขณะยังเหนือ SMA200 = REDUCE 50%") +
+      ruleRow("ROC 63 วันเป็นบวก", s3, pill(condCls("roc", verdict), condText(rules.rocUp)), "ผ่านครบทั้ง 3 ข้อ = ENTRY ซื้อเข้ากฎ") +
       "</ul>";
+  }
+  function m7cStateLine(rules) {
+    var sv = M7C_STATE_VIEW[rules.state] || M7C_STATE_VIEW.unjudged;
+    var grade = rules.inList === true && typeof rules.grade === "string" && rules.grade ? '<span class="dj-muted">เกรด ' + esc(rules.grade) + "</span>" : "";
+    return '<p class="dj-m7c-state"><span class="dj-entry-k">Model 7C บอกว่า:</span>' + pill(sv.cls, sv.text) + grade + "</p>";
   }
 
   function verdictBox(verdict) {
@@ -3058,7 +3069,10 @@
   function renderPanel() {
     var p = state.preview;
     var D = E();
-    if (!p) return '<p class="dj-panel-hint">ยังไม่ได้ดู — กด “ดูว่ากฎบอกอะไร” ระบบจะดึงราคาปิดและบอกผลกฎทั้ง 3 ข้อ</p>';
+    if (!p) {
+      return '<p class="dj-panel-hint">ยังไม่ได้ดู — กด “ดูว่ากฎบอกอะไร” ระบบจะดึงราคาปิดแล้วบอกว่า Model 7C ว่าอย่างไร</p>' +
+        '<p class="dj-panel-hint dj-m7c-short">' + esc(M7C_SHORT) + "</p>";
+    }
     var out = "";
     if (p.status !== "loading" && !previewMatchesForm()) {
       out += '<p class="dj-warn">สัญลักษณ์หรือวันที่เปลี่ยนหลังดูกฎ — กด “ดูว่ากฎบอกอะไร” อีกครั้ง (ด้านล่างเป็นผลของ ' +
@@ -3072,23 +3086,31 @@
       return out + '<div class="dj-panel-msg is-bad"><strong>ดึงราคาไม่สำเร็จ · ' + esc(p.symbol) + "</strong>" +
         (p.error ? "<span>" + esc(p.error) + "</span>" : "") + "<span>ยังบันทึกไม่ได้ — ลองกด “ดูว่ากฎบอกอะไร” อีกครั้ง</span></div>";
     }
-    var rules = rulesFor(p, convictionNow());
+    var rules = rulesFor(p);
     if (p.status === "blocked") {
       if (p.blocked === "future") return out + '<div class="dj-panel-msg is-bad">วันที่บันทึกอยู่ในอนาคต — เลือกวันนี้หรือวันก่อนหน้า</div>';
       if (p.blocked === "bad-input") return out + '<div class="dj-panel-msg is-bad">วันที่ไม่ถูกต้อง — เลือกวันที่ที่มีอยู่จริงในปฏิทิน</div>';
-      return out + '<div class="dj-panel-msg is-bad"><strong>ราคายังไม่มาถึงวันที่บันทึก (ล่าสุด ' + esc(rules.asOfBar || "—") + ")</strong>" +
-        "<span>บันทึกไม่ได้จนกว่าราคาของวันนั้นจะมา — ถ้าราคาเก่ากว่าวันที่บันทึกเกิน " + esc(D.MAX_STALE_DAYS) + " วัน ระบบไม่ตัดสินกฎ</span></div>";
+      if (p.blocked === "no-engine") return out + '<div class="dj-panel-msg is-bad">โหลดตัวคำนวณ Model 7C ไม่สำเร็จ — รีเฟรชหน้าแล้วลองใหม่</div>';
+      return out + '<div class="dj-panel-msg is-bad"><strong>ราคายังไม่มาถึงวันที่บันทึก (ล่าสุด ' + esc(rules.asOfDate || "—") + ")</strong>" +
+        "<span>บันทึกไม่ได้จนกว่าราคาของวันนั้นจะมา — ถ้าราคาเก่ากว่าวันที่บันทึกเกิน " + esc(D.MAX_STALE_DAYS) + " วัน ระบบไม่ตัดสิน</span></div>";
     }
-    var verdict = D.verdictFor(state.form.action, rules);
+    var verdict = D.verdict7C(state.form.action, rules);
+    // the list unknown: the entry is written "unjudged" and judged on a later load once the list is known (final review I1)
+    var listWarn = p.m7cStatus !== "unknown" ? ""
+      : p.m7cSplit ? '<p class="dj-warn">ยังไม่รู้ว่าใช้รายชื่อ Model 7C ชุดไหน — ' + esc(M7C_SPLIT_TEXT) +
+        " (หน้า /signals บนมือถือใช้ชุดบนเซิร์ฟเวอร์) · บันทึกได้ จะตัดสินให้เมื่อเลือกชุดแล้ว</p>"
+      : '<p class="dj-warn">อ่านรายชื่อ Model 7C ไม่ได้' + (p.m7cError ? " (" + esc(p.m7cError) + ")" : "") +
+        " — บันทึกได้ จะตัดสินให้เมื่ออ่านรายชื่อได้ (ตอนเปิดหน้านี้ครั้งถัดไป)</p>";
     if (p.status === "no-bars") {
-      return out + '<div class="dj-panel-msg is-warn"><strong>ไม่มีราคาย้อนหลังพอ ตัดสินกฎไม่ได้</strong>' +
+      return out + '<div class="dj-panel-msg is-warn"><strong>ไม่มีราคาย้อนหลังพอ ตัดสินไม่ได้</strong>' +
         (p.notFound ? "<span>ไม่พบราคาของ " + esc(p.symbol) + " ที่แหล่งข้อมูล ถ้าพิมพ์ผิด แก้แล้วกดดูใหม่</span>" : "") +
-        "<span>บันทึกได้ แต่คำตัดสินจะเป็น “ตัดสินไม่ได้”</span></div>" + bkHint(p.symbol) + verdictBox(verdict);
+        "<span>" + (rules.state === "outside" ? "บันทึกได้ — ไม่อยู่ในรายชื่อ Model 7C จึงไม่ตัดสินอยู่แล้ว" : "บันทึกได้ แต่คำตัดสินจะเป็น “ตัดสินไม่ได้”") +
+        "</span></div>" + listWarn + bkHint(p.symbol) + verdictBox(verdict);
     }
     var headBits = '<div class="dj-panel-head"><strong>' + esc(p.symbol) + "</strong>" +
-      "<span>ใช้ราคาปิด " + esc(rules.asOfBar) + ' · <span class="dj-num">' + fmtNum(rules.close, 2) + "</span></span>";
-    if (rules.asOfBar && rules.asOfBar !== p.date) {
-      var gap = D.daysBetween(rules.asOfBar, p.date);
+      "<span>ใช้ราคาปิด " + esc(rules.asOfDate) + ' · <span class="dj-num">' + fmtNum(rules.close, 2) + "</span></span>";
+    if (rules.asOfDate && rules.asOfDate !== p.date) {
+      var gap = D.daysBetween(rules.asOfDate, p.date);
       if (typeof gap === "number" && gap > 0) headBits += '<span class="dj-muted">(ก่อนวันที่บันทึก ' + gap + " วัน — วันหยุดหรือแท่งยังไม่ปิด)</span>";
     }
     if (rules.partialBarDropped) headBits += '<span class="dj-muted">แท่งวันนี้ยังไม่ปิด จึงไม่ใช้</span>';
@@ -3096,7 +3118,7 @@
     var stale = rules.staleSource
       ? '<p class="dj-warn">ราคามาจากสำเนาบนเซิร์ฟเวอร์ (ดึงสดไม่สำเร็จ) — ตรวจวันที่ของแท่งด้านบนก่อนบันทึก</p>'
       : "";
-    return out + headBits + stale + bkHint(p.symbol) + rulesList(rules, verdict) + verdictBox(verdict);
+    return out + headBits + stale + listWarn + bkHint(p.symbol) + m7cRows(rules, verdict) + m7cStateLine(rules) + verdictBox(verdict);
   }
 
   // อัปเดตเฉพาะจุดเมื่อเปลี่ยนช่องในฟอร์ม (ไม่วาดทั้งหน้า → โฟกัส/คีย์บอร์ดมือถือไม่หลุด และคลิกปุ่มถัดไปไม่หาย)
@@ -3105,7 +3127,6 @@
   function syncFormChrome() {
     var f = state.form;
     var tradeOk = isTradeAction(f.action);
-    setClass("djConvictionWrap", "dj-check" + (f.action === "buy" ? "" : " dj-hidden"));
     setClass("djWithTradeWrap", "dj-check" + (tradeOk ? "" : " dj-hidden"));
     setClass("djTradeFields", "dj-trade-fields" + (f.withTrade && tradeOk ? "" : " dj-hidden"));
     each(E().FEELINGS, function (x) {
@@ -3158,30 +3179,28 @@
 
   function renderMethod() {
     var D = E();
-    var conf = esc(D.CONFIRM_BARS);
     var hz = [];
     each(D.HORIZONS, function (h) { hz.push("+" + h + " (" + horizonLabel(h) + ")"); });
     var body =
       '<details class="dj-method" data-dj-method="1"' + (state.methodOpen ? " open" : "") +
-      '><summary>กฎ 3 ข้อ · วิธีตัดสิน · ราคาที่ใช้ · ผลจริง · สถิติ · ไม้จริง</summary><div class="dj-method-body">' +
-      "<h3>กฎ 3 ข้อ (" + esc(D.RULES_VERSION) + ")</h3>" +
+      '><summary>Model 7C · วิธีตัดสิน · ราคาที่ใช้ · ผลจริง · สถิติ · ไม้จริง</summary><div class="dj-method-body">' +
+      "<h3>Model 7C (ระบบเทรดของคุณ · หน้า System Daily Trading)</h3>" +
       "<ul>" +
-      "<li><b>กฎ 1 EMA12/EMA26</b> — ซื้อเข้ากฎเมื่อ EMA12 อยู่เหนือ EMA26 · ขายเข้ากฎเมื่อ EMA12 อยู่ใต้ EMA26 · ไม่จำกัดว่าต้องทำในวันที่เส้นตัด</li>" +
-      "<li><b>กฎ 2 หลุด SMA200</b> — ขายเข้ากฎเมื่อราคาปิดต่ำกว่า SMA200 ติดต่อกัน ≥ " + conf + " วัน (ต่ำวันเดียวยังไม่นับ)</li>" +
-      "<li><b>กฎ 2 ยืนได้</b> — ซื้อเข้ากฎเมื่อราคาปิดเหนือ SMA200 ติดต่อกัน ≥ " + conf + " วัน และเพิ่งตัดขึ้นมาภายใน " +
-        esc(D.RECLAIM_MAX_BARS_AGO + 1) + " แท่ง</li>" +
-      "<li><b>กฎ 2 แตะหรือเข้าใกล้แล้วเด้ง</b> — ใน " + esc(D.TOUCH_LOOKBACK_BARS) + " แท่งก่อนหน้า ราคาต่ำสุดลงมาแตะหรือเข้าใกล้ SMA200 ในระยะ ±" +
-        esc(pctText(D.TOUCH_BAND_PCT)) + " แล้ววันที่ใช้ปิดเหนือเส้นและสูงกว่าวันที่แตะ · ถ้าก่อนหน้านั้นปิดใต้เส้นติดกัน ≥ " + conf +
-        " วัน ถือว่าหลุดแล้ว ไม่นับว่าเด้ง ต้องรอ “ยืนได้” แทน</li>" +
-      "<li><b>กฎ 3 ย่อ " + esc(pctText(Math.abs(D.DIP_PCT))) + "</b> — ซื้อเข้ากฎเมื่อราคาต่ำกว่าจุดสูงสุด 1 ปี (" + esc(D.HIGH1Y_BARS) +
-        " แท่ง) ตั้งแต่ " + esc(pctText(Math.abs(D.DIP_PCT))) + " ขึ้นไป และคุณติ๊กว่าศึกษามาดี/มั่นใจ (ระบบตัดสินข้อนี้แทนไม่ได้) · ข้อนี้ไม่เกี่ยวกับการขาย</li>" +
+      "<li><b>ENTRY ซื้อเข้ากฎ</b> — ราคาปิดเหนือ SMA200 และ EMA12 เหนือ EMA26 และ ROC 63 วันเป็นบวก ครบทั้ง 3 ข้อ</li>" +
+      "<li><b>SELL ขายทั้งหมด</b> — ราคาปิดไม่เกิน SMA200</li>" +
+      "<li><b>REDUCE 50%</b> — EMA12 ลงมาไม่เกิน EMA26 ขณะราคายังเหนือ SMA200</li>" +
+      "<li><b>HOLD</b> — เหนือ SMA200 และ EMA12 เหนือ EMA26 แต่ ROC 63 วันยังไม่เป็นบวก: ถือต่อ ไม่ซื้อเพิ่ม</li>" +
+      "<li>รายชื่อหุ้น = รายชื่อของ Model 7C วันนี้ (ค่าตั้งของเครื่องนี้หรือสำเนาบนเซิร์ฟเวอร์ ตัวที่บันทึกทีหลัง) · หุ้นนอกรายชื่อ คริปโต และกองทุน = นอกรายชื่อ ไม่ตัดสิน</li>" +
+      "<li>ตัดสินหุ้นทีละตัวจากราคาปิดของมันเอง ไม่ดูเงินสดหรือช่วงน้ำหนักของพอร์ต (ไม่มีใครรู้ว่าวันนั้นถืออะไรเท่าไร)</li>" +
       "</ul>" +
       "<h3>ตามกฎ / แหกกฎ</h3>" +
       "<ul>" +
       "<li>คิดตอนกดบันทึก แล้วล็อกไว้ แก้ย้อนหลังไม่ได้</li>" +
-      "<li><b>ตามกฎ</b> = มีกฎอย่างน้อยหนึ่งข้อสนับสนุนสิ่งที่ทำ · <b>แหกกฎ</b> = ไม่มีกฎข้อไหนสนับสนุน</li>" +
-      "<li>ถือต่อ / ไม่ทำอะไร = ไม่ตัดสิน แต่เก็บไว้ว่ากฎบอกอะไรในวันนั้น</li>" +
-      "<li>ข้อมูลราคาไม่พอทั้งกฎ 1 และกฎ 2 = ตัดสินไม่ได้ (บันทึกได้ แต่ไม่นับเป็นตามกฎหรือแหกกฎ)</li>" +
+      "<li><b>ซื้อ</b>: ตามกฎ = Model 7C บอก ENTRY · ซื้อตอน SELL / REDUCE / HOLD = แหกกฎ</li>" +
+      "<li><b>ขาย</b>: ตามกฎ = Model 7C บอก SELL หรือ REDUCE · ขายตอนยังเป็นขาขึ้น (ENTRY / HOLD) = แหกกฎ</li>" +
+      "<li>ถือต่อ / ไม่ทำอะไร = ไม่ตัดสิน แต่เก็บไว้ว่า Model 7C บอกอะไรในวันนั้น</li>" +
+      "<li>ราคาย้อนหลังไม่ถึง " + esc(D.MIN_SMA_BARS) + " แท่ง หรืออ่านรายชื่อ Model 7C ไม่ได้ = ตัดสินไม่ได้ (บันทึกได้ แต่ไม่นับเป็นตามกฎหรือแหกกฎ)</li>" +
+      "<li>บันทึกที่เขียนก่อนเปลี่ยนมาใช้ Model 7C ถูกตัดสินใหม่ครั้งเดียว จากราคาที่รู้ได้ตอนเขียนบันทึกนั้น แล้วล็อกไว้</li>" +
       "</ul>" +
       "<h3>ราคาที่ใช้</h3>" +
       "<ul>" +
@@ -3189,6 +3208,7 @@
       cutoffLine("หุ้นไทยและตลาดเอเชีย", "TH") +
       cutoffLine("หุ้นสหรัฐ", "US") +
       cutoffLine("คริปโต", "CRYPTO") +
+      "<li>หน้า System Daily Trading นับแท่งของวันใดเมื่อถึง 00:00 UTC ของวันถัดไป หน้านี้นับเมื่อปิดตลาดตามเวลากรุงเทพ — ต่างกันได้เฉพาะในวันที่ตัดสินใจ</li>" +
       "<li>ถ้าราคาล่าสุดที่มีเก่ากว่าวันที่บันทึกเกิน " + esc(D.MAX_STALE_DAYS) + " วัน จะบันทึกไม่ได้ จนกว่าราคาจะมาถึง</li>" +
       "</ul>" +
       "<h3>ผลจริงภายหลัง</h3>" +
@@ -3214,7 +3234,7 @@
       "<li>ถ้ามีการแตกพาร์ ให้แก้จำนวน/ราคาไม้เองตามโบรกเกอร์</li>" +
       "</ul>" +
       "</div></details>";
-    var disclaimer = '<p class="dj-disclaimer">หน้านี้บอกแค่ว่ากฎที่คุณตั้งเองพูดว่าอะไร และราคาจริงเป็นอย่างไรภายหลัง — ไม่ใช่คำแนะนำการลงทุน</p>';
+    var disclaimer = '<p class="dj-disclaimer">หน้านี้บอกแค่ว่า Model 7C (ระบบเทรดของคุณ) พูดว่าอะไร และราคาจริงเป็นอย่างไรภายหลัง — ไม่ใช่คำแนะนำการลงทุน</p>';
     return block("djMethod", "วิธีคิด", "", body + '<div id="djBackup" class="dj-backup">' + backupInner() + "</div>" + disclaimer,
       { ico: "info", hue: "slate", cls: GLASS_SECTION });
   }
@@ -3403,7 +3423,7 @@
 
   // ช่องในฟอร์มที่ผู้ใช้กำลังพิมพ์/เลือกอยู่ (null = ไม่มี) — ถ้ามี ห้ามวาดฟอร์มใหม่ทั้งก้อน
   //   (innerHTML ทั้งก้อนทำให้เคอร์เซอร์กระโดด และคำที่ IME ภาษาไทยกำลังประกอบบนมือถือหลุด)
-  var FORM_FIELD_IDS = ["djSymbol", "djDate", "djEvent", "djDirection", "djHorizon", "djAction", "djConviction",
+  var FORM_FIELD_IDS = ["djSymbol", "djDate", "djEvent", "djDirection", "djHorizon", "djAction",
     "djPlan", "djWithTrade", "djQty", "djPrice", "djFee", "djCurrency"];
   function focusedFormField() {
     var a;
@@ -3432,7 +3452,7 @@
   function renderAroundForm() {
     var others = [
       ["djSummary", renderSummary], ["djReview", renderReview], ["djLog", renderLog],
-      ["djTrades", renderTrades], ["djStats", renderStats], ["djHaOut", renderHaOutcome]
+      ["djTrades", renderTrades], ["djStats", renderStats]
     ];   // djMethod: วาดใหม่เฉพาะกล่องสำรองข้อมูล (refreshBackup) — ตัวคำอธิบายมีแต่ค่าคงที่ของเอนจิน
     each(others, function (o) {
       var el = setSection(o[0], o[1]());
@@ -3464,7 +3484,7 @@
   function renderAroundReview() {
     var others = [
       ["djSummary", renderSummary], ["djNew", renderNew], ["djLog", renderLog],
-      ["djTrades", renderTrades], ["djStats", renderStats], ["djHaOut", renderHaOutcome]
+      ["djTrades", renderTrades], ["djStats", renderStats]
     ];
     each(others, function (o) {
       var el = setSection(o[0], o[1]());
@@ -3488,7 +3508,7 @@
   function renderAroundSearch() {
     var others = [
       ["djSummary", renderSummary], ["djReview", renderReview], ["djNew", renderNew], ["djLog", renderLog],
-      ["djTrades", renderTrades], ["djStats", renderStats], ["djHaOut", renderHaOutcome]
+      ["djTrades", renderTrades], ["djStats", renderStats]
     ];
     each(others, function (o) {
       var el = setSection(o[0], o[1]());
@@ -3507,7 +3527,7 @@
   function renderAroundTradeForm() {
     var others = [
       ["djSummary", renderSummary], ["djReview", renderReview], ["djNew", renderNew],
-      ["djLog", renderLog], ["djStats", renderStats], ["djHaOut", renderHaOutcome]
+      ["djLog", renderLog], ["djStats", renderStats]
     ];
     each(others, function (o) {
       var el = setSection(o[0], o[1]());
@@ -3560,7 +3580,7 @@
     // จอกว้าง: ฟอร์มบันทึกใหม่ซ้าย · บันทึกทั้งหมด + สถิติ + ผลของการทำตามกฎ ขวา (CSS .dj-cols) — จอแคบเรียงคอลัมน์เดียวตามลำดับเดียวกัน
     root.innerHTML = renderHeader() + renderSummary() + renderReview() +
       '<div class="dj-cols"><div class="dj-col dj-col-form">' + renderNew() + "</div>" +
-      '<div class="dj-col dj-col-log">' + renderLog() + renderStats() + renderHaOutcome() + "</div></div>" +
+      '<div class="dj-col dj-col-log">' + renderLog() + renderStats() + "</div></div>" +
       renderTrades() + renderMethod();
     wire(root);
     if (activeId) {
@@ -3627,10 +3647,6 @@
     });
     each(root.querySelectorAll("[data-dj-outcomes-retry]"), function (el) {
       el.addEventListener("click", function () { loadOutcomes(); });
-    });
-    // ผลของการทำตามกฎ: รายตัว ดูทั้งหมด / ย่อ
-    each(root.querySelectorAll("[data-dj-hao-more]"), function (el) {
-      el.addEventListener("click", function () { toggleHaoItems(); });
     });
     // คิวทบทวน: เลือกถูก/ผิด/ก้ำกึ่ง ("<id>:<verdict>") · บันทึก (อ่านบทเรียนจากช่องตอนกด)
     each(root.querySelectorAll("[data-dj-review-verdict]"), function (el) {
@@ -3720,6 +3736,11 @@
     _state: state,
     _nowBangkok: nowBangkok,
     _previewRules: previewRules,
+    _m7cLoad: m7cLoad,
+    _runPurge: runPurge,
+    _runRejudge: runRejudge,
+    _autoWrite: autoWrite,
+    _userEntries: userEntries,
     _save: save,
     _fetchBars: function (symbol, startYmd) {
       return fetchBars(symbol, startYmd).then(function (r) { return { bars: r.bars, sourceType: r.sourceType, ok: r.ok, error: r.error || null }; });

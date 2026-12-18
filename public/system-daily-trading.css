@@ -319,6 +319,20 @@ a.sdt-alert-last:hover { border-color: var(--gc-ink); }
 @media (prefers-reduced-motion: reduce) { .sdt-alert-dot { animation: none; } }
 @media (max-width: 480px) { .sdt-alert { padding: 14px 14px 16px; } .sdt-alert-h { font-size: 18px; } .sdt-alert-tk { font-size: 26px; } }
 
+/* ---- 2026-12-18: two sets of settings — this page and the phone page /signals judge with different settings. A warning
+   card (gc-warning: the state colour of "look at this") under the alert banner, the difference in words, two buttons;
+   once the user picks, a quiet neutral line says it is done. */
+.sdt-sync { display: flex; flex-direction: column; gap: 6px; }
+.sdt-sync p { margin: 0; }
+.sdt-sync-h { font-size: 15px; color: var(--gc-ink); }
+.sdt-sync-what { font-size: 14px; color: var(--gc-ink); }
+.sdt-sync-note { font-size: 12.5px; color: var(--gc-ink-2); }
+.sdt-sync-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.sdt-sync-btn { min-height: 36px; padding: 4px 14px; font-size: 13px; }
+.sdt-sync-msg { font-size: 12.5px; color: var(--gc-ink-2); }
+.sdt-sync-msg:empty { display: none; }
+.sdt-sync-done .sdt-sync-msg { color: var(--gc-ink); }
+
 /* ---- round seven: the real trades card (fills kept with Decision Journal) — the total leads, large, green / red by
    its sign · the win rate as dots (won green · lost red · even hollow) · each round trip a row that opens to its fills.
    Profit and loss are also said with a sign and in words (ชนะ / แพ้ · สูงกว่า / ต่ำกว่า), never by colour alone. */

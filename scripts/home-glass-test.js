@@ -371,15 +371,19 @@ function lumHex(h) { var m = /^#([0-9a-f]{6})$/i.exec(h || ""); if (!m) return -
   t("--mc-bg บนแก้ว = สีเข้ม (ตัวอักษรบนเม็ดสีอ่อน เช่น ป้าย 'ตอนนี้' / เลขขั้น Lead–Lag อ่านได้ทั้งสองธีม)", lumHex(declIn(remap, "--mc-bg")) >= 0 && lumHex(declIn(remap, "--mc-bg")) < 0.02, declIn(remap, "--mc-bg"));
   // old card skins that the glass replaces are gone
   var VISUAL = /(?:^|;)\s*(?:background(?:-color|-image)?|border(?:-left)?|border-radius|box-shadow)\s*:/;
-  ["mcx-decision", "mcx-reload", "ha-box"].forEach(function (k) {
+  ["mcx-decision", "mcx-reload"].forEach(function (k) {
     var rs = rulesFor(function (s) { return s === "." + k; });
     t("." + k + ": ไม่มีพื้น/ขอบ/เงาของการ์ดเก่าแล้ว (glass-cards.css ทำแทน)", rs.length > 0 && rs.every(function (r) { return !VISUAL.test(r.body); }), rs.map(function (r) { return r.body.trim().slice(0, 120); }));
   });
   t(".mcx-decision::after / .mcx-decision.mcx-acc-* / .mcx-acc-* ถูกลบ (แสงทับ + ขอบซ้ายสีเก่า แทนด้วย tone)",
     rulesFor(function (s) { return /^\.mcx-decision::after$|^\.mcx-decision\.mcx-acc-|^\.mcx-acc-/.test(s); }).length === 0);
-  t(".ha-b / .ha-in / .mcx-reload-chip ไม่ทับหน้าตา gc-btn / gc-field (ไม่มีพื้น/ขอบ/สีของตัวเอง)",
-    ["ha-b", "ha-in", "mcx-reload-chip"].every(function (k) { var rs = rulesFor(function (s) { return s === "." + k; }); return rs.length > 0 && rs.every(function (r) { return !VISUAL.test(r.body) && !/(?:^|;)\s*color\s*:/.test(r.body); }); }) &&
-    rulesFor(function (s) { return /^\.mcx-reload-chip\.mcx-reload-(reload|soon)$|^\.ha-b\.is-done$|^\.ha-in:focus-visible$|^\.ha-b:focus-visible$/.test(s); }).length === 0);
+  t(".mcx-reload-chip ไม่ทับหน้าตา gc-btn (ไม่มีพื้น/ขอบ/สีของตัวเอง)",
+    ["mcx-reload-chip"].every(function (k) { var rs = rulesFor(function (s) { return s === "." + k; }); return rs.length > 0 && rs.every(function (r) { return !VISUAL.test(r.body) && !/(?:^|;)\s*color\s*:/.test(r.body); }); }) &&
+    rulesFor(function (s) { return /^\.mcx-reload-chip\.mcx-reload-(reload|soon)$/.test(s); }).length === 0);
+  // Model 7C (2026-12-18): กล่อง "ต้องทำอะไรวันนี้" ถูกยกเลิก — สไตล์ .ha-* ของมันลบทั้งชุด
+  var haLeft = [];
+  RULES.forEach(function (r) { r.sel.forEach(function (s) { if (/(^|[\s>+~(])\.ha-/.test(s)) haLeft.push(s); }); });
+  t("mission-control-v2.css ไม่มี selector .ha-* ของกล่องเก่าเหลือ", haLeft.length === 0 && !/\.ha-[a-z]/.test(BODY), haLeft.slice(0, 8));
   // the file loads on EVERY page (app-navigation injects it): every glass rule is scoped to Home
   var unscoped = [];
   RULES.forEach(function (r) { r.sel.forEach(function (s) { if (/gc-/.test(s) && !/^#mcRoot\b/.test(s) && !/^\.mcx-hero:not\(:where\(\.gc-card\)\)/.test(s)) unscoped.push(s); }); });
@@ -393,23 +397,21 @@ function lumHex(h) { var m = /^#([0-9a-f]{6})$/i.exec(h || ""); if (!m) return -
   t("เกจบนแก้ว: เส้นโค้ง + ตัวเลขเป็นสีขาว (สีของ band อยู่ที่ tone ของการ์ด + จุดสี) · ตัวเลข Inter 700 (--gc-num-font)",
     declIn(arc, "stroke") === "#fff" && declIn(num, "fill") === "#fff" && declIn(num, "font-family") === "var(--gc-num-font)" && declIn(num, "font-weight") === "700",
     [declIn(arc, "stroke"), declIn(num, "fill"), declIn(num, "font-family")]);
-  // found in Chrome: .ha-kpi-n kept font-weight 800 over .gc-num's 700 (this file loads after glass-cards.css)
-  var numSel = [".ha-kpi-n", ".mcx-pf-hero > div strong", ".mcx-trend-cell strong"];
+  // found in Chrome: a number rule kept font-weight 800 over .gc-num's 700 (this file loads after glass-cards.css)
+  var numSel = [".mcx-pf-hero > div strong", ".mcx-trend-cell strong"];
   var heavy = numSel.filter(function (s) { var w = declIn(rulesFor(function (x) { return x === s; }), "font-weight"); return w != null && w !== "700"; });
-  t("ตัวเลขที่ใส่ gc-num (KPI ครั้ง · หัวพอร์ต · คะแนนเทียบช่วง) ไม่ถูกกฎเดิมทับเป็นน้ำหนักอื่น (Inter 700)", heavy.length === 0, heavy);
+  t("ตัวเลขที่ใส่ gc-num (หัวพอร์ต · คะแนนเทียบช่วง) ไม่ถูกกฎเดิมทับเป็นน้ำหนักอื่น (Inter 700)", heavy.length === 0, heavy);
   // found in Chrome/model: opacity .6 put ink-2 at 3.65:1 on the glass well
-  var ans = declIn(rulesFor(function (s) { return s === ".ha-rule.is-answered"; }), "opacity");
   var off = declIn(rulesFor(function (s) { return s === "#mcRoot .gc-card .mcx-contrib-off"; }), "opacity");
-  t("แถวที่จาง (ติ๊กแล้ว · ส่วนประกอบที่ยังไม่เชื่อม) จางไม่เกิน opacity 0.75 บนแก้ว (หมึกรอง ≥ 4.5:1)", Number(ans) >= 0.75 && Number(off) >= 0.75, [ans, off]);
+  t("แถวที่จาง (ส่วนประกอบที่ยังไม่เชื่อม) จางไม่เกิน opacity 0.75 บนแก้ว (หมึกรอง ≥ 4.5:1)", Number(off) >= 0.75, off);
   // fix round 1: mission-control.css .mc-btn:hover lifts (translateY) and .mc-btn-primary:hover adds a cyan glow — the
   //   glass pills that keep mc-btn (ดึงราคาใหม่ / ลองใหม่ / Load Latest Data of the empty hero) must not
   var mcHover = rulesFor(function (s) { return s === "#mcRoot .mc-btn.gc-btn:hover"; });
-  t("ปุ่มแก้วที่ยังมี mc-btn (ha-btn · #mcxLoad) ไม่ยก/ไม่เรืองฟ้าตอน hover: #mcRoot .mc-btn.gc-btn:hover → transform none + ขอบแก้วเดิม",
-    declIn(mcHover, "transform") === "none" && declIn(mcHover, "box-shadow") === "inset 0 0 0 1px var(--gc-btn-rim, var(--app-muted))" &&
-    rulesFor(function (s) { return s === "#mcRoot .ha-btn.gc-btn:hover"; }).length === 0, [declIn(mcHover, "transform"), declIn(mcHover, "box-shadow")]);
+  t("ปุ่มแก้วที่ยังมี mc-btn (#mcxLoad) ไม่ยก/ไม่เรืองฟ้าตอน hover: #mcRoot .mc-btn.gc-btn:hover → transform none + ขอบแก้วเดิม",
+    declIn(mcHover, "transform") === "none" && declIn(mcHover, "box-shadow") === "inset 0 0 0 1px var(--gc-btn-rim, var(--app-muted))",
+    [declIn(mcHover, "transform"), declIn(mcHover, "box-shadow")]);
   var btcTxt = rulesFor(function (s) { return s === "#mcRoot .mcx-mkt-btc-txt"; });
   t("ข้อความในลิงก์ Bitcoin หดได้ในปุ่ม (min-width: 0) จึงตัดบรรทัดตามคำ ไม่ล้นการ์ด", declIn(btcTxt, "min-width") === "0", declIn(btcTxt, "min-width"));
-  t("ช่อง ha-histwrap ยังเลื่อนแนวนอนในกล่องของตัวเอง · 600px ยังเรียง KPI 2×2", /\.ha-histwrap\s*\{[^}]*overflow-x:\s*auto/.test(CSS) && /@media \(max-width: 600px\)[\s\S]*\.ha-kpis\s*\{[^}]*repeat\(2/.test(CSS));
   var fonts = [];
   RULES.forEach(function (r) { var re = /font(?:-family)?\s*:\s*([^;]+)/g, m; while ((m = re.exec(r.body)) !== null) fonts.push(m[1].trim()); });
   t("ตัวเลขบนแก้วไม่ใช้ฟอนต์แบบจุด: ไม่มี Doto / dot-matrix ทั้งไฟล์ · ไม่มี LED / segment / digital ใน font ใด ๆ · ไม่มี @font-face",
@@ -422,8 +424,8 @@ function lumHex(h) { var m = /^#([0-9a-f]{6})$/i.exec(h || ""); if (!m) return -
   var v2 = ver(HOME, "/mission-control-v2.css");
   t("mission-control-v2.css bump → 20261122-mcx-12 ทั้ง home / ai-cycle / wave3 และเวอร์ชันที่ app-navigation ฉีด", v2 === "20261122-mcx-12" && ver(AIC, "/mission-control-v2.css") === v2 &&
     ver(W3, "/mission-control-v2.css") === v2 && NAV.indexOf('ensureStylesheet("/mission-control-v2.css?v=' + v2 + '")') >= 0, [v2, ver(AIC, "/mission-control-v2.css"), ver(W3, "/mission-control-v2.css")]);
-  t("mission-control-page.js → 20261122-mc2-21 · home-action-page.js → 20261122-ha-3", ver(HOME, "/mission-control-page.js") === "20261122-mc2-21" && ver(HOME, "/home-action-page.js") === "20261122-ha-3",
-    [ver(HOME, "/mission-control-page.js"), ver(HOME, "/home-action-page.js")]);
+  t("mission-control-page.js → 20261122-mc2-21 · home.html loads no home-action-* (box removed 2026-12-18)", ver(HOME, "/mission-control-page.js") === "20261122-mc2-21" && HOME.indexOf("home-action-") < 0,
+    [ver(HOME, "/mission-control-page.js"), HOME.indexOf("home-action-")]);
   var iG = HOME.indexOf("/glass-cards.css?v="), iM = HOME.indexOf("/mission-control.css?v="), iV = HOME.indexOf("/mission-control-v2.css?v=");
   t("home.html: mission-control.css → glass-cards.css → mission-control-v2.css", iM > 0 && iG > iM && iV > iG, [iM, iG, iV]);
 })();
