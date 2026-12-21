@@ -6,6 +6,7 @@ const { isValidPortfolioData } = require("./lib/portfolio-validation");
 const { isValidJournalDoc, JOURNAL_STATE_ID } = require("./lib/journal-validation");
 const { isValidPmSettingsDoc, PM_STATE_ID } = require("./lib/pm-settings-validation");
 const { isValidSdtSettingsDoc, SDT_STATE_ID } = require("./lib/sdt-settings-validation");
+const { isValidSdtPortDoc, SDT_PORT_STATE_ID } = require("./lib/sdt-port-validation");
 const { fetchWithTimeout, yahooChartJson } = require("./lib/http");
 const marketDataApiHandler = require("./api/price-history");
 const backtestApiHandler = require("./api/backtest");
@@ -30,6 +31,7 @@ const LOCAL_PORTFOLIO_FILE = path.join(LOCAL_DATA_DIR, "portfolio.json");
 const LOCAL_JOURNAL_FILE = path.join(LOCAL_DATA_DIR, "decision-journal.json");
 const LOCAL_PM_SETTINGS_FILE = path.join(LOCAL_DATA_DIR, "pm-settings.json");
 const LOCAL_SDT_SETTINGS_FILE = path.join(LOCAL_DATA_DIR, "sdt-settings.json");
+const LOCAL_SDT_PORT_FILE = path.join(LOCAL_DATA_DIR, "sdt-port.json");
 const LOCAL_AI_UNIVERSE_FILE = path.join(LOCAL_DATA_DIR, "ai-universe.json");
 const LOCAL_THAI_NAV_CACHE_FILE = path.join(LOCAL_DATA_DIR, "thai-fund-nav-cache.json");
 const LOCAL_MARKET_DATA_CACHE_FILE = path.join(LOCAL_DATA_DIR, "market-data-cache.json");
@@ -511,6 +513,33 @@ function writeLocalSdtSettingsData(data) {
   );
 }
 
+// System Daily Trading comparison local-fallback store (?doc=sdtport, 2026-12-19): the real portfolio vs the system's
+// own — own file, same rules as the settings copy: only a missing file means "no doc yet" (null); a file that exists
+// but can not be read or parsed throws (500), so the page never takes it for an empty server and writes over the book.
+function readLocalSdtPortData() {
+  if (!fs.existsSync(LOCAL_SDT_PORT_FILE)) return null;
+  const raw = fs.readFileSync(LOCAL_SDT_PORT_FILE, "utf8");
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new Error("Local System Daily Trading comparison file is unreadable.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Object.prototype.hasOwnProperty.call(parsed, "data")) {
+    throw new Error("Local System Daily Trading comparison file is malformed.");
+  }
+  return parsed.data ?? null;
+}
+
+function writeLocalSdtPortData(data) {
+  fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true });
+  fs.writeFileSync(
+    LOCAL_SDT_PORT_FILE,
+    JSON.stringify({ data, updatedAt: new Date().toISOString() }, null, 2),
+    "utf8"
+  );
+}
+
 function sanitizeAiUniverseState(data) {
   const safe = data && typeof data === "object" ? data : {};
   const seen = new Set();
@@ -624,14 +653,16 @@ async function handlePortfolio(req, res) {
 
   try {
     // Mirrors api/portfolio.js (spec §6): `?doc=journal` addresses the Decision
-    // Journal, `?doc=pm` the AI Portfolio Manager settings and `?doc=sdt` the System Daily Trading settings copy (each its own
+    // Journal, `?doc=pm` the AI Portfolio Manager settings, `?doc=sdt` the System Daily Trading settings copy and `?doc=sdtport` its
+    // real-vs-system comparison (each its own
     // app_state row / local file and validator); no `doc` is the portfolio blob
     // with unchanged behaviour; any other value is rejected before any I/O.
     // Keep this switch in sync with api/portfolio.js.
     const doc = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`).searchParams.get("doc");
-    const unknownDoc = Boolean(doc) && doc !== "journal" && doc !== "pm" && doc !== "sdt";
+    const unknownDoc = Boolean(doc) && doc !== "journal" && doc !== "pm" && doc !== "sdt" && doc !== "sdtport";
     const PM_REJECT = "Refusing to save: PM settings are malformed.";
     const SDT_REJECT = "Refusing to save: System Daily Trading settings are malformed.";
+    const PORT_REJECT = "Refusing to save: System Daily Trading comparison is malformed.";
 
     if (!useSupabase && ENABLE_LOCAL_FALLBACK) {
       if (unknownDoc) {
@@ -640,7 +671,7 @@ async function handlePortfolio(req, res) {
       }
 
       if (req.method === "GET") {
-        const data = doc === "journal" ? readLocalJournalData() : doc === "pm" ? readLocalPmSettingsData() : doc === "sdt" ? readLocalSdtSettingsData() : readLocalPortfolioData();
+        const data = doc === "journal" ? readLocalJournalData() : doc === "pm" ? readLocalPmSettingsData() : doc === "sdt" ? readLocalSdtSettingsData() : doc === "sdtport" ? readLocalSdtPortData() : readLocalPortfolioData();
         sendJson(res, 200, { data, mode: "local-fallback" });
         return;
       }
@@ -665,6 +696,12 @@ async function handlePortfolio(req, res) {
             return;
           }
           writeLocalSdtSettingsData(body.data);
+        } else if (doc === "sdtport") {
+          if (!isValidSdtPortDoc(body?.data)) {
+            sendJson(res, 400, { error: PORT_REJECT });
+            return;
+          }
+          writeLocalSdtPortData(body.data);
         } else {
           if (!isValidPortfolioData(body?.data)) {
             sendJson(res, 400, { error: "Refusing to save: portfolio data is empty or malformed." });
@@ -699,7 +736,7 @@ async function handlePortfolio(req, res) {
       return;
     }
 
-    const stateId = doc === "journal" ? JOURNAL_STATE_ID : doc === "pm" ? PM_STATE_ID : doc === "sdt" ? SDT_STATE_ID : PORTFOLIO_STATE_ID;
+    const stateId = doc === "journal" ? JOURNAL_STATE_ID : doc === "pm" ? PM_STATE_ID : doc === "sdt" ? SDT_STATE_ID : doc === "sdtport" ? SDT_PORT_STATE_ID : PORTFOLIO_STATE_ID;
 
     if (req.method === "GET") {
       const endpoint = `${getSupabaseUrl()}/rest/v1/app_state?id=eq.${stateId}&select=data`;
@@ -725,6 +762,11 @@ async function handlePortfolio(req, res) {
       } else if (doc === "sdt") {
         if (!isValidSdtSettingsDoc(body?.data)) {
           sendJson(res, 400, { error: SDT_REJECT });
+          return;
+        }
+      } else if (doc === "sdtport") {
+        if (!isValidSdtPortDoc(body?.data)) {
+          sendJson(res, 400, { error: PORT_REJECT });
           return;
         }
       } else if (!isValidPortfolioData(body?.data)) {

@@ -408,6 +408,54 @@ async function sectionSdt() {
   t("server.js requires lib/sdt-settings-validation", /require\("\.\/lib\/sdt-settings-validation"\)/.test(srv));
 }
 
+// ---- H. ?doc=sdtport (the real portfolio vs the system's, 2026-12-19) — mirrors api/portfolio.js ----
+const portDoc = { v: 1, run: null, past: [] };
+const PORT_MSG = "Refusing to save: System Daily Trading comparison is malformed.";
+async function sectionSdtPort() {
+  console.log("== H. ?doc=sdtport ==");
+  useSupabase(true);
+  nextRows = [{ data: portDoc }];
+  let x = await call("GET", "/api/portfolio?doc=sdtport");
+  t("supabase GET ?doc=sdtport reads row sdt_port_main", x.res.status === 200 && x.calls.length === 1 && x.calls[0].url.indexOf("id=eq.sdt_port_main&") > 0 && x.body.data.v === 1, x.calls);
+  x = await call("PUT", "/api/portfolio?doc=sdtport", { data: portDoc });
+  let row = x.calls.length === 1 ? postedRow(x.calls[0]) : null;
+  t("supabase PUT ?doc=sdtport posts row sdt_port_main with the same data", x.res.status === 200 && row && x.calls[0].method === "POST" && row.id === "sdt_port_main" && JSON.stringify(row.data) === JSON.stringify(portDoc), row);
+  x = await call("PUT", "/api/portfolio?doc=sdtport", { data: { v: 2, run: null, past: [] } });
+  t("supabase PUT ?doc=sdtport invalid → 400 '" + PORT_MSG + "', no fetch", x.res.status === 400 && x.body.error === PORT_MSG && x.calls.length === 0, x.body);
+  x = await call("PUT", "/api/portfolio?doc=sdtport", { data: sdtDoc });
+  t("supabase PUT ?doc=sdtport with the settings copy → 400, no fetch", x.res.status === 400 && x.body.error === PORT_MSG && x.calls.length === 0, x.body);
+  x = await call("PUT", "/api/portfolio?doc=sdt", { data: portDoc });
+  t("supabase PUT ?doc=sdt with a comparison doc → 400 sdt message", x.res.status === 400 && x.body.error === SDT_MSG && x.calls.length === 0, x.body);
+  x = await call("GET", "/api/portfolio?doc=sdtport", undefined, "wrong");
+  t("supabase ?doc=sdtport wrong password → 401, no fetch", x.res.status === 401 && x.calls.length === 0, x.res.status);
+  x = await call("GET", "/api/portfolio?doc=sdtportx");
+  t("supabase ?doc=sdtportx → 400 Unknown doc., no fetch", x.res.status === 400 && x.body.error === "Unknown doc." && x.calls.length === 0, x.body);
+
+  useSupabase(false);
+  const portFile = path.join(TMP, "sdt-port.json");
+  const sdtFile = path.join(TMP, "sdt-settings.json");
+  const sdtBefore = fs.existsSync(sdtFile) ? fs.readFileSync(sdtFile, "utf8") : null;
+  x = await call("GET", "/api/portfolio?doc=sdtport");
+  t("local GET ?doc=sdtport with no file → { data: null, mode: local-fallback }", x.res.status === 200 && x.body.data === null && x.body.mode === "local-fallback", x.body);
+  x = await call("PUT", "/api/portfolio?doc=sdtport", { data: portDoc });
+  t("local PUT ?doc=sdtport → 200 · writes <LOCAL_DATA_DIR>/sdt-port.json · no fetch", x.res.status === 200 && x.body.ok === true && fs.existsSync(portFile) && x.calls.length === 0, x.body);
+  t("local PUT ?doc=sdtport leaves sdt-settings.json untouched", (fs.existsSync(sdtFile) ? fs.readFileSync(sdtFile, "utf8") : null) === sdtBefore);
+  x = await call("GET", "/api/portfolio?doc=sdtport");
+  t("local GET ?doc=sdtport returns the saved doc", JSON.stringify(x.body.data) === JSON.stringify(portDoc), x.body);
+  const before = fingerprint(TMP);
+  x = await call("PUT", "/api/portfolio?doc=sdtport", { data: { v: 2, run: null, past: [] } });
+  t("local PUT malformed sdtport → 400, files untouched", x.res.status === 400 && x.body.error === PORT_MSG && fingerprint(TMP) === before, x.body);
+  x = await call("GET", "/api/portfolio?doc=sdtportx");
+  t("local ?doc=sdtportx → 400 Unknown doc.", x.res.status === 400 && x.body.error === "Unknown doc.", x.body);
+  const good = fs.readFileSync(portFile, "utf8");
+  fs.writeFileSync(portFile, "{not json", "utf8");
+  x = await call("GET", "/api/portfolio?doc=sdtport");
+  t("local GET ?doc=sdtport with a corrupt file → 500, not { data: null }", x.res.status === 500 && x.body && !("data" in x.body), { status: x.res.status, body: x.body });
+  fs.writeFileSync(portFile, good, "utf8");
+  const srv = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  t("server.js requires lib/sdt-port-validation", /require\("\.\/lib\/sdt-port-validation"\)/.test(srv));
+}
+
 (async () => {
   try {
     await sectionModule();
@@ -423,6 +471,7 @@ async function sectionSdt() {
       await sectionOversize();
       await sectionPm();
       await sectionSdt();
+      await sectionSdtPort();
     }
   } catch (error) {
     fail++;

@@ -29,7 +29,7 @@
   // Pure: no DOM, no network, no storage. Browser: window.SystemTradingPM · Node: module.exports. ES5 only.
   // ============================================================
 
-  var VERSION = "sdtpm-3";
+  var VERSION = "sdtpm-4";
   var FOREIGN = "foreign-stock";
   var CASH_LIKE = ["SGOV"];
 
@@ -135,7 +135,41 @@
     return out;
   }
 
-  var SystemTradingPM = { VERSION: VERSION, CASH_LIKE: CASH_LIKE, viewOf: viewOf, splitOf: splitOf };
+  // 2026-12-19 (the real portfolio vs the system's — docs/superpowers/specs/2026-12-19-sdt-real-vs-system-design.md):
+  // the same rows as viewOf, with what that comparison values them by — still read only, nothing written anywhere
+  // → { holdings: [{ ticker, quantity, valueThb, priced }], cashThb, cashBase }
+  //   quantity / valueThb = a JS number or a plain decimal ("10", "2.5") above 0 · anything else null — never 0
+  //   priced = has a US-dollar close (holding-revalue.js eligible(): no exchange suffix, not ending in USD)
+  //   cashThb = the cash typed on the PM page (null = unknown, or only the Editor's leftover) · cashBase = viewOf's base · GOOGL folds into GOOG, quantities and values added
+  function plainPos(v) {
+    var n = typeof v === "number" ? v : typeof v === "string" && /^\s*\d+(\.\d+)?\s*$/.test(v) ? Number(v) : NaN;
+    return isFinite(n) && n > 0 ? n : null;
+  }
+  function sharesOf(rows, ps, opts) {
+    var FS = sleeveModule(), seen = Object.create(null), at = Object.create(null), out = [];
+    (Array.isArray(rows) ? rows : []).forEach(function (h) {
+      if (!isObj(h)) return;
+      var sym = symbolOf(h);
+      if (!sym || seen[sym]) return;
+      seen[sym] = true;
+      if (!h.isHolding || FS.bucketOf(h) !== FOREIGN) return;
+      var key = sym === "GOOGL" ? "GOOG" : sym, q = plainPos(h.quantity), v = plainPos(h.marketValue);
+      if (at[key] !== undefined) {
+        var o = out[at[key]];
+        o.quantity = o.quantity != null && q != null ? o.quantity + q : null;
+        o.valueThb = o.valueThb != null && v != null ? o.valueThb + v : null;
+        return;
+      }
+      at[key] = out.length;
+      out.push({ ticker: key, quantity: q, valueThb: v, priced: key.indexOf(".") < 0 && !/USD$/.test(key) });
+    });
+    // the cash only as entered on the PM page (base "pm") — the Editor's leftover (base "editor": the quarter ended, or no
+    // cash entered) moves against every price move and is not cash (final review I1) · cashBase says which it was
+    var view = viewOf(rows, ps, opts);
+    return { holdings: out, cashThb: view.base === "pm" ? view.cashValue : null, cashBase: view.base };
+  }
+
+  var SystemTradingPM = { VERSION: VERSION, CASH_LIKE: CASH_LIKE, viewOf: viewOf, splitOf: splitOf, sharesOf: sharesOf };
   if (typeof window !== "undefined") window.SystemTradingPM = SystemTradingPM;
   if (typeof module !== "undefined" && module.exports) module.exports = SystemTradingPM;
 })(typeof window !== "undefined" ? window : this);

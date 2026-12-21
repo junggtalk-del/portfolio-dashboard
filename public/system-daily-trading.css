@@ -469,5 +469,72 @@ a.sdt-alert-last:hover { border-color: var(--gc-ink); }
   .sdt-cy-fills .sdt-fill-e { order: 1; margin-left: auto; }
 }
 
+/* ---- 2026-12-19: the real portfolio vs the system's own (#sdtVs · system-daily-trading-vs.js). The picture leads: both
+   returns large, the verdict, two index lines from 100. You = blue (solid) · the system = yellow (dashed) — never red /
+   green, which mean loss / gain on this page. Money in / out sits on the card itself; the lists fold. */
+.sdt-vs { display: grid; gap: 12px; }
+/* a grid's automatic column grows to its widest child: the book's 9-column table would widen the whole card on a phone —
+   one column the card's width, and the table scrolls inside gc-table-wrap */
+.sdt-vs, .sdt-vs-chart, .sdt-vs-money, .sdt-vs-mores { grid-template-columns: minmax(0, 1fr); }
+.sdt-vs-hero { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 28px; }
+.sdt-vs-side { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.sdt-vs-who { font-size: 13px; font-weight: 800; }
+.sdt-vs-who::before { content: ""; display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; border-top: 3px solid currentColor; }
+.sdt-vs-you .sdt-vs-who { color: var(--sdt-hold); }
+.sdt-vs-sys .sdt-vs-who { color: var(--sdt-cash); }
+.sdt-vs-sys .sdt-vs-who::before { border-top-style: dashed; }
+.sdt-vs-pct { font-size: 34px; font-weight: 800; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; color: var(--gc-ink); }
+.sdt-vs-pct.sdt-up { color: var(--sdt-up); } .sdt-vs-pct.sdt-dn { color: var(--sdt-dn); }
+.sdt-vs-thb { font-size: 13px; font-weight: 700; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }
+.sdt-vs-verdict { margin: 0; padding: 4px 12px; border-radius: 999px; font-size: 15px; font-weight: 800; color: var(--gc-ink); background: var(--sdt-chip); border: 1px solid var(--sdt-chip-line); }
+.sdt-vs-asof { flex-basis: 100%; margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--gc-ink-2); }
+.sdt-vs-chart { margin: 0; display: grid; gap: 4px; }
+.sdt-vs-plot { position: relative; height: 170px; padding-left: 30px; }
+.sdt-vs-svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.sdt-vs-base { stroke: var(--sdt-chip-line); stroke-width: 1; stroke-dasharray: 2 4; vector-effect: non-scaling-stroke; }
+.sdt-vs-l { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.sdt-vs-l-you { stroke: var(--sdt-hold); }
+.sdt-vs-l-sys { stroke: var(--sdt-cash); stroke-dasharray: 7 5; }
+.sdt-vs-dot { stroke-width: 8; stroke-dasharray: none; }
+.sdt-vs-y100 { position: absolute; left: 0; transform: translateY(-50%); font-size: 11px; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }
+.sdt-vs-xax { display: flex; justify-content: space-between; padding-left: 30px; font-size: 11px; color: var(--gc-ink-2); }
+.sdt-vs-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--gc-ink-2); }
+.sdt-vs-key { font-weight: 700; font-variant-numeric: tabular-nums; }
+.sdt-vs-key::before { content: ""; display: inline-block; width: 22px; margin-right: 6px; vertical-align: middle; border-top: 3px solid currentColor; }
+.sdt-vs-key-you { color: var(--sdt-hold); }
+.sdt-vs-key-sys { color: var(--sdt-cash); }
+.sdt-vs-key-sys::before { border-top-style: dashed; }
+.sdt-vs-money { display: grid; gap: 8px; padding: 10px 14px 12px; border-radius: 14px; background: var(--sdt-chip); border: 1px solid var(--sdt-chip-line); }
+.sdt-vs-money-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0; font-size: 13px; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }
+.sdt-vs-money-h b { font-size: 14px; color: var(--gc-ink); }
+.sdt-vs-money-btns { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.sdt-vs-in, .sdt-vs-out, .sdt-vs-del, .sdt-vs-hint-fill, .sdt-vs-restart, .sdt-vs-retry { min-height: 36px; padding: 4px 14px; font-size: 12.5px; }
+.sdt-vs-flows { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.sdt-vs-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 13px; color: var(--gc-ink); font-variant-numeric: tabular-nums; }
+.sdt-vs-fdate, .sdt-vs-fwhen { font-size: 12px; color: var(--gc-ink-2); }
+.sdt-vs-fnote { font-size: 12px; color: var(--gc-ink-2); font-style: italic; }
+.sdt-vs-flow .sdt-vs-del { margin-left: auto; }
+.sdt-vs-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; font-size: 13px; line-height: 1.5; color: var(--sdt-warn); }
+.sdt-vs-small { margin: 0; font-size: 11.5px; color: var(--gc-ink-2); }
+.sdt-vs-why { font-size: 12.5px; color: var(--sdt-warn); }
+.sdt-vs-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; }
+.sdt-vs-waits { margin: 0; padding-left: 20px; font-size: 12.5px; line-height: 1.6; color: var(--sdt-warn); }
+.sdt-vs-line { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }
+.sdt-vs-orders { color: var(--gc-ink); }
+.sdt-vs-mores { display: grid; gap: 8px; }
+.sdt-vs-more { border-radius: 14px; background: var(--sdt-chip); border: 1px solid var(--sdt-chip-line); }
+.sdt-vs-more > summary { display: flex; align-items: center; min-height: 44px; padding: 8px 14px; cursor: pointer; list-style: none; font-size: 13.5px; font-weight: 700; color: var(--gc-ink); }
+.sdt-vs-more > summary::-webkit-details-marker { display: none; }
+.sdt-vs-more > summary::after { content: "▸"; margin-left: auto; color: var(--gc-ink-2); transition: transform 0.15s ease; }
+.sdt-vs-more[open] > summary::after { transform: rotate(90deg); }
+.sdt-vs-more > summary:focus-visible { outline: 2px solid var(--sdt-focus); outline-offset: 2px; border-radius: 14px; }
+.sdt-vs-more > :not(summary) { margin: 0 14px 12px; }
+.sdt-vs-tbl td { font-size: 12.5px; vertical-align: top; font-variant-numeric: tabular-nums; }
+.sdt-vs-tbl small { display: block; font-size: 11px; color: var(--gc-ink-2); }
+.sdt-vs-buy > td:nth-child(3) { color: var(--sdt-buy); font-weight: 700; }
+.sdt-vs-sell > td:nth-child(3) { color: var(--sdt-sell); font-weight: 700; }
+.sdt-vs-list { display: grid; gap: 6px; margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: var(--gc-ink); font-variant-numeric: tabular-nums; }
+@media (max-width: 480px) { .sdt-vs-pct { font-size: 28px; } .sdt-vs-plot { height: 140px; } .sdt-vs-money-btns { margin-left: 0; } }
+
 /* the cards stay dark glass in the light theme too — only the focus ring needs the theme's stronger blue */
 html[data-theme="light"] .sdt-page { --sdt-focus: #2563eb; }

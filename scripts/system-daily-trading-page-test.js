@@ -36,6 +36,7 @@ function read(f) { return fs.readFileSync(path.join(PUB, f), "utf8"); }
 function count(s, re) { return (s.match(re) || []).length; }
 function text(html) { return html.replace(/<[^>]+>/g, ""); }
 function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+function htmls0() { return fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); }); }   // every page in public/
 
 // ---- fixtures (same shapes as system-trading-engine-test)
 var LAST = "2026-12-14", NOW_ISO = "2026-12-15T03:00:00.000Z";
@@ -148,6 +149,10 @@ function page(o) {
   // round eight: the settings copy (/api/portfolio?doc=sdt) — a server of its own: sd.doc = what it holds (o.sdtCopy ·
   // undefined = nothing yet → { data: null }) · sd.fail = { get, put } like jr.fail · sd.gets / sd.puts
   var sd = { doc: o.sdtCopy === undefined ? null : JSON.parse(JSON.stringify(o.sdtCopy)), fail: o.sdtFail || {}, gets: 0, puts: [] };
+  // 2026-12-19: the real vs system card's document (/api/portfolio?doc=sdtport) — vp.doc = what it holds (o.vsDoc ·
+  // undefined = nothing yet) · vp.gets / vp.puts · its ECB rates (a frankfurter range "…/v1/<from>..") are kept apart from
+  // the page's one rate a day (vsFx): every weekday at 35 baht, up to the day before the clock
+  var vp = { doc: o.vsDoc === undefined ? null : JSON.parse(JSON.stringify(o.vsDoc)), gets: 0, puts: [] }, vsFx = [];
   var doc = { readyState: o.ready ? "complete" : "loading", listeners: {}, rootEl: o.ready || null,
     getElementById: function (id) { return id === "sdtRoot" ? doc.rootEl : null; },
     addEventListener: function (ev, fn) { (doc.listeners[ev] = doc.listeners[ev] || []).push(fn); } };
@@ -171,6 +176,13 @@ function page(o) {
       : { getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; }, setItem: function (k, v) { if (ls.fail[k]) throw new Error("QuotaExceededError"); store[k] = String(v); }, removeItem: function (k) { delete store[k]; } },
     PortfolioPrivacy: { isLocked: function () { return lock.on; } },
     fetch: function (url, opts) {
+      var range = /frankfurter.*\/v1\/(\d{4}-\d{2}-\d{2})\.\./.exec(String(url));
+      if (range) {
+        vsFx.push(String(url));
+        var rates = {}, until = Date.parse(clock.now) - 864e5;
+        for (var x = Date.parse(range[1] + "T00:00:00Z"); x <= until; x += 864e5) { var wd = new Date(x).getUTCDay(); if (wd > 0 && wd < 6) rates[new Date(x).toISOString().slice(0, 10)] = { THB: 35 }; }
+        return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ base: "USD", rates: rates }); } });
+      }
       if (String(url).indexOf("frankfurter") >= 0) {
         fxCalls.push(String(url)); fxOpts.push(opts);
         return Promise.resolve(typeof fx.answer === "function" ? fx.answer(String(url)) : fx.answer).then(function (a) {
@@ -211,6 +223,15 @@ function page(o) {
           return { ok: true, status: 200, json: function () { return Promise.resolve({ data: held }); } };
         });
       }
+      if (String(url) === "/api/portfolio?doc=sdtport") {
+        var vpMethod = opts && opts.method ? opts.method : "GET";
+        return Promise.resolve().then(function () {
+          if (vpMethod === "PUT") { var sentRun = JSON.parse(opts.body).data; vp.puts.push(sentRun); vp.doc = JSON.parse(JSON.stringify(sentRun)); return { ok: true, status: 200, json: function () { return Promise.resolve({ ok: true }); } }; }
+          vp.gets++;
+          var heldRun = vp.doc == null ? null : JSON.parse(JSON.stringify(vp.doc));
+          return { ok: true, status: 200, json: function () { return Promise.resolve({ data: heldRun }); } };
+        });
+      }
       if (String(url).indexOf("/api/portfolio") === 0) {
         var which = String(url).indexOf("/api/portfolio-holdings") === 0 ? "holdings" : "portfolio";
         pmCalls.push(String(url)); pmOpts.push(opts);
@@ -245,8 +266,14 @@ function page(o) {
     vm.runInContext(read("system-trading-ledger.js"), ctx, { filename: "system-trading-ledger.js" });
     vm.runInContext(read("system-daily-trading-trades.js"), ctx, { filename: "system-daily-trading-trades.js" });
   }
+  // 2026-12-19: the real vs system card (system-trading-port.js + system-daily-trading-vs.js) — o.vs loads them as
+  // system-daily-trading.html does. Left out, the page is the one these older checks were written against.
+  if (o.vs) {
+    vm.runInContext(read("system-trading-port.js"), ctx, { filename: "system-trading-port.js" });
+    vm.runInContext(read("system-daily-trading-vs.js"), ctx, { filename: "system-daily-trading-vs.js" });
+  }
   vm.runInContext(read("system-daily-trading-page.js"), ctx, { filename: "system-daily-trading-page.js" });
-  return { ctx: ctx, P: ctx.SystemDailyTradingPage, ST: ctx.SystemTrading, S: ctx.SystemTradingStore, TR: ctx.SystemDailyTradingTrades, jr: jr, sd: sd, ls: ls, store: store, big: big, events: events,
+  return { ctx: ctx, P: ctx.SystemDailyTradingPage, ST: ctx.SystemTrading, S: ctx.SystemTradingStore, TR: ctx.SystemDailyTradingTrades, jr: jr, sd: sd, vp: vp, vsFx: vsFx, ls: ls, store: store, big: big, events: events,
     kept: function (k) { return Object.prototype.hasOwnProperty.call(big, k) ? JSON.parse(big[k]) : null; }, calls: calls, pmCalls: pmCalls, pmOpts: pmOpts, pm: pm, fxCalls: fxCalls, fxOpts: fxOpts, fx: fx, clock: clock, lock: lock, doc: doc,
     fire: function (ev) { (doc.listeners[ev] || []).forEach(function (fn) { fn({ type: ev }); }); },
     // a window event (holdings-revalued · storage …) → what each listener returned
@@ -2330,6 +2357,14 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
     iDJ > iS && iL > iDJ && iTT > iL && iP > iTT &&
       (function () { var a = /decision-journal-engine\.js\?v=([\w-]+)/.exec(html), b = /decision-journal-engine\.js\?v=([\w-]+)/.exec(read("decision-journal.html")); return !!a && !!b && a[1] === b[1]; })() &&
       !/system-trading-ledger|system-daily-trading-trades|decision-journal-engine/.test(sdtList ? sdtList[1] : ""), [iS, iDJ, iL, iTT, iP]);
+  // 2026-12-19: the real vs system card — system-trading-port.js → system-daily-trading-vs.js after the trades card, before the page
+  var iPort = html.indexOf("/system-trading-port.js?v="), iVs = html.indexOf("/system-daily-trading-vs.js?v=");
+  var portTag = /system-trading-port\.js\?v=([\w-]+)/.exec(html), vsTag = /system-daily-trading-vs\.js\?v=([\w-]+)/.exec(html);
+  t("2026-12-19: system-trading-port.js → system-daily-trading-vs.js load after the trades card and before the page · each tag ends with its module's own version · the menu's background scan does not load them",
+    iPort > iTT && iVs > iPort && iP > iVs && !!portTag && /-sdtp-1$/.test(portTag[1]) && !!vsTag && /-sdtv-1$/.test(vsTag[1]) &&
+      !/system-trading-port|system-daily-trading-vs/.test(sdtList ? sdtList[1] : ""), [iTT, iPort, iVs, iP]);
+  t("…the page's six files moved on from 20261218-r10-sdt-7 together (the page script changed) — no html still loads an r10 copy",
+    tags[0] !== "20261218-r10-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r10-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r10-sdt-7") >= 0; })]);
 
   var nav = read("app-navigation.js");
   // the user, 2026-12-16 (round five): "ย้าย menu System Daily Trading ไปอยู่ใต้ AI Portfolio Manager"
@@ -2342,8 +2377,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("vercel.json: /system-daily-trading → /system-daily-trading.html, before the SPA catch-all (which stays last)",
     (vj.rewrites || []).some(function (r) { return r.source === "/system-daily-trading" && r.destination === "/system-daily-trading.html"; }) && rw.indexOf("/system-daily-trading") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-4));
   var htmls = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); });
-  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45)"/.test(read(f)); });
-  t("every page loads the new menu (no nav-39 … nav-45 left · 2026-12-18 nav-46: the background scan loads system-trading-crypto.js — BTC + ETH)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261218-nav-46") >= 0; }), old);
+  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45|20261218-nav-46)"/.test(read(f)); });
+  t("every page loads the new menu (no nav-39 … nav-46 left · 2026-12-19 nav-47: the background scan loads the r11 copies)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261219-nav-47") >= 0; }), old);
   var css = read("system-daily-trading.css");
   // is there a rule that names exactly this selector (alone or in a list) and whose declarations match?
   function ruleWith(sheet, sel, re) {
@@ -2808,6 +2843,121 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("…no phrase the site bans (EMA12/26 · SMA200 · กฎ 1–3) on the page or in the card", !/EMA12\/26 · SMA200/.test(rcx.innerHTML + cxh) && !/กฎ [123]/.test(rcx.innerHTML + cxh));
   t("stylesheet: the crypto card's tiles laid out side by side, coloured by zone (sell · reduce · buy · hold)",
     ruleWith(css, ".sdt-cx-list", /display:\s*(grid|flex)/) && ruleWith(css, ".sdt-cx-sell", /--sdt-sell/) && ruleWith(css, ".sdt-cx-reduce", /--sdt-reduce/) && ruleWith(css, ".sdt-cx-buy", /--sdt-buy/) && ruleWith(css, ".sdt-cx-hold", /--sdt-hold/));
+
+  console.log("== 2026-12-19: พอร์ตจริง vs พอร์ตตามระบบ — the card on the page ==");
+  function vsOf(r) { var b = r.querySelector("#sdtVs"); return b ? b.innerHTML : ""; }
+  function vsWhy(r) { var w = r.querySelector(".sdt-vs-why"); return w ? w.textContent : ""; }
+  function vsStart(r) { return r.querySelector(".sdt-vs-start"); }
+  // without the card's two files: the page as before — no slot, no request of its own, and AI Portfolio Manager is not
+  // read when the holdings are typed by hand
+  var VN = page({ series: demoSeries, pm: PM_OK, storedV2: MANUAL }), rvn = new Root();
+  VN.doc.rootEl = rvn;
+  await VN.P.open(rvn);
+  await flushQ();
+  t("without system-trading-port.js + system-daily-trading-vs.js: no #sdtVs slot · no ?doc=sdtport request · no ECB range · กรอกเอง reads nothing of AI Portfolio Manager",
+    rvn.innerHTML.indexOf('id="sdtVs"') < 0 && VN.vp.gets === 0 && VN.vsFx.length === 0 && VN.pmCalls.length === 0, { gets: VN.vp.gets, pm: VN.pmCalls });
+
+  // with them, AI Portfolio Manager as the source · the demo world first (CBRS cannot be fetched · NVDA's closes stop on
+  // 10 ธ.ค.), then every ticker with a close on 14 ธ.ค.
+  var vsWorld = { full: false };
+  var VS = page({ vs: true, series: function (tk) { return !vsWorld.full ? demoSeries(tk) : tk === "CBRS" ? DOWN() : tk === "NVDA" ? up(1) : demoSeries(tk); }, pm: PM_OK }), rvs = new Root();
+  VS.doc.rootEl = rvs;
+  await VS.P.open(rvs);
+  await flushQ();
+  t("with them: #sdtVs + #sdtVsForm sit right after the trades card's form, before the rules card",
+    /<div id="sdtTrForm"><\/div><div id="sdtVs"><\/div><div id="sdtVsForm"><\/div><details class="gc-card gc-neutral sdt-card sdt-rules">/.test(rvs.innerHTML), rvs.innerHTML.slice(0, 400));
+  t("…opening reads the card's document once (GET) · writes nothing · fetches no price", VS.vp.gets === 1 && VS.vp.puts.length === 0 && VS.calls.length === 0, { gets: VS.vp.gets, puts: VS.vp.puts.length, calls: VS.calls });
+  t("…no scan kept in this browser: the card's start waits for one (กด Refresh / Scan Signals ก่อน)",
+    /sdt-vs/.test(vsOf(rvs)) && !!vsStart(rvs) && vsStart(rvs).disabled && vsWhy(rvs) === "กด Refresh / Scan Signals ก่อน", text(vsOf(rvs)));
+  await VS.P.load(rvs);
+  await flushQ();
+  t("after Refresh / Scan Signals (AI Portfolio Manager read on this visit): the start is open", !!vsStart(rvs) && !vsStart(rvs).disabled && vsWhy(rvs) === "", text(vsOf(rvs)));
+  var vsExtra = VS.calls.slice(19).map(function (u) { return decodeURIComponent(/symbol=([^&]+)/.exec(u)[1]); }).sort();
+  t("…the scan's 19 requests, then the card fetched the held stocks the scan does not watch (QQQM · SGOV) — none the scan has",
+    VS.calls.length === 21 && same(vsExtra, ["QQQM", "SGOV"]), VS.calls.slice(19));
+  t("…AI Portfolio Manager is still only read (no ?doc=sdtport among its calls · every call a GET)",
+    VS.pmCalls.every(function (u) { return u.indexOf("sdtport") < 0; }) && VS.pmOpts.every(function (op) { return !op || !op.method || op.method === "GET"; }), VS.pmCalls);
+
+  // locked: the card says so and its start is shut — unlocked, open again
+  VS.lock.on = true; VS.fire("portfolio-privacy-changed");
+  t("Privacy Lock on: the card says ปลดล็อกก่อน and the start is shut", /ปลดล็อกก่อน/.test(text(vsOf(rvs))) && vsStart(rvs).disabled, text(vsOf(rvs)));
+  VS.lock.on = false; VS.fire("portfolio-privacy-changed");
+  t("…unlocked: the start is open again", !vsStart(rvs).disabled, text(vsOf(rvs)));
+
+  // the start, from the page: D0 = the scan's latest close · the settings the page judges with · PM's holdings
+  vsStart(rvs).fire("click");
+  await flushQ();
+  var vform = rvs.querySelector("#sdtVsForm").innerHTML;
+  t("start, tap 1: the confirmation lists AI Portfolio Manager's holdings (META · PLTR · QQQM · SGOV as cash) with its cash (฿2,000,000)",
+    /META/.test(vform) && /PLTR/.test(vform) && /QQQM/.test(vform) && /SGOV/.test(vform) && /นับเป็นเงินสด/.test(text(vform)) && rvs.querySelector("#sdtVsCash").value === "2000000", text(vform));
+  rvs.querySelector(".sdt-vs-go").fire("click");
+  await flushQ();
+  t("…tap 2 while a watched ticker could not be fetched (CBRS) and another's closes stop early (NVDA): nothing sent — the form names the first one in watchlist order it waits on (final review I3)",
+    VS.vp.puts.length === 0 && (rvs.querySelector("#sdtVsMsg") || {}).textContent === "ยังบันทึกวันเริ่มไม่ได้ — รอราคาของ NVDA ก่อนบันทึกวันที่ 14 ธ.ค. — กด Refresh / Scan Signals", (rvs.querySelector("#sdtVsMsg") || {}).textContent);
+  vsWorld.full = true;
+  await VS.P.load(rvs);
+  await flushQ();
+  rvs.querySelector(".sdt-vs-go").fire("click");
+  await flushQ();
+  var vput = VS.vp.puts[0];
+  t("…scanned again with every close in, tap 2 once more: one PUT of a run starting on the scan's latest close (14 ธ.ค.) — the ECB range asked",
+    VS.vp.puts.length === 1 && !!vput.run && vput.run.d0 === "2026-12-14" && VS.vsFx.length >= 1, VS.vp.puts.length ? vput.run && vput.run.d0 : (rvs.querySelector("#sdtVsMsg") || {}).textContent);
+  var vset = vput && vput.run.settings[0];
+  t("…its settings are the page's: the 19 tickers watched in the page's order, each with its grade · the grades' targets and bands",
+    !!vset && same(vset.watchlist.map(function (w) { return w.ticker; }), ALL) && vset.watchlist.every(function (w) { return w.grade === DEF_OF[w.ticker]; }) && same(vset.grades, DEF_GRADES), vset);
+  t("…the card shows both portfolios now (คุณ · ระบบ) and what the system does next", /ระบบจะทำวันทำการถัดไป:/.test(text(vsOf(rvs))) && rvs.querySelector("#sdtVsForm").innerHTML === "", text(vsOf(rvs)).slice(0, 300));
+
+  // AI Portfolio Manager: only this visit's read carries share counts — one kept from an earlier visit stands in for the
+  // holdings card, never for the card's start
+  var KEPT_SCAN2 = VS.kept("sdt_scan_v1"), KEPT_PM2 = VS.kept("sdt_pm_v1"), held = [];
+  var VK = page({ vs: true, series: demoSeries, big: { sdt_scan_v1: KEPT_SCAN2, sdt_pm_v1: KEPT_PM2 }, now: "2026-12-15T09:30:00.000Z",
+    pm: function () { return new Promise(function (res) { held.push(res); }); } }), rvk = new Root();
+  VK.doc.rootEl = rvk;
+  VK.P.open(rvk);
+  await flushQ();
+  t("a read of AI Portfolio Manager kept from an earlier visit (this visit's still on its way): the holdings card shows it — the card's start waits for this visit's read",
+    /sdt-pm-/.test(holdingsOf(rvk)) && vsStart(rvk).disabled && vsWhy(rvk) === "กำลังอ่านหุ้นจากหน้า AI Portfolio Manager…", [vsWhy(rvk), held.length]);
+  held.forEach(function (res) { res(PM_OK); });
+  await flushQ();
+  t("…this visit's read answers: the start opens — no price fetched to get there", !vsStart(rvk).disabled && VK.calls.length === 0, [vsWhy(rvk), VK.calls]);
+  var VF = page({ vs: true, series: demoSeries, big: { sdt_scan_v1: KEPT_SCAN2, sdt_pm_v1: KEPT_PM2 }, now: "2026-12-15T09:30:00.000Z", pm: 401 }), rvf = new Root();
+  VF.doc.rootEl = rvf;
+  await VF.P.open(rvf);
+  await flushQ();
+  t("this visit's read fails (HTTP 401) with a kept one standing in: the card says it needs AI Portfolio Manager read, and why",
+    vsStart(rvf).disabled && /^ต้องอ่านหุ้นจากหน้า AI Portfolio Manager ได้ก่อน — .*401/.test(vsWhy(rvf)), vsWhy(rvf));
+  var VO = page({ vs: true, series: demoSeries, big: { sdt_scan_v1: KEPT_SCAN2 }, now: "2026-12-16T09:30:00.000Z", pm: PM_OK }), rvo = new Root();
+  VO.doc.rootEl = rvo;
+  await VO.P.open(rvo);
+  await flushQ();
+  t("a kept scan older than the newest close (a day later): the card's start waits for a scan", vsStart(rvo).disabled && vsWhy(rvo) === "กด Refresh / Scan Signals ก่อน", vsWhy(rvo));
+  await VO.P.load(rvo);
+  await flushQ();
+  t("…scanned: the start opens", !vsStart(rvo).disabled, vsWhy(rvo));
+
+  // กรอกเอง: the card still compares with AI Portfolio Manager — the page reads it (two GETs) without touching the typed holdings
+  var VM = page({ vs: true, series: demoSeries, pm: PM_OK, storedV2: MANUAL }), rvm = new Root();
+  VM.doc.rootEl = rvm;
+  await VM.P.open(rvm);
+  await flushQ();
+  t("กรอกเอง with the card: AI Portfolio Manager is read (2 GETs, nothing written) — the holdings card stays the typed one, with no PM note",
+    VM.pmCalls.length === 2 && VM.pmOpts.every(function (op) { return !op || !op.method || op.method === "GET"; }) && holdingsOf(rvm).indexOf("sdt-pm-") < 0 && /aria-pressed="true">กรอกเอง/.test(holdingsOf(rvm)), VM.pmCalls);
+  await VM.P.load(rvm);
+  await flushQ();
+  t("…a scan reads it again (2 more GETs) · the start opens on it", VM.pmCalls.length === 4 && !vsStart(rvm).disabled, [VM.pmCalls.length, vsWhy(rvm)]);
+
+  // two sets of settings: the card writes nothing until the user picks one
+  var VC = page({ vs: true, series: function (tk) { return tk === "CRWD" ? up(1) : demoSeries(tk); }, storedV2: MINE_CRWD, sdtCopy: copyDoc(), pm: PM_OK }), rvc = new Root();
+  VC.doc.rootEl = rvc;
+  await VC.P.open(rvc);
+  await flushQ();
+  t("two sets of settings on screen: the card's start is shut and names the reason (เลือกชุดก่อน)",
+    /sdt-sync-push/.test(rvc.querySelector("#sdtSync").innerHTML) && vsStart(rvc).disabled && /เลือกชุดก่อน/.test(vsWhy(rvc)), [vsWhy(rvc), rvc.querySelector("#sdtSync").innerHTML.slice(0, 120)]);
+  // Task 9's screenshots: at 390 px the book's 9-column table widened the whole card (cut off at the right) — a grid's
+  // automatic column grows to its widest child; minmax(0, 1fr) keeps the card's width and the table scrolls in gc-table-wrap
+  t("stylesheet: the card's grids keep the card's width (minmax(0, 1fr)) — a wide table scrolls in its own wrap on a 390 px phone",
+    [".sdt-vs", ".sdt-vs-chart", ".sdt-vs-money", ".sdt-vs-mores"].every(function (sel) { return ruleWith(css, sel, /grid-template-columns:\s*minmax\(0,\s*1fr\)/); }),
+    [".sdt-vs", ".sdt-vs-chart", ".sdt-vs-money", ".sdt-vs-mores"].filter(function (sel) { return !ruleWith(css, sel, /grid-template-columns:\s*minmax\(0,\s*1fr\)/); }));
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(function (e) { console.log("  FAIL  test threw — " + (e && e.stack || e)); process.exit(1); });

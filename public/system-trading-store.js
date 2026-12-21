@@ -43,7 +43,7 @@
   // window.SystemTradingStore. ES5.
   // ============================================================
 
-  var VERSION = "sdts-2";
+  var VERSION = "sdts-3";
   // skips · skipQueue (2026-12-18): the signals the user chose not to act on, as every page reads them · the full page's
   // queue of Decision Journal entries not on the server yet (= SystemDailyTradingTrades.PENDING_E_KEY)
   var KEYS = { config: "sdtConfig_v2", configV1: "sdtConfig_v1", fx: "sdtFx_v1", alerts: "sdtAlerts_v1", scan: "sdt_scan_v1", pm: "sdt_pm_v1", due: "sdtScanDue_v1", remote: "sdtRemoteConfig_v1",
@@ -445,15 +445,18 @@
     });
   }
   // Both answers or nothing: one of them alone would give weights against the wrong total.
-  // → { state: "ok", view, at (ms), error: null } | { state: "error", view: null, at: null, error: Thai text }
+  // → { state: "ok", view, sleeve, at (ms), error: null } | { state: "error", view: null, sleeve: null, at: null, error: Thai text }
+  //   sleeve (2026-12-19) = system-trading-pm.js sharesOf of the same answers: the share counts the real vs system card
+  //   records. It is not kept between visits (savePm keeps view and at only).
   function readPm() {
     return Promise.all([pmGet(PM_HOLDINGS_URL), pmGet(PM_PORTFOLIO_URL)]).then(function (got) {
       var rows = got[0] && got[0].data;
       if (!Array.isArray(rows) || !got[1] || typeof got[1] !== "object") throw new Error(BAD_ANSWER);
-      return { state: "ok", view: pmModule().viewOf(rows, got[1]), at: Date.now(), error: null };
+      var P = pmModule();
+      return { state: "ok", view: P.viewOf(rows, got[1]), sleeve: typeof P.sharesOf === "function" ? P.sharesOf(rows, got[1]) : null, at: Date.now(), error: null };
     }).then(null, function (err) {
       var hasRes = !!err && Object.prototype.hasOwnProperty.call(err, "res");
-      return { state: "error", view: null, at: null, error: hasRes ? failText(err.res, null) : failText(null, err) };
+      return { state: "error", view: null, sleeve: null, at: null, error: hasRes ? failText(err.res, null) : failText(null, err) };
     });
   }
   function savePm(st) {

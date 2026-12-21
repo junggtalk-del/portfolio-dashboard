@@ -153,7 +153,35 @@ t("the cash amount entered on the PM page is used as entered, not re-derived (a 
 })(), view([h("META", 1000000), h("PLTR", -50)], ps(400000)));
 t("nothing held: no invested amount (0) and cash unknown (null), like cashPct", (function () { var v = view([], ps(2000000)); return v.investedValue === 0 && v.cashValue === null; })());
 t("text values add up as numbers for investedValue too (\"1500000\" + 500000)", view([h("META", "1500000"), h("PLTR", 500000)], null).investedValue === 2000000);
-t("the version says sdtpm-3", PM.VERSION === "sdtpm-3");
+console.log("== sharesOf: share counts for the real vs system comparison (2026-12-19) ==");
+// the same rows as viewOf, with what the comparison needs to value them: share counts and baht values
+var SROWS = [h("AMD", 50000, { quantity: "10" }), h("GOOGL", 20000, { quantity: 2 }), h("GOOG", 30000, { quantity: 3 }), h("7203.T", 9000, { quantity: 5 }),
+  h("SGOV", 350000, { quantity: 100 }), h("NVDA", 40000, { quantity: null }), h("PTT.BK", 7000, { quantity: 4 }), h("BAD", 1000, { quantity: "1e2" }),
+  h("AMD", 99999, { quantity: 999 }), h("BLANK", 1000, { quantity: " " }), h("WATCHED", 0, { quantity: 1, isHolding: false }), h("BTCUSD", 5000, { quantity: 1, portfolioBucket: "foreign-stock" })];
+var SH = typeof PM.sharesOf === "function" ? PM.sharesOf(SROWS, ps(2000000), { now: NOW }) : null;
+function shOf(tk) { return SH ? SH.holdings.filter(function (x) { return x.ticker === tk; })[0] : null; }
+t("sharesOf exists", !!SH, typeof PM.sharesOf);
+t("sharesOf: AMD 10 shares (text \"10\" read as a number) · ฿50,000 · priced in USD · the first AMD row wins (dedupe like viewOf)", !!SH && JSON.stringify(shOf("AMD")) === JSON.stringify({ ticker: "AMD", quantity: 10, valueThb: 50000, priced: true }), SH);
+t("sharesOf: GOOGL folds into GOOG — 2 + 3 = 5 shares · ฿20,000 + ฿30,000 · one row", !!SH && shOf("GOOG").quantity === 5 && shOf("GOOG").valueThb === 50000 && SH.holdings.filter(function (x) { return x.ticker === "GOOGL"; }).length === 0, SH);
+t("sharesOf: a symbol with an exchange suffix (7203.T) is not priced in USD", !!SH && shOf("7203.T").priced === false && shOf("7203.T").quantity === 5, SH);
+t("sharesOf: a symbol ending in USD is not priced in USD either", !!SH && shOf("BTCUSD").priced === false, SH);
+t("sharesOf: SGOV is listed as it is (the comparison folds it into cash)", !!SH && shOf("SGOV").quantity === 100 && shOf("SGOV").priced === true, SH);
+t("sharesOf: no quantity → null (never 0) · the value stays", !!SH && shOf("NVDA").quantity === null && shOf("NVDA").valueThb === 40000, SH);
+t("sharesOf: \"1e2\" and \" \" are not numbers → null", !!SH && shOf("BAD").quantity === null && shOf("BLANK").quantity === null, SH);
+t("sharesOf: Thai stocks (.BK) and rows not held are left out", !!SH && !shOf("PTT.BK") && !shOf("WATCHED"), SH);
+t("sharesOf: cashThb = the cash viewOf works out (mode pm: 2,000,000 as entered)", !!SH && SH.cashThb === PM.viewOf(SROWS, ps(2000000), { now: NOW }).cashValue && SH.cashThb === 2000000, SH);
+t("sharesOf: cash unknown → null (base \"stocks\")", typeof PM.sharesOf === "function" && PM.sharesOf(SROWS, null, { now: NOW }).cashThb === null);
+// final review I1: when PM falls back to the Editor (the quarter ended on the calendar, or the cash was never entered) its
+// cash is what the Editor's total leaves over the stocks — a plug that moves against every price move, not cash.
+// The comparison takes PM's cash only as entered on the PM page (base "pm"); otherwise null, and says which base it was.
+var SHQ = typeof PM.sharesOf === "function" ? PM.sharesOf(SROWS, ps(2000000, 7500000, "2026-Q3"), { now: NOW }) : null;
+t("final review I1: base \"editor\" (quarter ended) → cashThb null — the Editor's leftover is not cash · cashBase says \"editor\" · the share counts stay",
+  !!SHQ && SHQ.cashThb === null && SHQ.cashBase === "editor" && SHQ.holdings.length === SH.holdings.length, SHQ && { cashThb: SHQ.cashThb, cashBase: SHQ.cashBase });
+t("…base \"pm\" → cashBase \"pm\" with the cash as entered", !!SH && SH.cashBase === "pm" && SH.cashThb === 2000000, SH && SH.cashBase);
+t("sharesOf: rows that are not an array → no holdings", typeof PM.sharesOf === "function" && PM.sharesOf(null, null).holdings.length === 0);
+t("sharesOf does not change the rows it is given", typeof PM.sharesOf === "function" && (function () { var r = JSON.parse(JSON.stringify(SROWS)); PM.sharesOf(r, ps(2000000), { now: NOW }); return JSON.stringify(r) === JSON.stringify(SROWS); })());
+
+t("the version says sdtpm-4", PM.VERSION === "sdtpm-4");
 t("the same input gives the same output", JSON.stringify(view(ROWS, ps(2000000))) === JSON.stringify(V));
 t("CASH_LIKE is SGOV only", JSON.stringify(PM.CASH_LIKE) === JSON.stringify(["SGOV"]));
 

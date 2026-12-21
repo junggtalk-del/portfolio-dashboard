@@ -5,6 +5,7 @@ const { isValidPortfolioData } = require("../lib/portfolio-validation");
 const { isValidJournalDoc, JOURNAL_STATE_ID } = require("../lib/journal-validation");
 const { isValidPmSettingsDoc, PM_STATE_ID } = require("../lib/pm-settings-validation");
 const { isValidSdtSettingsDoc, SDT_STATE_ID } = require("../lib/sdt-settings-validation");
+const { isValidSdtPortDoc, SDT_PORT_STATE_ID } = require("../lib/sdt-port-validation");
 const { parseJsonBody } = require("../lib/request-body");
 
 function send(res, status, payload) {
@@ -86,6 +87,14 @@ function resolveDocTarget(req) {
       id: SDT_STATE_ID,
       isValid: isValidSdtSettingsDoc,
       rejectMessage: "Refusing to save: System Daily Trading settings are malformed."
+    };
+  }
+  // `?doc=sdtport` (2026-12-19): the real portfolio vs the system's own — the run, its permanent book, money in / out
+  if (doc === "sdtport") {
+    return {
+      id: SDT_PORT_STATE_ID,
+      isValid: isValidSdtPortDoc,
+      rejectMessage: "Refusing to save: System Daily Trading comparison is malformed."
     };
   }
   return null;

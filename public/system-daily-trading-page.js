@@ -70,6 +70,10 @@
   // profit in the broker's baht. Its two slots (#sdtTrades · #sdtTrForm) are its own; this file hands it the kept closes,
   // the rate and the lock, and opens its form from a signal tile ("บันทึกว่าทำแล้ว"). Absent → the page works without it.
   var TR = window.SystemDailyTradingTrades || null;
+  // system-daily-trading-vs.js (2026-12-19): the real portfolio (AI Portfolio Manager) vs the one Model 7C runs by itself
+  // from the same start — its own card and form, its own document (?doc=sdtport). Not loaded (the menu's background
+  // scan, an older copy) → no card, and nothing below asks for it.
+  var VS = window.SystemDailyTradingVs || null;
   var PM_NAME = "AI Portfolio Manager", PM_PAGE = "/portfolio-manager";
   var NAME_MAX = S.NAME_MAX;
   var MO = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
@@ -116,7 +120,9 @@
   // fx = the USD/THB rate the share counts use: { thb, date } · null = none could be had
   var state = { cfg: null, series: {}, failed: [], cached: false, loaded: false, loading: false, done: null, error: false, filter: "ALL", capitalInvalid: false,
     scannedAt: null, scanAt: null, restoring: false, opened: null, editorOpen: false, resetArmed: false,
-    pm: { state: "idle", view: null, at: null, error: null }, fx: null, lastRes: null, sync: null, crypto: null };
+    pm: { state: "idle", view: null, at: null, error: null }, fx: null, lastRes: null, sync: null, crypto: null, scanMeta: null };
+  // scanMeta (2026-12-19) = what system-trading-store.js needsScan judges the scan on screen by ({ ok, tickers, oldestAt,
+  //   scanAt, scannedAt }) · null = no scan — the real vs system card starts only on a scan that is not out of date
   // crypto (2026-12-18) = the coins' part of the scan on screen (system-trading-store.js: rec.crypto) · null = none yet
   // sync (2026-12-18) = the "two sets of settings" card: null = nothing to say · { conflict (system-trading-store.js
   //   conflictOf), busy: null | "push" | "adopt", msg } · { done: text } once the user picked a set
@@ -926,6 +932,7 @@
     var push = root.querySelector(".sdt-sync-push"), adopt = root.querySelector(".sdt-sync-adopt");
     if (push) push.addEventListener("click", function () { syncPick(root, "push"); });
     if (adopt) adopt.addEventListener("click", function () { syncPick(root, "adopt"); });
+    if (vs) vs.update();   // the real vs system card writes nothing while two sets are on screen — and goes on once one is picked
   }
   // what a publish answered: "older" = the copy differs and was kept → the card names how (or goes, when they match after
   // all) · "sent" / "same" = the copy holds this page's settings now → the card goes · an error says nothing new
@@ -1005,11 +1012,13 @@
         skips: sk, unskipArmed: state.unskipArmed, crypto: cx.html });
       wireResults(root);
       if (trades) trades.drawCard();   // new closes or a new rate move the open round trips (redrawn only when they changed)
+      if (vs) vs.update();             // …and the real vs system book (written up to the newest close · redrawn only when it changed)
       return;
     }
     drawAlert(root, liveAlerts(S.readAlerts(nowMs), nowMs));
     wireResults(root);
     if (trades) trades.drawCard();
+    if (vs) vs.update();
   }
   // the whole page (the holdings card is rebuilt with the rest, so the state its capital field caused goes first)
   function draw(root) {
@@ -1020,6 +1029,7 @@
     drawHoldings(root);
     drawResults(root, res);
     if (trades) trades.draw();   // the lock reaches the trades card and its form too
+    if (vs) vs.draw();           // …and the real vs system card (a form opened before the lock goes)
   }
   // a scan starting or finishing: the results are redrawn, and on the config card only the button and the EOD line
   // change — rewritten in place. Rebuilding the card here would take the keyboard off the button that was just
@@ -1296,13 +1306,37 @@
   // the signals the user chose not to act on: the trades card's (the journal it read, with this browser's queue) — the
   // list kept for every page when there is no card
   function skipsNow() { return trades && typeof trades.skips === "function" ? trades.skips() : S.readSkips(); }
+  // the real vs system card (2026-12-19)
+  var vs = null;
+  // AI Portfolio Manager as the card is told: only a read made on this visit carries the share counts (sleeve) — a read
+  // kept from an earlier visit stands in for the holdings card, never here (null = wait for this visit's) · this visit's
+  // read failed (with or without a kept one standing in) → an error, and the card writes the day as unread
+  function vsPm() {
+    var pm = state.pm;
+    if (pm.state === "error" || (pm.state === "ok" && pm.kept && pm.error)) return { state: "error", sleeve: null, error: pm.error };
+    return pm.state === "ok" && pm.sleeve ? pm : null;
+  }
+  // what the card reads at every draw: the scan on screen (its closes · when its bars were judged · the tickers it could
+  // not fetch), the settings the page judges with, AI Portfolio Manager, the lock, two sets of settings, a scan out of date
+  function vsCtx() {
+    var wl = state.cfg ? watchlistOf(state.cfg) : [];
+    return { locked: locked(), series: state.series, scanAt: state.scanAt, failed: state.failed, watchlist: wl,
+      settings: state.cfg ? { watchlist: wl.map(function (w) { return { ticker: w.ticker, grade: w.grade }; }), grades: state.cfg.grades } : null,
+      pm: vsPm(), conflict: !!(state.sync && state.sync.conflict), stale: S.needsScan(state.scanMeta, tickers(), Date.now()) };
+  }
+  function keepScanMeta(rec) {
+    state.scanMeta = rec ? { ok: !!rec.ok, tickers: rec.tickers, oldestAt: rec.oldestAt, scanAt: rec.scanAt, scannedAt: rec.scannedAt } : null;
+  }
   var pageRoot = null;   // the root mounted — a publish that answers later (saveConfig) draws the two-sets card into it
   function mount(root) {
     pageRoot = root;
     root.innerHTML = '<div id="sdtAlert"></div><div id="sdtSync"></div><div id="sdtConfig"></div><div id="sdtHoldings"></div><div id="sdtResults"></div>' +
-      (TR ? '<div id="sdtTrades"></div><div id="sdtTrForm"></div>' : "") + RULES_HTML;
+      (TR ? '<div id="sdtTrades"></div><div id="sdtTrForm"></div>' : "") + (VS ? '<div id="sdtVs"></div><div id="sdtVsForm"></div>' : "") + RULES_HTML;
     trades = TR ? TR.attach(root, tradesCtx) : null;
     if (trades) trades.open();   // reads the journal once (GET) and sends any fill still waiting
+    vs = VS ? VS.attach(root, vsCtx) : null;
+    // reads its document once (GET) and sends a write still waiting — then the book catches up with what is on screen
+    if (vs) vs.open().then(function () { return vs.update(); });
   }
   var pmSeq = 0;
   // AI Portfolio Manager, READ ONLY (system-trading-store.js readPm: two GETs, both answers or nothing). A good answer is
@@ -1317,11 +1351,15 @@
       if (next.state === "ok") S.savePm(next);
       else if (state.pm.state === "ok" && state.pm.view) next = { state: "ok", view: state.pm.view, at: state.pm.at, error: next.error, kept: true };
       state.pm = next;
-      if (!pmSource()) return;     // the hand-typed holdings are on screen: nothing there depends on this answer
+      // the hand-typed holdings are on screen: nothing there depends on this answer — the real vs system card does
+      if (!pmSource()) { if (vs) vs.update(); return; }
       drawHoldings(root);
-      drawResults(root);
+      drawResults(root);   // (the real vs system card is told from there)
     });
   }
+  // AI Portfolio Manager is read when it is the source — and, with the real vs system card on the page, when the
+  // holdings are typed by hand too (the card compares with what that page holds)
+  function readsPm() { return pmSource() || !!vs; }
   // USD/THB (system-trading-store.js loadFx: at most one request a day, nothing of the user's in it). An earlier day's
   // rate is used until today's answers — and if it never does; none at all → baht amounts without share counts.
   function loadFx(root) {
@@ -1349,11 +1387,11 @@
     state.error = false;
     state.restoring = false;   // a scan started while the kept one was being read back: the scan is newer
     var wasReading = state.pm.state === "loading";
-    var reading = pmSource() ? readPm(root) : null;
+    var reading = readsPm() ? readPm(root) : null;
     var rate = loadFx(root);
     if (first) draw(root);
     else {
-      if (reading && state.pm.state === "loading" && !wasReading) drawHoldings(root);   // a retry after a failed read: the card says it is reading again
+      if (reading && pmSource() && state.pm.state === "loading" && !wasReading) drawHoldings(root);   // a retry after a failed read: the card says it is reading again
       drawScan(root);
     }
     var scan = S.fetchSeries(tickers().slice()).then(function (rec) {
@@ -1363,6 +1401,7 @@
       if (rec.ok) {
         state.series = rec.series; state.failed = rec.failed; state.cached = rec.cached; state.loaded = true;
         state.scanAt = rec.scanAt; state.scannedAt = rec.scannedAt;
+        keepScanMeta(rec);
         S.saveScan(rec);
       }
       // 2026-12-18: the coins come (or fail) on their own — with no stock price at all they are still kept, on the scan
@@ -1370,6 +1409,9 @@
       var kept = null;
       if (rec.crypto) { state.crypto = rec.crypto; if (!rec.ok) kept = S.keepCrypto(rec.crypto); }
       drawScan(root);
+      // 2026-12-19: the real vs system card fetches the closes of what is held outside the watchlist, then writes its book
+      // on (on its own — the scan button does not wait for it)
+      if (vs && rec.ok) vs.refresh();
       return kept;
     });
     state.done = Promise.all([scan, reading, rate]);
@@ -1387,7 +1429,7 @@
     state.restoring = true;
     S.setPageScan(function () { return load(root); });
     var usePm = pmSource();
-    var reading = usePm ? readPm(root) : null;
+    var reading = readsPm() ? readPm(root) : null;   // (the kept read below stands in for the source only)
     // round eight: the settings copy on the server catches up with this browser's — quiet, unless the copy holds other
     // settings and was kept (2026-12-18: the two-sets card says how they differ and lets the user pick)
     var publishing = S.publishConfig(state.cfg).then(function (res) { onPublished(root, res); return res; });
@@ -1399,6 +1441,7 @@
       if (rec) {
         state.series = rec.series; state.failed = rec.failed; state.cached = rec.cached; state.loaded = true;
         state.scanAt = rec.scanAt; state.scannedAt = rec.scannedAt; state.crypto = rec.crypto || null;
+        keepScanMeta(rec);
       }
       // the kept read stands in until this visit's answers (an answer that came first wins · a read that already
       // failed leaves its reason on the card)
@@ -1416,7 +1459,7 @@
   }
   // holding-revalue.js marked AI Portfolio Manager's values to the newest close and saved them (1.5 s after Load Latest
   // Data, or on any page's load): read PM again so the cards follow that page — no price is fetched
-  function onRevalued(root) { if (state.cfg && mounted(root) && pmSource()) readPm(root); }
+  function onRevalued(root) { if (state.cfg && mounted(root) && readsPm()) readPm(root); }
   // another tab's scan wrote the alerts from a NEWER scan than the one on screen: take that scan up (it is kept) — so this
   // tab's next redraw neither shows yesterday's signals nor tries to write their alerts back
   // 2026-12-18: the coins' part has its own scan (cryptoFrom) — /signals or another tab may fetch the coins alone
@@ -1436,6 +1479,7 @@
       if (stocks && rec.scannedAt > (state.scannedAt || 0)) {
         state.series = rec.series; state.failed = rec.failed; state.cached = rec.cached; state.loaded = true; state.error = false; state.restoring = false;
         state.scanAt = rec.scanAt; state.scannedAt = rec.scannedAt;
+        keepScanMeta(rec);
         took = true;
       }
       if (CX && rec.crypto && rec.crypto.scannedAt > cryptoAt()) { state.crypto = rec.crypto; took = true; }

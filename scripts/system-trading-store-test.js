@@ -115,7 +115,7 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
 (async function () {
   var E = env(), S = E.S;
   console.log("== the module ==");
-  t("window.SystemTradingStore · version sdts-2 · its keys", !!S && S.VERSION === "sdts-2" && S.KEYS.config === "sdtConfig_v2" && S.KEYS.remote === "sdtRemoteConfig_v1" && S.KEYS.alerts === "sdtAlerts_v1" && S.KEYS.scan === "sdt_scan_v1" && S.KEYS.pm === "sdt_pm_v1" && S.KEYS.fx === "sdtFx_v1" && S.MAX_TICKERS === 40);
+  t("window.SystemTradingStore · version sdts-3 · its keys", !!S && S.VERSION === "sdts-3" && S.KEYS.config === "sdtConfig_v2" && S.KEYS.remote === "sdtRemoteConfig_v1" && S.KEYS.alerts === "sdtAlerts_v1" && S.KEYS.scan === "sdt_scan_v1" && S.KEYS.pm === "sdt_pm_v1" && S.KEYS.fx === "sdtFx_v1" && S.MAX_TICKERS === 40);
 
   console.log("== the tickers watched ==");
   var C0 = S.cleanConfig(null);
@@ -196,8 +196,10 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   t("readPm: two GETs, no-store, nothing sent · the view of system-trading-pm.js · at = now (ms)", got.state === "ok" && Ep.pmCalls.length === 2 && Ep.pmOpts.every(function (op) { return op && op.cache === "no-store" && !op.method && !op.body; }) && got.view.base === "pm" && got.view.cashValue === 1000000 && got.at === Date.parse(SAT_ISO), got);
   t("…401 → state error, said in Thai", (await env({ pm: 401 }).S.readPm()).error === "ต้องใส่รหัสผ่านก่อน (HTTP 401)");
   t("…offline → \"เชื่อมต่อเซิร์ฟเวอร์ไม่ได้\" · a holdings answer that is not a list → \"รูปแบบคำตอบไม่ถูกต้อง\"", (await env({ pm: "throw" }).S.readPm()).error === "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้" && (await env({ pm: function (w) { return w === "holdings" ? { holdings: "x", portfolio: {} } : { holdings: [], portfolio: { data: null } }; } }).S.readPm()).error === "รูปแบบคำตอบไม่ถูกต้อง");
+  t("readPm: the answer also carries sleeve — system-trading-pm.js sharesOf of the same two answers (share counts for the real vs system card, 2026-12-19)", !!got.sleeve && Array.isArray(got.sleeve.holdings) && got.sleeve.cashThb === 1000000, got.sleeve);
+  t("…an error answer has sleeve null", (await env({ pm: 401 }).S.readPm()).sleeve === null);
   await Ep.S.savePm(got);
-  t("savePm → BigCache sdt_pm_v1 { view, at } · loadPm gives it back", !!Ep.big.sdt_pm_v1 && (await Ep.S.loadPm()).view.cashValue === 1000000 && (await Ep.S.loadPm()).at === got.at && !("state" in Ep.big.sdt_pm_v1));
+  t("savePm → BigCache sdt_pm_v1 { view, at } · loadPm gives it back", !!Ep.big.sdt_pm_v1 && (await Ep.S.loadPm()).view.cashValue === 1000000 && (await Ep.S.loadPm()).at === got.at && !("state" in Ep.big.sdt_pm_v1) && !("sleeve" in Ep.big.sdt_pm_v1));
   t("…a stored read of the wrong shape → null", (await env({ big: { sdt_pm_v1: { view: { positions: "x" } } } }).S.loadPm()) === null);
 
   console.log("== USD/THB: once a day ==");
