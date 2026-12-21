@@ -1,6 +1,11 @@
 {
   "version": 2,
   "outputDirectory": "public",
+  "functions": {
+    "api/ohlc.js": {
+      "maxDuration": 60
+    }
+  },
   "redirects": [
     {
       "source": "/portfolio-status",
@@ -136,6 +141,10 @@
     {
       "source": "/signals",
       "destination": "/signals.html"
+    },
+    {
+      "source": "/model7c",
+      "destination": "/model7c.html"
     },
     {
       "source": "/api/market-data",

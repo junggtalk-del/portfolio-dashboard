@@ -3,6 +3,8 @@
 // Returns daily OHLCV bars for one symbol (for the Asset 360 candlestick chart).
 // Reuses the backtest market-data provider (Yahoo OHLCV + timeout/cache).
 const { getHistoricalBars } = require("../lib/backtest/marketDataProvider");
+// ?mode=7c — the public Model 7C signals page (/model7c): worked out in lib/public-7c-signals.js, no password
+const sevenC = require("../lib/public-7c-signals").handle;
 
 function send(res, status, payload) {
   res.statusCode = status;
@@ -12,6 +14,8 @@ function send(res, status, payload) {
 }
 
 module.exports = async function handler(req, res) {
+  const mode = String((req.query && req.query.mode) || new URL(req.url, "http://local").searchParams.get("mode") || "");
+  if (mode === "7c") return sevenC(req, res);
   const symbol = String(
     (req.query && req.query.symbol) || new URL(req.url, "http://local").searchParams.get("symbol") || ""
   ).trim();
@@ -50,3 +54,4 @@ module.exports = async function handler(req, res) {
     send(res, 502, { error: String(error.message || error), bars: [] });
   }
 };
+module.exports.sevenC = sevenC;
