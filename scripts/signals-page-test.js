@@ -408,6 +408,13 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   var CN = load({ crypto: true, remote: COPY, series: function (tk) { return tk === "BTC-USD" || tk === "ETH-USD" ? undefined : world(tk); } });
   await CN.P.open(CN.root);
   t("the coins could not be fetched (nothing kept): the section says so, with no tile", /ยังไม่มีราคา BTC \/ ETH/.test(cxSec(CN.root.innerHTML)) && !/data-coin/.test(CN.root.innerHTML), cxSec(CN.root.innerHTML));
+  // 2026-12-23 (review bug 2): the server's backup copy for a coin was warned of on the full page only
+  var cachedScan = JSON.parse(JSON.stringify(CA.kept("sdt_scan_v1")));
+  cachedScan.crypto.cached = true;
+  var CC = load({ crypto: true, remote: COPY, series: cworld, big: { sdt_scan_v1: cachedScan } });
+  await CC.P.open(CC.root);
+  t("the coins' prices are the server's backup copy → the crypto section says so (as the full page does)",
+    /ข้อมูลสำรองของเซิร์ฟเวอร์/.test(cxSec(CC.root.innerHTML)) && !/ข้อมูลสำรองของเซิร์ฟเวอร์/.test(cxSec(CA.root.innerHTML)), cxSec(CC.root.innerHTML).slice(0, 600));
 
   // ---- escaping ----
   var K = load();
@@ -419,7 +426,7 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   var html = read("signals.html");
   var order = ["/api-auth.js?v=", "/big-cache.js?v=", "/technical-indicators.js?v=", "/system-trading-engine.js?v=", "/system-trading-crypto.js?v=", "/foreign-sleeve.js?v=", "/system-trading-pm.js?v=", "/system-trading-store.js?v=", "/signals-page.js?v="].map(function (s) { return html.indexOf(s); });
   t("signals.html loads api-auth (the password) → big-cache → indicators → engine → system-trading-crypto (2026-12-18) → foreign-sleeve → pm → store → page", order.every(function (v, i, a) { return v > 0 && (i === 0 || v > a[i - 1]); }), order);
-  t("…signals-page.js carries the new tag (sg-5: BTC + ETH)", /\/signals-page\.js\?v=20261218-sg-5"/.test(html));
+  t("…signals-page.js carries the new tag (sg-6, 2026-12-23: the server's backup warned of in the crypto section)", /\/signals-page\.js\?v=20261223-sg-6"/.test(html));
   t("…no menu shell, no privacy.js (nothing in baht to hide), no btc-value.js", html.indexOf("app-navigation.js") < 0 && html.indexOf("privacy.js") < 0 && html.indexOf("btc-value.js") < 0);
   t("…made for a phone: viewport, theme-color, add-to-home-screen meta, lang th, #sgRoot", /name="viewport" content="width=device-width, initial-scale=1/.test(html) && /name="theme-color"/.test(html) &&
     /name="apple-mobile-web-app-capable" content="yes"/.test(html) && /<html lang="th">/.test(html) && /id="sgRoot"/.test(html));

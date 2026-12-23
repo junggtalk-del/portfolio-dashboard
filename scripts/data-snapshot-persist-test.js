@@ -381,6 +381,12 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   n10.ls.setItem("sdtSkips_v1", "{oops");
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
   t("…a broken skips text → every alert counted, no throw", badge.textContent === "2", badge.textContent);
+  // 2026-12-23 (review bug 4): an alert whose last is not a date is not an alert anywhere else (isAlert · alertDayOf)
+  // — the menu counted it as 1
+  n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [] }));
+  n10.ls.setItem("sdtAlerts_v1", alertsJson([A2, Object.assign({}, CB, { last: "22/12/2026" }), Object.assign({}, A1, { last: "" })]));
+  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
+  t("an alert whose last is not YYYY-MM-DD (\"22/12/2026\" · \"\") is not counted — only the good one: 1", badge.textContent === "1", badge.textContent);
   n10.ls.setItem("sdtAlerts_v1", "{oops");
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
   t("broken storage text → no number, no throw", badge.hidden === true);

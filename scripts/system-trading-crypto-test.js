@@ -140,6 +140,22 @@ t("18 Dec's bar fetched 18 Dec 06:30 UTC is not final → dropped (latest 17 Dec
 var perCoin = C.scan({ series: { "BTC-USD": bars(chain(100, [[288, 1]]), "2026-12-16"), "ETH-USD": bars(chain(100, [[288, 1]]), "2026-12-16") }, ats: { "BTC-USD": fetched, "ETH-USD": Date.parse("2026-12-17T06:30:00Z") }, now: fetched });
 t("each coin is judged against its own fetch time (ETH fetched 17 Dec: 16 Dec is on time)", rowOf(perCoin, "BTC-USD").stale === true && rowOf(perCoin, "ETH-USD").stale === false, perCoin.rows);
 t("asOf = the newest close of the two", perCoin.asOf === "2026-12-16", perCoin.asOf);
+// 2026-12-23 (review bug 2): the close that should be there is judged at when this computer ASKED (asked) — a copy
+// the server made 17 Dec 23:55 and handed out 18 Dec 00:05 is a day behind; its bars are still judged at 23:55
+var made = Date.parse("2026-12-17T23:55:00Z"), askedAt = Date.parse("2026-12-18T00:05:00Z");
+var viaCdn = C.scan({ series: { "BTC-USD": bars(chain(100, [[288, 1]]), "2026-12-17"), "ETH-USD": bars(chain(100, [[288, 1]]), "2026-12-16") },
+  ats: { "BTC-USD": made, "ETH-USD": made }, asked: { "BTC-USD": askedAt, "ETH-USD": askedAt }, now: askedAt });
+t("a copy made 17 Dec 23:55, asked 18 Dec 00:05 → 17 Dec's bar not final in it (BTC ends 16 Dec) · expected 17 Dec · behind",
+  rowOf(viaCdn, "BTC-USD").date === "2026-12-16" && rowOf(viaCdn, "BTC-USD").expected === "2026-12-17" && rowOf(viaCdn, "BTC-USD").stale === true, rowOf(viaCdn, "BTC-USD"));
+var noAsk = C.scan({ series: { "BTC-USD": bars(chain(100, [[288, 1]]), "2026-12-16"), "ETH-USD": bars(chain(100, [[288, 1]]), "2026-12-16") }, ats: { "BTC-USD": made, "ETH-USD": made }, now: askedAt });
+t("…no asked time → judged at the fetch time, as before (16 Dec on time at 23:55)", rowOf(noAsk, "BTC-USD").stale === false && rowOf(noAsk, "BTC-USD").expected === "2026-12-16", rowOf(noAsk, "BTC-USD"));
+var askBefore = C.scan({ series: { "BTC-USD": bars(chain(100, [[288, 1]]), "2026-12-16"), "ETH-USD": bars(chain(100, [[288, 1]]), "2026-12-16") },
+  ats: { "BTC-USD": made, "ETH-USD": made }, asked: { "BTC-USD": made - 864e5, "ETH-USD": "x" }, now: askedAt });
+t("…an asked time before the fetch time (or not a number) never moves the expected day back", rowOf(askBefore, "BTC-USD").expected === "2026-12-16" && rowOf(askBefore, "ETH-USD").expected === "2026-12-16", askBefore.rows.map(function (r) { return r.expected; }));
+// review bug 4: an alert whose last is not a date → null, never a throw (it blanked /home)
+var junkDay = (function () { try { return ST.alertDayOf({ ticker: "X", kind: "SELL", last: "22/12/2026", bars: 1, expiresAt: Date.parse("2026-12-30T00:00:00Z"), cal: "7d" }, Date.parse("2026-12-23T01:00:00Z")); } catch (e) { return "threw " + e.message; } })();
+var junkDay2 = (function () { try { return ST.alertDayOf({ ticker: "X", kind: "SELL", last: "", bars: 1, expiresAt: Date.parse("2026-12-30T00:00:00Z") }, Date.parse("2026-12-23T01:00:00Z")); } catch (e) { return "threw " + e.message; } })();
+t("alertDayOf: last \"22/12/2026\" (coin) or \"\" (stock) → null, no throw", junkDay === null && junkDay2 === null, [junkDay, junkDay2]);
 
 console.log("== input that is not data ==");
 var junk = [{ date: "2026-12-10", close: null }, { date: "2026-12-11", close: "" }, { date: "2026-12-12", close: NaN }, { date: "2026-12-13", close: " " }, { date: "2026-12-14", close: [] }];

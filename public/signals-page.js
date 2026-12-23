@@ -144,7 +144,7 @@
     var E = ST(), live = {}, labelOf = {};
     C.alertsOf(res).forEach(function (a) { var d = E.alertDayOf(a, now); if (d != null) live[a.ticker] = d; });
     C.COINS.forEach(function (k) { labelOf[k.ticker] = k.label; });
-    return { asOf: res.asOf, total: E.ALERT_DAYS, failed: (rec.crypto.failed || []).map(function (tk) { return labelOf[tk] || tk; }),
+    return { asOf: res.asOf, total: E.ALERT_DAYS, failed: (rec.crypto.failed || []).map(function (tk) { return labelOf[tk] || tk; }), cached: rec.crypto.cached === true,
       rows: res.rows.map(function (r) {
         return { ticker: r.ticker, label: r.label, zone: r.zone, close: r.close, date: r.date, since: r.since, day: live[r.ticker] || null, stale: r.stale, expected: r.expected, note: r.note, bars: r.bars };
       }) };
@@ -171,7 +171,9 @@
     var head = '<h2 class="sg-cx-h">คริปโต · BTC · ETH</h2><p class="sg-cx-sub">สัญญาณอย่างเดียว ไม่คิดเงิน · นับแท่งทุกวัน' + (c.asOf ? " · ราคาปิด " + esc(dayText(c.asOf)) + " (UTC)" : "") + "</p>";
     var body = !Array.isArray(c.rows) ? '<p class="sg-note sg-note-quiet">ยังไม่มีราคา BTC / ETH ในเครื่องนี้ — กดสแกนใหม่</p>'
       : c.rows.map(function (r) { return coinHtml(r, c.total); }).join("") +
-        (c.failed && c.failed.length ? '<p class="sg-note sg-note-quiet">ดึงราคา ' + esc(c.failed.join(", ")) + " รอบนี้ไม่ได้ — ใช้ราคาที่จำไว้ (ถ้ามี)</p>" : "");
+        (c.failed && c.failed.length ? '<p class="sg-note sg-note-quiet">ดึงราคา ' + esc(c.failed.join(", ")) + " รอบนี้ไม่ได้ — ใช้ราคาที่จำไว้ (ถ้ามี)</p>" : "") +
+        // 2026-12-23 (review bug 2): the full page warned of the server's backup copy; this page did not
+        (c.cached ? '<p class="sg-note sg-note-quiet">บางตัวใช้ข้อมูลสำรองของเซิร์ฟเวอร์ — วันที่ของราคาอาจเก่ากว่าปกติ</p>' : "");
     return '<section class="sg-crypto gc-card gc-neutral" aria-label="สัญญาณ Model 7C ของคริปโต">' + head + body + "</section>";
   }
 

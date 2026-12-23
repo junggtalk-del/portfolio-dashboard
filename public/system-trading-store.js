@@ -356,6 +356,14 @@
   // failing, or the server's backup copy with yesterday's time, would otherwise be asked for on every visit). None
   // brings anything → the part kept stays, its scannedAt included (its alerts are no newer) · nothing kept → a part with
   // no series (no result to draw — the attempt is what it keeps).
+  // 2026-12-23 (review bug 3): an answer OLDER than the part kept — a last bar before the kept one's, or the same last
+  // bar fetched earlier (a CDN copy made before the close, another server's backup) — does not replace it: the coin keeps
+  // its series and time, it is not counted failed, and scannedAt moves only when something newer came.
+  function olderThanKept(g, prevSeries, prevAt) {
+    if (!Array.isArray(prevSeries) || !prevSeries.length) return false;
+    var a = g.series[g.series.length - 1][0], b = prevSeries[prevSeries.length - 1][0];
+    return a < b || (a === b && typeof prevAt === "number" && g.at < prevAt);
+  }
   function cryptoPartOf(out, prev) {
     var C = cryptoMod();
     if (!C) return prev || null;
@@ -364,10 +372,12 @@
     if (prev && isObj(prev.tried)) Object.keys(prev.tried).forEach(function (tk) { tried[tk] = prev.tried[tk]; });
     C.TICKERS.forEach(function (tk) {
       var g = out ? out[tk] : null;
+      var prevSeries = prev && isObj(prev.series) && Array.isArray(prev.series[tk]) ? prev.series[tk] : null;
+      var prevAt = prev && isObj(prev.ats) && typeof prev.ats[tk] === "number" ? prev.ats[tk] : null;
       if (g) tried[tk] = now;
-      if (g && g.series.length) { series[tk] = g.series; ats[tk] = g.at; if (g.cached) cached = true; fresh = true; return; }
-      failed.push(tk);
-      if (prev && Array.isArray(prev.series[tk])) { series[tk] = prev.series[tk]; if (typeof prev.ats[tk] === "number") ats[tk] = prev.ats[tk]; }
+      if (g && g.series.length && !olderThanKept(g, prevSeries, prevAt)) { series[tk] = g.series; ats[tk] = g.at; if (g.cached) cached = true; fresh = true; return; }
+      if (!(g && g.series.length)) failed.push(tk);
+      if (prevSeries) { series[tk] = prevSeries; if (prevAt != null) ats[tk] = prevAt; }
     });
     if (!fresh) return prev ? { v: 1, series: prev.series, ats: prev.ats, tried: tried, failed: failed, cached: prev.cached, scannedAt: prev.scannedAt }
       : { v: 1, series: {}, ats: {}, tried: tried, failed: failed, cached: false, scannedAt: 0 };
@@ -396,7 +406,7 @@
     if (!C || !isObj(c) || !isObj(c.series)) return null;
     // no coin has a series (every attempt failed, nothing kept): nothing to judge — not two "no data" tiles
     if (!C.TICKERS.some(function (tk) { return Array.isArray(c.series[tk]) && c.series[tk].length > 0; })) return null;
-    return C.scan({ series: c.series, ats: c.ats, now: msOf(c.scannedAt) || Date.now() });
+    return C.scan({ series: c.series, ats: c.ats, asked: isObj(c.tried) ? c.tried : null, now: msOf(c.scannedAt) || Date.now() });
   }
   // the coins' alerts of a scan, written as their part of the list (the stocks' part kept) · false: nothing to write
   function writeCryptoAlerts(rec) {
@@ -662,14 +672,23 @@
   // the bar's date — a day Yahoo leaves empty would ask again on every visit — and not only a success (final review I2:
   // a coin that keeps failing waits for the next close too; "สแกนใหม่" / Refresh still asks at once).
   // No crypto module on the page → false (nothing it could fetch).
+  // 2026-12-23 (the user: "กด load data แล้วข้อมูลยังเก่าอยู่" — review bug 1): one early attempt that came back without
+  // yesterday's close (Yahoo's empty day, a copy made before 00:00 UTC, the server's backup) left /signals — and so /home
+  // and the menu on a phone — a day behind until the next 00:00 UTC. A coin whose kept series still lacks yesterday's
+  // close is asked again CRYPTO_RETRY_MS after the last attempt: not on every visit, and not tomorrow.
+  var CRYPTO_RETRY_MS = 30 * 60 * 1000;
   function cryptoNeedsScan(rec, now) {
     var C = cryptoMod();
     if (!C) return false;
-    var c = isObj(rec) ? rec.crypto : null, start = Math.floor((typeof now === "number" && isFinite(now) ? now : Date.now()) / DAY_MS) * DAY_MS;
+    var t = typeof now === "number" && isFinite(now) ? now : Date.now();
+    var c = isObj(rec) ? rec.crypto : null, start = Math.floor(t / DAY_MS) * DAY_MS, yesterday = new Date(start - DAY_MS).toISOString().slice(0, 10);
     if (!isObj(c) || !isObj(c.series)) return true;
     return C.TICKERS.some(function (tk) {
-      var last = Math.max(msOf(isObj(c.ats) ? c.ats[tk] : 0), msOf(isObj(c.tried) ? c.tried[tk] : 0));
-      return last < start;
+      var tried = msOf(isObj(c.tried) ? c.tried[tk] : 0), last = Math.max(msOf(isObj(c.ats) ? c.ats[tk] : 0), tried);
+      if (last < start) return true;
+      var s = c.series[tk], lastDay = Array.isArray(s) && s.length && Array.isArray(s[s.length - 1]) ? s[s.length - 1][0] : null;
+      var behind = typeof lastDay !== "string" || lastDay < yesterday;
+      return behind && t - tried >= CRYPTO_RETRY_MS;
     });
   }
 
@@ -704,9 +723,10 @@
 
   // ---------------------------------------------------------------- alerts (the menu's count + the page's banner)
   var KINDS = ["SELL", "REDUCE", "BUY", "TOPUP"];
+  // `last` must be a real date (2026-12-23, review bug 4: "22/12/2026" passed and alertDayOf threw on it — a blank /home)
   function isAlert(a) {
     return isObj(a) && typeof a.ticker === "string" && KINDS.indexOf(a.kind) >= 0 && typeof a.expiresAt === "number" && isFinite(a.expiresAt) &&
-      typeof a.last === "string" && typeof a.bars === "number";
+      typeof a.last === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.last) && isFinite(Date.parse(a.last + "T00:00:00Z")) && typeof a.bars === "number";
   }
   function slim(a) { return { ticker: a.ticker, kind: a.kind, grade: a.grade, since: a.since, last: a.last, bars: a.bars, expiresAt: a.expiresAt, unconfirmed: !!a.unconfirmed }; }
   // a coin's alert (2026-12-18): no grade, no weight — its calendar (cal "7d") and its name to show

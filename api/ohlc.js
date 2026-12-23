@@ -6,10 +6,15 @@ const { getHistoricalBars } = require("../lib/backtest/marketDataProvider");
 // ?mode=7c — the public Model 7C signals page (/model7c): worked out in lib/public-7c-signals.js, no password
 const sevenC = require("../lib/public-7c-signals").handle;
 
-function send(res, status, payload) {
+const CACHE_NORMAL = "s-maxage=300, stale-while-revalidate=600";
+// a 24-hour market's finished day the provider could not price yet (rebuild.missing): kept 60 s and never served stale,
+// so the day shows within a minute once Yahoo (or its hours) has it — 2026-12-23 the usual cache kept 21 Dec 15 minutes
+const CACHE_MISSING_DAY = "s-maxage=60";
+
+function send(res, status, payload, cache) {
   res.statusCode = status;
   res.setHeader("content-type", "application/json; charset=utf-8");
-  res.setHeader("cache-control", "s-maxage=300, stale-while-revalidate=600");
+  res.setHeader("cache-control", cache || CACHE_NORMAL);
   res.end(JSON.stringify(payload));
 }
 
@@ -41,6 +46,9 @@ module.exports = async function handler(req, res) {
     const data = await getHistoricalBars(symbol, start, end, { includeError: true });
     // fetchedAt/error ถูกส่งต่อด้วย — เมื่อ provider ตกไป SERVER_CACHED_DATA (Yahoo ล้ม)
     // ผู้ใช้ต้องรู้ได้ว่าข้อมูลถูกดึงเมื่อไหร่และล้มเพราะอะไร ไม่ใช่เห็นเลขเก่าเป็นของสด
+    // rebuild: วันที่จบแล้วของตลาด 24 ชม. ที่ provider ลองสร้างจากแท่งรายชั่วโมง { tried, made, missing, why } (null = ไม่ได้ลอง)
+    const rebuild = data.rebuild && typeof data.rebuild === "object" ? data.rebuild : null;
+    const missingDay = !!rebuild && Array.isArray(rebuild.missing) && rebuild.missing.length > 0;
     send(res, 200, {
       symbol: data.symbol || symbol,
       providerSymbol: data.providerSymbol || symbol,
@@ -48,8 +56,9 @@ module.exports = async function handler(req, res) {
       sourceType: data.sourceType || null,
       fetchedAt: data.fetchedAt || null,
       error: data.error || null,
+      rebuild,
       bars: Array.isArray(data.bars) ? data.bars : []
-    });
+    }, missingDay ? CACHE_MISSING_DAY : CACHE_NORMAL);
   } catch (error) {
     send(res, 502, { error: String(error.message || error), bars: [] });
   }

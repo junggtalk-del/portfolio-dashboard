@@ -452,6 +452,53 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   t("…the server answering from its backup (yesterday's fetch time) → the coins' bars judged at that time · not asked again today",
     rcb.crypto.ats["BTC-USD"] === Date.parse("2026-12-11T09:00:00.000Z") && rcb.crypto.tried["BTC-USD"] === sat && Sc.cryptoNeedsScan(rcb, sat) === false, rcb.crypto.ats);
   t("…a part kept before the attempt was remembered (no tried) → judged by the server's fetch time, as before", Sc.cryptoNeedsScan(KEPT, sat) === true);
+
+  // 2026-12-23 (the user: "กด load data แล้วข้อมูลยังเก่าอยู่" — review bug 1): one early attempt that came back without
+  // the newest close left /signals (and so /home and the menu on a phone) on the day before until the next 00:00 UTC.
+  // A coin whose kept series still lacks yesterday's close is asked again — 30 minutes after the last attempt, not on
+  // every visit and not tomorrow.
+  console.log("== 2026-12-23: the newest close still missing — asked again after 30 minutes, not tomorrow ==");
+  var plus = function (min) { return sat + min * 60e3; };
+  t("cryptoNeedsScan: BTC's kept series ends 9 Dec (no Friday close on Saturday), tried 05:00 → not asked again at 05:29",
+    rh.crypto.tried["BTC-USD"] === sat && Sc.cryptoNeedsScan(rh, plus(29)) === false);
+  t("…asked again at 05:31 (30 minutes on) — not left until Sunday 00:00 UTC", Sc.cryptoNeedsScan(rh, plus(31)) === true);
+  t("…the server's backup (bars judged at Fri 09:00 → ends Thu) tried 05:00 → asked again at 05:31", Sc.cryptoNeedsScan(rcb, plus(31)) === true, rcb.crypto.series["BTC-USD"].slice(-1));
+  t("…both coins have Friday's close → not asked again all Saturday (05:31 · 23:59)", Sc.cryptoNeedsScan(rc, plus(31)) === false && Sc.cryptoNeedsScan(rc, Date.parse("2026-12-12T23:59:00Z")) === false);
+  t("…a coin with no series at all, tried 05:00 → asked again at 05:31 (not at 05:29)", Sc.cryptoNeedsScan(rg, plus(29)) === false && Sc.cryptoNeedsScan(rg, plus(31)) === true);
+
+  // review bug 3: a second fetch that gets an OLDER answer (a CDN copy made before Friday's close, or another server's
+  // backup) replaced the part kept — its alerts too, with a newer cryptoFrom
+  console.log("== 2026-12-23: an older answer never replaces a newer kept part ==");
+  var fresh1 = JSON.parse(JSON.stringify(await env({ series: coins(CSELL2(), CDOWN()) }).S.fetchSeries(ALL)));
+  var Co = env({ series: coins(CSELL2(), CDOWN()), fetchedAt: "2026-12-11T23:55:00.000Z", big: { sdt_scan_v1: fresh1 }, now: "2026-12-12T05:10:00.000Z" });
+  var older = await Co.S.fetchSeries(ALL);
+  var lastOf = function (s) { return Array.isArray(s) && s.length ? s[s.length - 1][0] : null; };
+  t("a copy made Fri 23:55 (Friday not final in it) fetched at 05:10 → BTC + ETH still end Fri 11 Dec, with their 05:00 fetch time",
+    lastOf(older.crypto.series["BTC-USD"]) === FRI && lastOf(older.crypto.series["ETH-USD"]) === FRI && older.crypto.ats["BTC-USD"] === sat && older.crypto.ats["ETH-USD"] === sat,
+    { btc: lastOf(older.crypto.series["BTC-USD"]), ats: older.crypto.ats });
+  t("…scannedAt stays 05:00 (nothing newer came — its alerts are no newer) · nothing failed · the attempt remembered (tried 05:10)",
+    older.crypto.scannedAt === sat && same(older.crypto.failed, []) && older.crypto.tried["BTC-USD"] === Date.parse("2026-12-12T05:10:00.000Z"), older.crypto);
+  var Cl = env({ series: coins(CSELL2(), CDOWN()), big: { sdt_scan_v1: fresh1 }, now: "2026-12-12T05:20:00.000Z" });
+  var later = await Cl.S.fetchSeries(ALL);
+  t("…a newer answer with the same last day (fetched 05:20) does replace it · scannedAt 05:20",
+    later.crypto.ats["BTC-USD"] === Date.parse("2026-12-12T05:20:00.000Z") && later.crypto.scannedAt === Date.parse("2026-12-12T05:20:00.000Z"), later.crypto.ats);
+
+  // review bug 2: "ยังไม่มีราคาปิด X" was judged at the server's fetch time — a CDN copy made before 00:00 UTC and handed
+  // out after showed no flag at all. The close that should be there is judged at when THIS computer asked (tried).
+  console.log("== 2026-12-23: the close that should be there — judged at when this computer asked ==");
+  var Cx = env({ series: coins(CSELL2(), CDOWN()), fetchedAt: "2026-12-11T23:55:00.000Z", now: "2026-12-12T00:05:00.000Z" });
+  var cx = await Cx.S.fetchSeries(ALL);
+  var cxr = Cx.S.cryptoResult(cx), cxBtc = cxr && cxr.rows.filter(function (r) { return r.ticker === "BTC-USD"; })[0];
+  t("a copy made Fri 23:55 handed out Sat 00:05 → BTC ends Thu 10 Dec · expected Fri 11 Dec · flagged (stale)",
+    !!cxBtc && cxBtc.date === "2026-12-10" && cxBtc.expected === FRI && cxBtc.stale === true, cxBtc && { date: cxBtc.date, expected: cxBtc.expected, stale: cxBtc.stale });
+
+  // review bug 4: an alert whose `last` is not a date passed isAlert, and alertDayOf threw on it (a blank /home)
+  var Cj4 = env({ local: { sdtAlerts_v1: { v: 1, from: sat, cryptoFrom: sat, items: [
+    { ticker: "BTC-USD", kind: "SELL", label: "BTC", since: "2026-12-11", last: "22/12/2026", bars: 1, expiresAt: sat + 3 * 864e5, cal: "7d" },
+    { ticker: "META", kind: "SELL", grade: "A", since: "2026-12-11", last: "2026-12-11", bars: 1, expiresAt: sat + 3 * 864e5, unconfirmed: false }] } } });
+  var ra4 = (function () { try { return Cj4.S.readAlerts(); } catch (e) { return "threw " + e.message; } })();
+  t("readAlerts: an alert whose last is not YYYY-MM-DD (\"22/12/2026\") is left out · the good one kept · no throw",
+    Array.isArray(ra4) && ra4.length === 1 && ra4[0].ticker === "META", ra4);
   t("…no crypto module on the page → false (nothing it could fetch)", env({ noCrypto: true }).S.cryptoNeedsScan(null, sat) === false);
 
   var Cj = env({ series: coins(CSELL2(), CDOWN()), big: { sdt_scan_v1: OLD } });

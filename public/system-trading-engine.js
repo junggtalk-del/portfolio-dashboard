@@ -383,7 +383,9 @@
   // close is final by now · null once it is over (or for anything that is not an alert)
   // An alert with cal "7d" (BTC / ETH — system-trading-crypto.js, 2026-12-18) trades every day: its days are calendar days.
   function alertDayOf(a, now) {
-    if (!isObj(a) || typeof a.bars !== "number" || typeof a.last !== "string" || typeof a.expiresAt !== "number") return null;
+    // a `last` that is not a date ("22/12/2026", "" — junk in storage) is not an alert: it threw here and blanked /home
+    if (!isObj(a) || typeof a.bars !== "number" || typeof a.last !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(a.last) || !isFinite(dayMs(a.last)) ||
+      typeof a.expiresAt !== "number") return null;
     var t = nowOf(now);
     if (t >= a.expiresAt) return null;
     var day = a.bars, d = a.last, step = a.cal === "7d" ? function (x) { return isoDay(dayMs(x) + DAY_MS); } : nextWeekday;

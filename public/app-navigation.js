@@ -579,11 +579,11 @@
   //    their alerts (cal "7d": calendar days, no grade) are counted here like a stock's.
   const SDT_SCRIPTS = [
     ["AITechnicalIndicators", "/technical-indicators.js?v=20260617-action-priority"],
-    ["SystemTrading", "/system-trading-engine.js?v=20261219-r11-sdt-7"],
-    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20261219-r11-sdt-7"],
+    ["SystemTrading", "/system-trading-engine.js?v=20261223-r12-sdt-7"],
+    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20261223-r12-sdt-7"],
     ["ForeignSleeve", "/foreign-sleeve.js?v=20261109-fs-4"],
-    ["SystemTradingPM", "/system-trading-pm.js?v=20261219-r11-sdt-7"],
-    ["SystemTradingStore", "/system-trading-store.js?v=20261219-r11-sdt-7"]
+    ["SystemTradingPM", "/system-trading-pm.js?v=20261223-r12-sdt-7"],
+    ["SystemTradingStore", "/system-trading-store.js?v=20261223-r12-sdt-7"]
   ];
   //  · 2026-12-18 · บันทึกว่าไม่ทำ: a signal the user chose not to act on (sdtSkips_v1 — the same stock · kind · run as
   //    the alert) is not counted. The alert itself is kept as found. The same run = the same first day, or a first day no
@@ -604,8 +604,9 @@
     // a coin's alert (cal "7d") is never set aside: there is no บันทึกว่าไม่ทำ for a coin
     const covers = (s, a) => a.cal !== "7d" && s.ticker === a.ticker && s.kind === a.kind &&
       (s.since === a.since || (ymd(s.date) && ymd(a.last) && ymd(a.since) && a.last >= s.date && a.since <= s.date));
+    // an alert whose `last` is not a date is not an alert (2026-12-23 — the same rule as the store's isAlert)
     return items.filter((a) => !!a && typeof a === "object" && SDT_ALERT_KINDS.indexOf(a.kind) >= 0 && typeof a.expiresAt === "number" && a.expiresAt > now &&
-      !skips.some((s) => covers(s, a)));
+      ymd(a.last) && !skips.some((s) => covers(s, a)));
   }
   let sdtBadgeTimer = null;
   function renderSdtBadge() {

@@ -2365,6 +2365,10 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
       !/system-trading-port|system-daily-trading-vs/.test(sdtList ? sdtList[1] : ""), [iTT, iPort, iVs, iP]);
   t("…the page's six files moved on from 20261218-r10-sdt-7 together (the page script changed) — no html still loads an r10 copy",
     tags[0] !== "20261218-r10-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r10-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r10-sdt-7") >= 0; })]);
+  // 2026-12-23: the store (coins asked again after 30 minutes · an older answer never replaces a newer part · junk alerts
+  // left out) + the crypto module (the expected close judged at when this computer asked) + the engine (alertDayOf) changed
+  t("…and on from 20261219-r11-sdt-7 together (2026-12-23 · r12) — no html still loads an r11 copy",
+    tags[0] === "20261223-r12-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r11-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r11-sdt-7") >= 0; })]);
 
   var nav = read("app-navigation.js");
   // the user, 2026-12-16 (round five): "ย้าย menu System Daily Trading ไปอยู่ใต้ AI Portfolio Manager"
@@ -2377,8 +2381,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("vercel.json: /system-daily-trading → /system-daily-trading.html, before the SPA catch-all (which stays last)",
     (vj.rewrites || []).some(function (r) { return r.source === "/system-daily-trading" && r.destination === "/system-daily-trading.html"; }) && rw.indexOf("/system-daily-trading") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-4));
   var htmls = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); });
-  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45|20261218-nav-46)"/.test(read(f)); });
-  t("every page loads the new menu (no nav-39 … nav-46 left · 2026-12-19 nav-47: the background scan loads the r11 copies)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261219-nav-47") >= 0; }), old);
+  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45|20261218-nav-46|20261219-nav-47)"/.test(read(f)); });
+  t("every page loads the new menu (no nav-39 … nav-47 left · 2026-12-23 nav-48: the background scan loads the r12 copies)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261223-nav-48") >= 0; }), old);
   var css = read("system-daily-trading.css");
   // is there a rule that names exactly this selector (alone or in a list) and whose declarations match?
   function ruleWith(sheet, sel, re) {

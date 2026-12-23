@@ -88,6 +88,14 @@ var A = load({ alerts: { v: 1, items: [
 ], from: D("2026-12-16T00:12:00Z") } });
 t("home-sdt-card.js loads: window.HomeSdtCard", !!A.C && typeof A.C.html === "function" && typeof A.C.render === "function");
 if (!A.C) { console.log((pass + fail) + " checks · " + pass + " passed · " + fail + " failed"); process.exit(1); }
+// 2026-12-23 (review bug 4): an alert whose last is not a date threw in alertDayOf inside the first draw — the card stayed
+// blank and its listeners were never added (a later clean write could not bring it back)
+var J4 = (function () { try { return load({ alerts: { v: 1, items: [
+  alert({ ticker: "BTC-USD", kind: "SELL", label: "BTC", since: "2026-12-14", last: "22/12/2026", bars: 1, cal: "7d" }),
+  alert({ ticker: "AMZN", kind: "SELL", grade: "B", since: "2026-12-14", last: "2026-12-14", bars: 1 })
+], from: D("2026-12-16T00:12:00Z") } }); } catch (e) { return { threw: String(e && e.message || e) }; } })();
+t("a junk alert (last \"22/12/2026\") in storage → /home still draws: the good alert listed, the junk one not · its listeners added",
+  !J4.threw && /AMZN/.test(J4.card()) && !/BTC/.test(J4.card()) && !!(J4.winL["sdt-alerts-changed"] || []).length, J4.threw || J4.card().slice(0, 300));
 var h = A.card();
 t("on load the card is the first child of #mcRoot (id hsRoot)", A.mc.firstChild && A.mc.firstChild.id === "hsRoot", A.mc.children.map(function (c) { return c.id; }));
 function pos(s, needle) { return s.indexOf(needle); }

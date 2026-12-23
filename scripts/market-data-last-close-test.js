@@ -319,10 +319,100 @@ console.log("== through the fetcher and into the cache merge ==");
   var old = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23");
   t("an empty day more than 3 days before the quote (16 Dec, quote 23 Dec) → not rebuilt, no hourly request (stays held back)",
     httpCalls.length === 1 && JSON.stringify(old.heldBack) === JSON.stringify(["2026-12-16"]) && !dayOf(old.bars, "2026-12-16"), { calls: httpCalls, heldBack: old.heldBack });
+  t("…and an answer whose rows stop at 17 Dec does not get 20–22 Dec made from hours (that would leave an 18–19 Dec gap) · nothing after 17 Dec",
+    dates(old.bars).every(function (d) { return d <= "2026-12-17"; }) && old.rebuild == null, { dates: dates(old.bars), rebuild: old.rebuild });
+  httpCalls = [];
+  httpAnswer = byInterval(btcDaily({ ts: ["2026-12-17T00:00:00Z", "2026-12-18T00:00:00Z", "2026-12-19T00:00:00Z"],
+    q: { open: [1, 2, 3], high: [1, 2, 3], low: [1, 2, 3], close: [1, 2, 3], volume: [1, 1, 1] } }), (function () {
+    var h = { chart: { result: [{ meta: { gmtoffset: 0 }, timestamp: [], indicators: { quote: [{ open: [], high: [], low: [], close: [], volume: [] }] } }] } };
+    var r = h.chart.result[0], q = r.indicators.quote[0];
+    for (var i = 0; i < 72; i++) { r.timestamp.push(T("2026-12-20T00:00:00Z") + i * 3600); q.open.push(100 + i); q.high.push(101 + i); q.low.push(99 + i); q.close.push(101 + i); q.volume.push(1); }
+    return h;
+  })());
+  var gapless = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23");
+  t("rows stop at 19 Dec (quote 23 Dec) → 20, 21, 22 Dec made from one hourly request — no gap (closes 124 · 148 · 172)",
+    JSON.stringify(dates(gapless.bars)) === JSON.stringify(["2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21", "2026-12-22"]) &&
+    httpCalls.length === 2 && (dayOf(gapless.bars, "2026-12-20") || {}).close === 124 && (dayOf(gapless.bars, "2026-12-22") || {}).close === 172,
+    { dates: dates(gapless.bars), calls: httpCalls.length, rebuild: gapless.rebuild });
   httpCalls = [];
   httpAnswer = byInterval({ chart: { result: [chart()] } }, btcHours());
-  await I.fetchYahooBars("META", "2026-12-01", "2026-12-16");
+  var meta1 = await I.fetchYahooBars("META", "2026-12-01", "2026-12-16");
   t("a stock never asks for hours (one request, as before)", httpCalls.length === 1, httpCalls);
+  t("…and carries no rebuild note", meta1.rebuild == null, meta1.rebuild);
+
+  console.log("== prod 2026-12-23: the same fix did nothing on the server — an empty day that is not even a row ==");
+  // the 22 Dec row left out of the answer altogether (20, 21, 23 Dec): it is not "held back" (no row), so nothing tried it
+  var noRow = function () { return btcDaily({ ts: ["2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z", "2026-12-23T00:00:00Z"],
+    q: { open: [47046.84, 46406.33, 47973.51], high: [47361.46, 46439.32, 47973.51], low: [45711.89, 44472.09, 47324.54], close: [46406.33, 44984.32, 47294.15], volume: [10, 11, 1] } }); };
+  httpCalls = [];
+  httpAnswer = byInterval(noRow(), btcHours());
+  var nr = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23");
+  t("22 Dec missing from the answer altogether (20, 21, 23 Dec) → rebuilt from its hours too (close 47,927.56) · nothing held back",
+    (dayOf(nr.bars, "2026-12-22") || {}).close === 47927.56 && nr.heldBack.length === 0 && httpCalls.length === 2, { dates: dates(nr.bars), heldBack: nr.heldBack, calls: httpCalls.length });
+  httpCalls = [];
+  httpAnswer = byInterval(noRow(), new Error("Yahoo request failed (429)"));
+  var nrFail = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23");
+  t("…its hours cannot be had → held back (so the cache's mid-day copy cannot fill it) · no bar made up",
+    !dayOf(nrFail.bars, "2026-12-22") && JSON.stringify(nrFail.heldBack) === JSON.stringify(["2026-12-22"]), { dates: dates(nrFail.bars), heldBack: nrFail.heldBack });
+  t("…and the answer says why: rebuild { tried [22 Dec], made [], missing [22 Dec], why mentions the 429 }",
+    !!nrFail.rebuild && JSON.stringify(nrFail.rebuild.tried) === JSON.stringify(["2026-12-22"]) && nrFail.rebuild.made.length === 0 &&
+    JSON.stringify(nrFail.rebuild.missing) === JSON.stringify(["2026-12-22"]) && /429/.test(String(nrFail.rebuild.why)), nrFail.rebuild);
+  t("the rebuilt answer says so: rebuild { tried [22 Dec], made [22 Dec], missing [], why null }",
+    !!nr.rebuild && JSON.stringify(nr.rebuild.made) === JSON.stringify(["2026-12-22"]) && nr.rebuild.missing.length === 0 && nr.rebuild.why === null, nr.rebuild);
+  httpCalls = [];
+  httpAnswer = byInterval(btcDaily(), btcHours(function (q) { q.close[23] = null; }));
+  var inc = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23");
+  t("hours that don't make a whole day → the why names the day and what was missing (e.g. no 23:00 hour)",
+    !!inc.rebuild && JSON.stringify(inc.rebuild.missing) === JSON.stringify(["2026-12-22"]) && /2026-12-22/.test(String(inc.rebuild.why)) && /23:00/.test(String(inc.rebuild.why)), inc.rebuild);
+  httpCalls = [];
+  httpAnswer = byInterval(btcDaily({ ts: ["2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z", "2026-12-23T00:00:00Z"],
+    q: { open: [47046.84, 46406.33, 47973.51], high: [47361.46, 46439.32, 47973.51], low: [45711.89, 44472.09, 47324.54], close: [46406.33, 44984.32, 47294.15], volume: [10, 11, 1] } }), btcHours());
+  // a quiet market (only the hole) stays a single hourly request — the rebuilt day is the only thing asked
+  await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23");
+  t("…the hourly request asks just the missing day (period1 22 Dec 00:00 · period2 23 Dec 00:00)",
+    httpCalls.length === 2 && new RegExp("period1=" + T("2026-12-22T00:00:00Z") + "(&|$)").test(httpCalls[1]) && new RegExp("period2=" + T("2026-12-23T00:00:00Z") + "(&|$)").test(httpCalls[1]), httpCalls);
+  httpCalls = [];
+  httpAnswer = byInterval(btcDaily({ ts: ["2026-12-18T00:00:00Z", "2026-12-19T00:00:00Z", "2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z"],
+    q: { open: [1, 2, 3, 4], high: [1, 2, 3, 4], low: [1, 2, 3, 4], close: [1, 2, 3, 4], volume: [1, 1, 1, 1] } }), btcHours());
+  var ended = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-21");
+  t("days after the answer's last bar are not holes (an answer asked to end 21 Dec: no hourly request, nothing held back, no note)",
+    httpCalls.length === 1 && ended.heldBack.length === 0 && ended.rebuild == null, { calls: httpCalls.length, heldBack: ended.heldBack, rebuild: ended.rebuild });
+  // …but a finished day after the last row that the asked range does cover is missing all the same: /api/ohlc always asks up
+  // to today, and Yahoo may leave 22 Dec out before it has started a 23 Dec row (rows end 21 Dec · quote 23 Dec 00:39)
+  var tailRows = function () { return btcDaily({ ts: ["2026-12-19T00:00:00Z", "2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z"],
+    q: { open: [46900, 47046.84, 46406.33], high: [47100, 47361.46, 46439.32], low: [46500, 45711.89, 44472.09], close: [47046.84, 46406.33, 44984.32], volume: [9, 10, 11] } }); };
+  httpCalls = [];
+  httpAnswer = byInterval(tailRows(), btcHours());
+  var tail = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23");
+  t("22 Dec left out with no 23 Dec row yet (asked up to 23 Dec) → rebuilt from its hours (close 47,927.56) · nothing held back · rows end 22 Dec",
+    (dayOf(tail.bars, "2026-12-22") || {}).close === 47927.56 && tail.heldBack.length === 0 && httpCalls.length === 2 && last(tail.bars).date === "2026-12-22",
+    { dates: dates(tail.bars), heldBack: tail.heldBack, calls: httpCalls.length, rebuild: tail.rebuild });
+  httpCalls = [];
+  httpAnswer = byInterval(tailRows(), new Error("Yahoo request failed (429)"));
+  var tailFail = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23");
+  t("…its hours cannot be had → held back + the note says missing [22 Dec] (so /api/ohlc caches it only briefly)",
+    !dayOf(tailFail.bars, "2026-12-22") && JSON.stringify(tailFail.heldBack) === JSON.stringify(["2026-12-22"]) &&
+    !!tailFail.rebuild && JSON.stringify(tailFail.rebuild.missing) === JSON.stringify(["2026-12-22"]), { heldBack: tailFail.heldBack, rebuild: tailFail.rebuild });
+  // hourly bars stamped a little off the hour still make the day (first inside the 00:00 hour, last inside the 23:00 hour)
+  httpCalls = [];
+  httpAnswer = byInterval(btcDaily(), (function () { var h = btcHours(); var r = h.chart.result[0]; r.timestamp = r.timestamp.map(function (x) { return x + 60; }); return h; })());
+  var off = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23");
+  t("hourly bars stamped 1 minute past the hour → 22 Dec still rebuilt (close 47,927.56)", (dayOf(off.bars, "2026-12-22") || {}).close === 47927.56, { d22: dayOf(off.bars, "2026-12-22"), rebuild: off.rebuild });
+  // an answer without the trading period still says what it is: instrumentType CRYPTOCURRENCY (Yahoo, BTC-USD / ETH-USD)
+  var noPeriod = btcDaily();
+  delete noPeriod.chart.result[0].meta.currentTradingPeriod;
+  noPeriod.chart.result[0].meta.instrumentType = "CRYPTOCURRENCY";
+  httpCalls = [];
+  httpAnswer = byInterval(noPeriod, btcHours());
+  var np = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23");
+  t("no trading period in the answer but instrumentType CRYPTOCURRENCY → still a 24-hour market: 22 Dec rebuilt", (dayOf(np.bars, "2026-12-22") || {}).close === 47927.56, { dates: dates(np.bars), rebuild: np.rebuild });
+  var eqNoPeriod = btcDaily();
+  delete eqNoPeriod.chart.result[0].meta.currentTradingPeriod;
+  eqNoPeriod.chart.result[0].meta.instrumentType = "EQUITY";
+  httpCalls = [];
+  httpAnswer = byInterval(eqNoPeriod, btcHours());
+  var eq = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23");
+  t("…instrumentType EQUITY with no period → not a 24-hour market (no hourly request, no rebuild)", httpCalls.length === 1 && !dayOf(eq.bars, "2026-12-22") && eq.rebuild == null, { calls: httpCalls.length, rebuild: eq.rebuild });
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(function (e) { console.log("  FAIL  test threw — " + (e && e.stack || e)); process.exit(1); });

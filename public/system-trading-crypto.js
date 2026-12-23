@@ -49,10 +49,11 @@
   function isoDay(ms) { return new Date(ms).toISOString().slice(0, 10); }
   function isCrypto(v) { return typeof v === "string" && ALIASES.indexOf(v.replace(/^\s+|\s+$/g, "").toUpperCase()) >= 0; }
 
-  // one coin's closes ([[date, close]] oldest first, final bars only) → its row
-  function rowOf(coin, series, at) {
+  // one coin's closes ([[date, close]] oldest first, final bars only) → its row · `expectedAt` (ms): the moment the
+  // close that should be there is judged at — when this computer asked, never before the fetch
+  function rowOf(coin, series, expectedAt) {
     var r = { ticker: coin.ticker, label: coin.label, date: null, close: null, bars: series.length, ema12: null, ema26: null, sma200: null, roc63: null, vsSma200Pct: null,
-      conds: { ema: null, sma: null, roc: null }, zone: null, since: null, runBars: null, day: null, expected: isoDay(Math.floor(at / DAY_MS) * DAY_MS - DAY_MS), stale: false, note: null };
+      conds: { ema: null, sma: null, roc: null }, zone: null, since: null, runBars: null, day: null, expected: isoDay(Math.floor(expectedAt / DAY_MS) * DAY_MS - DAY_MS), stale: false, note: null };
     if (!series.length) { r.note = "no-data"; return r; }
     var T = indicators(), closes = series.map(function (p) { return p[1]; }), n = closes.length;
     var e12 = T.calculateEMA(closes, 12), e26 = T.calculateEMA(closes, 26), s200 = T.calculateSMA(closes, 200);
@@ -81,15 +82,18 @@
     return r;
   }
 
-  // { series: { "BTC-USD": bars, "ETH-USD": bars }, ats?: { ticker: ms the server fetched it }, now? } →
-  // { asOf, rows: [BTC row, ETH row] } · each bar counts once it is final at its own fetch time (else `now`)
+  // { series: { "BTC-USD": bars, "ETH-USD": bars }, ats?: { ticker: ms the server fetched it }, asked?: { ticker: ms this
+  // computer asked for it }, now? } → { asOf, rows: [BTC row, ETH row] } · each bar counts once it is final at its own
+  // fetch time (else `now`) · the close that should be there ("ยังไม่มีราคาปิด X") is judged at when it was asked, if
+  // later (2026-12-23, review bug 2: a copy the server made 23:55 and handed out 00:05 showed no flag at all)
   function scan(input) {
     input = isObj(input) ? input : {};
-    var series = isObj(input.series) ? input.series : {}, ats = isObj(input.ats) ? input.ats : {};
+    var series = isObj(input.series) ? input.series : {}, ats = isObj(input.ats) ? input.ats : {}, asked = isObj(input.asked) ? input.asked : {};
     var now = time(input.now) != null ? input.now : Date.now(), E = engine(), asOf = null;
     var rows = COINS.map(function (coin) {
       var at = time(ats[coin.ticker]) != null ? ats[coin.ticker] : now;
-      var row = rowOf(coin, E.cleanSeries(series[coin.ticker], at), at);
+      var ask = time(asked[coin.ticker]);
+      var row = rowOf(coin, E.cleanSeries(series[coin.ticker], at), ask != null && ask > at ? ask : at);
       if (row.date && (asOf == null || row.date > asOf)) asOf = row.date;
       return row;
     });
