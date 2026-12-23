@@ -1,7 +1,7 @@
 /* /model7c — the public Model 7C signals page for phones (model7c.js · 2026-12-21)
    Built for a 390px screen first, dark only. The kinds take System Daily Trading's colours: ซื้อ green · เติมกลับ blue
-   with a green ring · ลด 50% orange · ขาย red. The three lights (the user's): day 1 green · day 2 orange · day 3 yellow —
-   only that day's is lit, the other two stay dim. */
+   with a green ring · ลด 50% orange · ขาย red. The three lights (the user's, 2026-12-23): the kind's own colour, deep on
+   day 1 → lightest on day 3 — only that day's is lit, the other two stay dim. The track record box sits under the signals. */
 html, body { margin: 0; min-height: 100%; }
 .m7-body { background: radial-gradient(120% 80% at 50% 0%, #17203d 0%, #0b1020 60%, #070a14 100%) fixed; color: #f5f5fa;
   font-family: "Inter", "Noto Sans Thai", system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-text-size-adjust: 100%; }
@@ -35,17 +35,30 @@ html, body { margin: 0; min-height: 100%; }
 .m7-tk { min-width: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .m7-what { margin: 8px 0 0; font-size: 16.5px; font-weight: 700; line-height: 1.4; }
 .m7-meta { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: #c3c8d8; font-variant-numeric: tabular-nums; }
+.m7-gsub { margin: -6px 0 0; font-size: 12.5px; color: #8a93ad; }
+.m7-roc { display: inline-flex; align-items: center; margin-left: 6px; padding: 1px 8px; border-radius: 999px; font-size: 13px; font-weight: 800;
+  background: rgba(255, 255, 255, 0.1); white-space: nowrap; }
+.m7-roc.m7-up { color: #6ee7b7; }
+.m7-roc.m7-down { color: #ff8fa3; }
 
-/* the three lights */
+/* the three lights: the kind's own colour, deep (day 1) → light (day 3) — the legend's .m7-lg / .m7-lo / .m7-lr alike */
 .m7-lights { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: 0 0 auto; }
 .m7-key { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .m7-key .m7-l { width: 10px; height: 10px; box-shadow: none; }
-.m7-l { display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--m7-lc); opacity: 0.22; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35); }
-.m7-l1 { --m7-lc: #34d399; }
-.m7-l2 { --m7-lc: #fb923c; }
-.m7-l3 { --m7-lc: #facc15; }
+.m7-l { display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--m7-lc, #a8b3c7); opacity: 0.28; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35); }
+.m7-k-buy .m7-l1, .m7-lg .m7-l1 { --m7-lc: #16a34a; }
+.m7-k-buy .m7-l2, .m7-lg .m7-l2 { --m7-lc: #4ade80; }
+.m7-k-buy .m7-l3, .m7-lg .m7-l3 { --m7-lc: #bbf7d0; }
+.m7-k-reduce .m7-l1, .m7-lo .m7-l1 { --m7-lc: #ea580c; }
+.m7-k-reduce .m7-l2, .m7-lo .m7-l2 { --m7-lc: #fb923c; }
+.m7-k-reduce .m7-l3, .m7-lo .m7-l3 { --m7-lc: #fed7aa; }
+.m7-k-sell .m7-l1, .m7-lr .m7-l1 { --m7-lc: #dc2626; }
+.m7-k-sell .m7-l2, .m7-lr .m7-l2 { --m7-lc: #f87171; }
+.m7-k-sell .m7-l3, .m7-lr .m7-l3 { --m7-lc: #fecaca; }
 .m7-l.m7-on { opacity: 1; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 0 12px 2px var(--m7-lc); }
-.m7-key .m7-l.m7-on { box-shadow: none; }
+.m7-legend-h { flex-basis: 100%; }
+.m7-legend .m7-lights { margin-left: 0; gap: 3px; }
+.m7-legend .m7-l { opacity: 1; }
 
 .m7-quiet { padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); font-size: 14px; color: #c3c8d8; }
 .m7-quiet summary, .m7-foot summary { cursor: pointer; font-weight: 700; color: #f5f5fa; min-height: 32px; display: flex; align-items: center; }
@@ -53,7 +66,39 @@ html, body { margin: 0; min-height: 100%; }
 
 .m7-retry { align-self: flex-start; min-height: 44px; padding: 0 18px; border: 0; border-radius: 12px; font: inherit; font-size: 15px; font-weight: 800;
   color: #14182b; background: #f5f5fa; cursor: pointer; }
-.m7-retry:focus-visible, .m7-quiet summary:focus-visible, .m7-foot summary:focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
+.m7-retry:focus-visible, .m7-quiet summary:focus-visible, .m7-foot summary:focus-visible, .m7-trk-btn:focus-visible, .m7-chips button:focus-visible {
+  outline: 2px solid #8ab4ff; outline-offset: 2px; }
+
+/* the track record: a button under the signals opens the box */
+.m7-trk-btn { min-height: 48px; padding: 0 18px; border: 0; border-radius: 14px; font: inherit; font-size: 16px; font-weight: 800; color: #0b1020;
+  background: linear-gradient(180deg, #e0e7ff, #a5b4fc); cursor: pointer; }
+.m7-trk { display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 12px; border-radius: 18px; background: rgba(255, 255, 255, 0.07); }
+.m7-trk[hidden] { display: none; }
+.m7-trk-h { margin: 0; font-size: 17px; font-weight: 800; }
+.m7-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.m7-chips button { min-height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.22); background: transparent; color: #f5f5fa;
+  font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.m7-chips button[aria-pressed="true"] { background: #f5f5fa; color: #0b1020; border-color: #f5f5fa; }
+.m7-big { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.m7-big > div { min-width: 0; padding: 10px 12px; border-radius: 14px; background: rgba(0, 0, 0, 0.25); }
+.m7-big .m7-big-sys { grid-column: 1 / -1; }
+.m7-big small { display: block; font-size: 12.5px; color: #c3c8d8; }
+.m7-big b { display: block; font-size: 22px; font-weight: 900; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.m7-big .m7-big-sys b { font-size: 32px; }
+.m7-big .m7-na { font-size: 15px; font-weight: 700; color: #8a93ad; padding-top: 6px; }
+.m7-pos { color: #6ee7b7; }
+.m7-neg { color: #ff8fa3; }
+.m7-flat { color: #f5f5fa; }
+.m7-chart { width: 100%; height: auto; display: block; }
+.m7-keyrow { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: #c3c8d8; }
+.m7-keyrow i { display: inline-block; width: 18px; height: 3px; margin-right: 5px; vertical-align: middle; border-radius: 2px; }
+.m7-key-sys { background: #a5b4fc; }
+.m7-key-hold { background: repeating-linear-gradient(90deg, #8a93ad 0 5px, transparent 5px 9px); }
+.m7-key-q { background: repeating-linear-gradient(90deg, #fbbf24 0 2px, transparent 2px 5px); }
+.m7-facts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; color: #c3c8d8; font-variant-numeric: tabular-nums; }
+.m7-facts b { color: #f5f5fa; }
+.m7-how { margin: 0; font-size: 12.5px; line-height: 1.6; color: #8a93ad; }
+.m7-empty { margin: 0; padding: 18px 12px; border-radius: 12px; background: rgba(0, 0, 0, 0.25); font-size: 14px; color: #c3c8d8; text-align: center; }
 
 .m7-foot { margin-top: 8px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.12); font-size: 13.5px; line-height: 1.6; color: #c3c8d8; }
 .m7-foot p { margin: 6px 0 0; }

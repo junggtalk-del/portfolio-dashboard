@@ -7,11 +7,14 @@
   // Anyone can open it: no password, no Privacy Lock, no menu. One GET /api/ohlc?mode=7c — the server works the signals
   // out (lib/public-7c-signals.js) and the CDN keeps the answer 15 minutes, so everyone sees the same thing.
   // The page reads as if the visitor followed the system all along: ลด 50% / ขาย = the system holds that stock.
-  // Each signal has three lights — day 1 green · day 2 orange · day 3 yellow — only that day's is lit (the user's call).
+  // Each signal has three lights, only that day's lit — 2026-12-23 (the user): the kind's own colour, deep on day 1 →
+  // lightest on day 3 (ซื้อ / เติมกลับ green · ลด 50% orange · ขาย red). Each card shows ROC 63; the server orders each
+  // group by it. A button opens the track record the server worked out (equal money in each stock, next close, 0.3% a
+  // trade) against the same stocks held still and QQQ bought and held — spec 2026-12-23-model7c-roc-lights-track-design.md.
   // Never money: no ฿, no weights, no grades. ES5 only.
   // ============================================================
 
-  var VERSION = "m7-1";
+  var VERSION = "m7-2";
   var URL = "/api/ohlc?mode=7c";
   var STALE_MS = 30 * 60 * 1000;   // a tab left open: read again when it comes back after 30 minutes
   var MO = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
@@ -21,7 +24,13 @@
     REDUCE: { group: "reduce", chip: "ลด 50%", what: "ระบบถืออยู่ → ขายครึ่งหนึ่ง" },
     SELL: { group: "sell", chip: "ขาย", what: "ระบบถืออยู่ → ขายทั้งหมด" }
   };
-  var GROUPS = [{ key: "buy", title: "ซื้อ" }, { key: "reduce", title: "ลด 50%" }, { key: "sell", title: "ขาย" }];
+  var GROUPS = [{ key: "buy", title: "ซื้อ", sub: "เรียงตาม ROC63 มาก → น้อย (แรงส่งดีสุดก่อน)" },
+    { key: "reduce", title: "ลด 50%", sub: "เรียงตาม ROC63 น้อย → มาก (อ่อนแรงสุดก่อน)" },
+    { key: "sell", title: "ขาย", sub: "เรียงตาม ROC63 น้อย → มาก (อ่อนแรงสุดก่อน)" }];
+  var PERIODS = { "1m": "1 เดือน", "3m": "3 เดือน", "6m": "6 เดือน", "1y": "1 ปี", live: "ตั้งแต่" };
+  var DEFAULT_PERIOD = "1y";
+  // the track record box: open or not, and which period — kept across a redraw (a click or a fresh read)
+  var view = { open: false, key: DEFAULT_PERIOD };
 
   function isObj(v) { return !!v && typeof v === "object"; }
   function list(v) { return Array.isArray(v) ? v : []; }
@@ -41,6 +50,14 @@
     return "$" + i + "." + s[1];
   }
   function tickers(v) { return list(v).filter(function (x) { return typeof x === "string" && x; }); }
+  function num(v) { return typeof v === "number" && isFinite(v); }
+  // a number in % → "+12.3%" / "−3.2%" (a real minus sign) / "0.0%"
+  function signed(v) {
+    var s = Math.abs(v).toFixed(1);
+    return (s === "0.0" ? "" : v > 0 ? "+" : "−") + s + "%";
+  }
+  function ratioPct(v) { return signed(v * 100); }
+  function thDateY(d) { return isDay(d) ? thDate(d) + " " + (Number(d.slice(0, 4)) + 543) : ""; }
 
   function lightsHtml(day) {
     var out = '<span class="m7-lights" role="img" aria-label="วันที่ ' + day + ' จาก 3">';
@@ -49,16 +66,100 @@
   }
   function signalHtml(s) {
     var k = KIND[s.kind], px = usd(s.close);
+    var roc = num(s.roc) ? '<span class="m7-roc ' + (s.roc >= 0 ? "m7-up" : "m7-down") + '">ROC63 ' + signed(s.roc) + "</span>" : "";
     return '<article class="m7-sig m7-k-' + k.group + (s.kind === "TOPUP" ? " m7-k-topup" : "") + '">' +
       '<div class="m7-sig-top"><span class="m7-chip">' + k.chip + '</span><span class="m7-tk">' + esc(s.ticker) + "</span>" + lightsHtml(s.day) + "</div>" +
       '<p class="m7-what">' + k.what + "</p>" +
-      '<p class="m7-meta">' + (px ? "ราคาปิด " + px + " · " : "") + "สัญญาณวันที่ " + thDate(s.date) + "</p></article>";
+      '<p class="m7-meta">' + (px ? "ราคาปิด " + px + " · " : "") + "สัญญาณวันที่ " + thDate(s.date) + roc + "</p></article>";
+  }
+
+  // ---- the track record (the server's answer.track)
+  // only well-formed periods are drawn: a known key, dates, finite numbers, a curve of [date, sys, hold, qqq | null]
+  function periodsOf(track) {
+    if (!isObj(track)) return [];
+    return list(track.periods).filter(function (p) {
+      if (!isObj(p) || !PERIODS.hasOwnProperty(p.key) || !isDay(p.from) || !isDay(p.to)) return false;
+      if (!num(p.sys) || !num(p.hold) || !num(p.ddSys) || !num(p.ddHold) || !num(p.trades) || !num(p.n)) return false;
+      if (!(p.qqq === null || num(p.qqq)) || !(p.ddQqq === null || num(p.ddQqq))) return false;
+      var c = list(p.curve);
+      return c.length >= 1 && c.every(function (x) { return Array.isArray(x) && isDay(x[0]) && num(x[1]) && num(x[2]) && (x[3] === null || num(x[3])); });
+    });
+  }
+  function pickPeriod(ps, key) {
+    var i, fallback = null;
+    for (i = 0; i < ps.length; i++) { if (ps[i].key === key) return ps[i]; if (ps[i].key === DEFAULT_PERIOD) fallback = ps[i]; }
+    return fallback || ps[0];
+  }
+  function chipLabel(p) { return p.key === "live" ? "ตั้งแต่ " + thDate(p.from) : PERIODS[p.key]; }
+  function cls(v) { return v > 0.0005 ? "m7-pos" : v < -0.0005 ? "m7-neg" : "m7-flat"; }
+  // the chart's end labels carry the short Buddhist year once the two ends are in different years
+  function axisDate(d, first, last) { return first.slice(0, 4) !== last.slice(0, 4) ? thDate(d) + " " + String(Number(d.slice(0, 4)) + 543).slice(2) : thDate(d); }
+  function chartHtml(curve, withQ) {
+    var W = 360, H = 170, L = 44, R = 8, T = 10, B = 22, ys = [0], i;
+    for (i = 0; i < curve.length; i++) { ys.push(curve[i][1] - 1, curve[i][2] - 1); if (withQ) ys.push(curve[i][3] - 1); }
+    var top = Math.max.apply(null, ys), low = Math.min.apply(null, ys), pad = (top - low) * 0.08 || 0.01;
+    var lo = low - pad, hi = top + pad;
+    function x(k) { return L + (W - L - R) * (curve.length > 1 ? k / (curve.length - 1) : 0); }
+    function y(v) { return T + (H - T - B) * (1 - (v - lo) / (hi - lo)); }
+    function line(ix, color, dash) {
+      var pts = [];
+      for (var k = 0; k < curve.length; k++) pts.push(x(k).toFixed(1) + "," + y(curve[k][ix] - 1).toFixed(1));
+      return '<polyline fill="none" stroke="' + color + '" stroke-width="2.2" stroke-linejoin="round"' + (dash ? ' stroke-dasharray="' + dash + '"' : "") + ' points="' + pts.join(" ") + '"/>';
+    }
+    var a = curve[0][0], z = curve[curve.length - 1][0];
+    // the top / bottom label: the highest / lowest point any line reached (not the padded edge — there are no gridlines, a visitor reads
+    // it as the high / low), level with that point, as a whole percent (one decimal did not fit at 390px); none when its text would
+    // touch the 0% label's (compared where the text sits — baselines 13 apart for 11-unit type)
+    function edge(v) {
+      var n = Math.round(v * 100), at = y(v) + 4;
+      if (n === 0 || Math.abs(at - (y(0) + 4)) < 13) return "";
+      return '<text x="' + (L - 6) + '" y="' + at.toFixed(1) + '" fill="#8a93ad" font-size="11" text-anchor="end">' + (n > 0 ? "+" : "−") + Math.abs(n) + "%</text>";
+    }
+    return '<svg class="m7-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="กราฟผลตอบแทน ทำตามระบบ เทียบถือเฉย ๆ' + (withQ ? " และ QQQ" : "") + '">' +
+      '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(0).toFixed(1) + '" y2="' + y(0).toFixed(1) + '" stroke="rgba(255,255,255,.25)" stroke-width="1"/>' +
+      '<text x="' + (L - 6) + '" y="' + (y(0) + 4).toFixed(1) + '" fill="#8a93ad" font-size="11" text-anchor="end">0%</text>' +
+      edge(top) + edge(low) +
+      '<text x="' + L + '" y="' + (H - 4) + '" fill="#8a93ad" font-size="11">' + axisDate(a, a, z) + "</text>" +
+      '<text x="' + (W - R) + '" y="' + (H - 4) + '" fill="#8a93ad" font-size="11" text-anchor="end">' + axisDate(z, a, z) + "</text>" +
+      line(2, "#8a93ad", "5 4") + (withQ ? line(3, "#fbbf24", "2 3") : "") + line(1, "#a5b4fc", "") + "</svg>";
+  }
+  function trackBody(track, p, ps) {
+    var chips = '<div class="m7-chips" role="group" aria-label="ช่วงเวลา">' + ps.map(function (q) {
+      return '<button type="button" data-m7="p:' + q.key + '" aria-pressed="' + (q.key === p.key) + '">' + chipLabel(q) + "</button>";
+    }).join("") + "</div>";
+    var fee = num(track.fee) ? (track.fee * 100).toFixed(1) : "0.3";
+    var how = '<p class="m7-how">คิดแบบ: แบ่งเงินเท่ากันทุกตัว (ช่วงนี้ ' + p.n + " ตัว) · ซื้อขายที่ราคาปิดวันถัดไปหลังเกิดสัญญาณ · หักค่าธรรมเนียม " + fee +
+      "% ต่อไม้ · เงินที่ว่างไม่มีดอกเบี้ย · วันแรกของช่วงเริ่มจากหุ้นที่ระบบถืออยู่วันนั้น<br>" +
+      "ใช้รายชื่อหุ้นชุดปัจจุบันคิดย้อนหลัง ผลย้อนหลังจึงมักดูดีกว่าที่เกิดขึ้นจริง · ผลในอดีตไม่รับประกันอนาคต</p>";
+    if (p.curve.length < 2) {
+      return chips + '<p class="m7-empty">เริ่มนับจากราคาปิด ' + thDate(p.from) + " — ตัวเลขแรกขึ้นหลังตลาดปิดวันถัดไป แล้วยาวขึ้นเองทุกวัน</p>" + how;
+    }
+    var withQ = p.qqq !== null && p.curve.every(function (c) { return num(c[3]); });
+    var held = num(track.held) && num(track.of) ? " · ตอนนี้ระบบถือ " + track.held + " จาก " + track.of + " ตัว" : "";
+    return chips +
+      '<div class="m7-big"><div class="m7-big-sys"><small>ทำตามระบบ</small><b class="' + cls(p.sys) + '">' + ratioPct(p.sys) + "</b></div>" +
+      '<div><small>ถือเฉย ๆ (หุ้นชุดเดียวกัน)</small><b class="' + cls(p.hold) + '">' + ratioPct(p.hold) + "</b></div>" +
+      '<div><small>QQQ ซื้อแล้วถือ</small>' + (withQ ? '<b class="' + cls(p.qqq) + '">' + ratioPct(p.qqq) + "</b>" : '<b class="m7-flat m7-na">ไม่มีข้อมูล</b>') + "</div></div>" +
+      chartHtml(p.curve, withQ) +
+      '<div class="m7-keyrow"><span><i class="m7-key-sys"></i>ทำตามระบบ</span><span><i class="m7-key-hold"></i>ถือเฉย ๆ</span>' + (withQ ? '<span><i class="m7-key-q"></i>QQQ</span>' : "") + "</div>" +
+      '<ul class="m7-facts"><li>ช่วง ' + thDateY(p.from) + " → " + thDateY(p.to) + "</li>" +
+      "<li>ลดลงหนักสุดระหว่างทาง: ระบบ <b>" + ratioPct(p.ddSys) + "</b> · ถือเฉย ๆ <b>" + ratioPct(p.ddHold) + "</b>" + (withQ && num(p.ddQqq) ? " · QQQ <b>" + ratioPct(p.ddQqq) + "</b>" : "") + "</li>" +
+      "<li>ซื้อขาย <b>" + p.trades + "</b> ไม้" + held + "</li></ul>" + how;
+  }
+  function trackHtml(track, v) {
+    var ps = periodsOf(track);
+    if (!ps.length) return "";
+    var p = pickPeriod(ps, v.key);
+    return '<button type="button" class="m7-trk-btn" data-m7="trk" aria-expanded="' + (v.open ? "true" : "false") + '" aria-controls="m7Trk">' +
+      (v.open ? "ซ่อนผลตอบแทนย้อนหลัง" : "📈 ดูผลตอบแทนย้อนหลังของระบบ") + "</button>" +
+      '<section class="m7-trk" id="m7Trk"' + (v.open ? "" : " hidden") + '><h2 class="m7-trk-h">ผลตอบแทนถ้าเข้า-ออกตามระบบ</h2>' + (v.open ? trackBody(track, p, ps) : "") + "</section>";
   }
   function note(cls, label, names) { return names.length ? '<p class="m7-note ' + cls + '">' + label + ": " + names.map(esc).join(", ") + "</p>" : ""; }
 
-  // the answer of GET /api/ohlc?mode=7c → the page (pure)
-  function html(data) {
+  // the answer of GET /api/ohlc?mode=7c (+ the track box's view { open, key }, default the page's own) → the page (pure)
+  function html(data, v) {
     data = isObj(data) ? data : {};
+    v = isObj(v) ? v : view;
     var sigs = list(data.signals).filter(function (s) {
       return isObj(s) && KIND[s.kind] && typeof s.ticker === "string" && s.ticker && typeof s.day === "number" && s.day >= 1 && s.day <= 3 && isDay(s.date);
     });
@@ -74,10 +175,12 @@
     GROUPS.forEach(function (g) {
       var mine = sigs.filter(function (s) { return KIND[s.kind].group === g.key; });
       if (!mine.length) return;
-      out += '<section class="m7-group m7-g-' + g.key + '"><h2 class="m7-gh">' + g.title + " (" + mine.length + ")</h2>" + mine.map(signalHtml).join("") + "</section>";
+      out += '<section class="m7-group m7-g-' + g.key + '"><h2 class="m7-gh">' + g.title + " (" + mine.length + ')</h2><p class="m7-gsub">' + g.sub + "</p>" +
+        mine.map(signalHtml).join("") + "</section>";
     });
     out += note("m7-note-warn", "ดึงราคาไม่ได้", tickers(data.failed)) + note("m7-note-warn", "ราคาไม่อัปเดต", tickers(data.stale)) +
       note("m7-note-quiet", "ข้อมูลยังไม่ถึง 200 วัน", tickers(data.short));
+    out += trackHtml(data.track, v);
     var quiet = tickers(data.quiet);
     if (quiet.length) {
       out += '<details class="m7-quiet"><summary>อีก ' + quiet.length + " ตัวไม่มีสัญญาณใหม่</summary><p>" + quiet.map(esc).join(" · ") + "</p></details>";
@@ -85,11 +188,12 @@
     return out + footHtml();
   }
   function lightsLegend() {
-    // each light beside its own day, a pair never split across lines
-    return '<span class="m7-key">ไฟบอกวันของสัญญาณ</span>' +
-      '<span class="m7-key"><i class="m7-l m7-l1 m7-on" aria-hidden="true"></i>เขียว = วันแรก</span>' +
-      '<span class="m7-key"><i class="m7-l m7-l2 m7-on" aria-hidden="true"></i>ส้ม = วันที่ 2</span>' +
-      '<span class="m7-key"><i class="m7-l m7-l3 m7-on" aria-hidden="true"></i>เหลือง = วันที่ 3</span>';
+    // each kind's three shades beside its name, a pair never split across lines
+    function shades(cls) { return '<span class="m7-lights ' + cls + '" aria-hidden="true"><i class="m7-l m7-l1"></i><i class="m7-l m7-l2"></i><i class="m7-l m7-l3"></i></span>'; }
+    return '<span class="m7-legend-h">ไฟบอกวันของสัญญาณ: ดวงเข้ม = วันแรก → ดวงอ่อน = วันที่ 3</span>' +
+      '<span class="m7-key">' + shades("m7-lg") + "ซื้อ / เติมกลับ</span>" +
+      '<span class="m7-key">' + shades("m7-lo") + "ลด 50%</span>" +
+      '<span class="m7-key">' + shades("m7-lr") + "ขาย</span>";
   }
   function footHtml() {
     return '<footer class="m7-foot"><details><summary>กติกา Model 7C</summary>' +
@@ -105,7 +209,7 @@
   }
 
   // ---- the page
-  var loadedAt = 0, busy = null;
+  var loadedAt = 0, busy = null, lastData = null;
   function el() { return root.document && root.document.getElementById("m7Root"); }
   function boot() {
     var box = el();
@@ -116,6 +220,7 @@
       return r.json();
     }).then(function (data) {
       if (!isObj(data) || data.ok !== true) throw new Error("bad answer");
+      lastData = data;
       box.innerHTML = html(data);
       loadedAt = Date.now();
     }).then(null, function () {
@@ -123,12 +228,28 @@
     }).then(function () { busy = null; });
     return busy;
   }
+  // the track box's button (data-m7="trk") opens / closes it · a period button (data-m7="p:1y") picks a period the answer
+  // has — the page is drawn again from the answer it already holds, and the pressed button keeps the focus
+  function onTrack(box, t) {
+    var b = t && t.closest ? t.closest("[data-m7]") : t;
+    var v = b && b.getAttribute ? b.getAttribute("data-m7") : null;
+    if (!v || !lastData) return;
+    if (v === "trk") view.open = !view.open;
+    else if (v.indexOf("p:") === 0) {
+      var k = v.slice(2), has = periodsOf(lastData.track).some(function (p) { return p.key === k; });
+      if (!has) return;
+      view.key = k;
+    } else return;
+    box.innerHTML = html(lastData);
+    if (box.querySelector) { var again = box.querySelector('[data-m7="' + v + '"]'); if (again && again.focus) again.focus(); }
+  }
   function wire() {
     var box = el(), d = root.document;
     if (box && box.addEventListener) {
       box.addEventListener("click", function (e) {
         var t = e && e.target;
-        if (t && t.className && String(t.className).indexOf("m7-retry") >= 0) boot();
+        if (t && t.className && String(t.className).indexOf("m7-retry") >= 0) { boot(); return; }
+        onTrack(box, t);
       });
     }
     if (d && d.addEventListener) {

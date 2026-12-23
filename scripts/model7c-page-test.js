@@ -4,7 +4,11 @@
 // What must stay true:
 //   · no password: the page loads no auth / Privacy Lock / app menu script and asks /api/ohlc?mode=7c with no header
 //   · signals grouped ซื้อ (with เติมกลับ) · ลด 50% · ขาย · a ลด 50% / ขาย says the system holds the stock
-//   · three lights per signal — day 1 green · day 2 orange · day 3 yellow — only that day's lit, aria-label วันที่ N จาก 3
+//   · three lights per signal, only that day's lit, aria-label วันที่ N จาก 3 — 2026-12-23 (the user): coloured by the
+//     kind, deep on day 1 → lightest on day 3 (ซื้อ / เติมกลับ green · ลด 50% orange · ขาย red)
+//   · each card shows ROC 63 · the server's order (by ROC) is kept · each group says how it is ordered
+//   · a button opens the track record: periods 1 เดือน … ตั้งแต่ 22 ธ.ค. · ทำตามระบบ / ถือเฉย ๆ / QQQ ซื้อแล้วถือ · three
+//     lines · deepest falls · trades · the caveats · the open box and the chosen period survive a redraw
 //   · a day with no signal says so · stocks with no signal fold away · failed / stale / short are named · never ฿
 "use strict";
 var fs = require("fs"), path = require("path"), vm = require("vm");
@@ -24,6 +28,8 @@ if (!exists("model7c.html") || !exists("model7c.js")) { console.log("\n" + (pass
 var HTML = read("model7c.html");
 t("the page loads model7c.js and model7c.css with a ?v= tag · lang th · phone viewport",
   /<script src="\/model7c\.js\?v=[^"]+"><\/script>/.test(HTML) && /<link rel="stylesheet" href="\/model7c\.css\?v=[^"]+"/.test(HTML) && /<html lang="th">/.test(HTML) && /width=device-width/.test(HTML));
+t("2026-12-23: both carry the new tag 20261223-m7-2 (ROC · lights by kind · track record)",
+  /model7c\.js\?v=20261223-m7-2"/.test(HTML) && /model7c\.css\?v=20261223-m7-2"/.test(HTML), HTML);
 t("no password, lock or menu: no api-auth.js · privacy.js · app-navigation.js · portfolio-core.js", !/api-auth\.js|privacy\.js|app-navigation\.js|portfolio-core\.js/.test(HTML), HTML);
 var VJ = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8"));
 var rw = VJ.rewrites.map(function (r) { return r.source; });
@@ -47,10 +53,19 @@ function load(answer) {
   return { M: cx.Model7c, root: root, doc: doc };
 }
 function ok(body) { return { ok: true, status: 200, json: function () { return Promise.resolve(body); } }; }
-var DATA = { ok: true, v: 1, version: "p7c-1", computedAt: "2026-12-19T03:02:00.000Z", asOf: "2026-12-18", count: 22,
-  signals: [{ ticker: "CRWD", kind: "BUY", date: "2026-12-18", day: 1, close: 412.3 }, { ticker: "AVGO", kind: "TOPUP", date: "2026-12-17", day: 2, close: 1234.5 },
-    { ticker: "LLY", kind: "REDUCE", date: "2026-12-18", day: 1, close: 801 }, { ticker: "AMD", kind: "SELL", date: "2026-12-16", day: 3, close: 98.765 }],
-  quiet: ["AAPL", "META", "MSFT"], stale: ["OLDX"], short: ["NEWX"], failed: ["BADX"] };
+function period(key, from, to, sys, hold, qqq, dd, trades, curve) {
+  return { key: key, from: from, to: to, n: 22, sys: sys, hold: hold, qqq: qqq, ddSys: dd[0], ddHold: dd[1], ddQqq: dd[2], trades: trades, curve: curve };
+}
+var TRACK = { fee: 0.003, live: "2026-12-22", held: 10, of: 22, periods: [
+  period("1m", "2026-11-18", "2026-12-18", 0.044, 0.198, 0.051, [-0.013, -0.065, -0.02], 19, [["2026-11-18", 1, 1, 1], ["2026-12-01", 1.02, 1.1, 1.03], ["2026-12-18", 1.044, 1.198, 1.051]]),
+  period("3m", "2026-09-18", "2026-12-18", -0.082, -0.08, 0.02, [-0.137, -0.246, -0.09], 76, [["2026-09-18", 1, 1, 1], ["2026-11-01", 0.9, 0.85, 0.95], ["2026-12-18", 0.918, 0.92, 1.02]]),
+  period("6m", "2026-06-18", "2026-12-18", -0.098, 0.033, 0.06, [-0.143, -0.237, -0.1], 128, [["2026-06-18", 1, 1, 1], ["2026-12-18", 0.902, 1.033, 1.06]]),
+  period("1y", "2025-12-18", "2026-12-18", 0.128, 0.204, 0.15, [-0.185, -0.305, -0.12], 204, [["2025-12-18", 1, 1, 1], ["2026-06-01", 1.3, 1.4, 1.1], ["2026-12-18", 1.128, 1.204, 1.15]]),
+  period("live", "2026-12-22", "2026-12-22", 0, 0, 0, [0, 0, 0], 0, [["2026-12-22", 1, 1, 1]])] };
+var DATA = { ok: true, v: 1, version: "p7c-2", computedAt: "2026-12-19T03:02:00.000Z", asOf: "2026-12-18", count: 22,
+  signals: [{ ticker: "CRWD", kind: "BUY", date: "2026-12-18", day: 1, close: 412.3, roc: 12.3 }, { ticker: "AVGO", kind: "TOPUP", date: "2026-12-17", day: 2, close: 1234.5, roc: 4.5 },
+    { ticker: "LLY", kind: "REDUCE", date: "2026-12-18", day: 1, close: 801, roc: -3.21 }, { ticker: "AMD", kind: "SELL", date: "2026-12-16", day: 3, close: 98.765, roc: null }],
+  quiet: ["AAPL", "META", "MSFT"], stale: ["OLDX"], short: ["NEWX"], failed: ["BADX"], track: TRACK };
 
 var steps = [];
 steps.push(function () {
@@ -74,7 +89,28 @@ steps.push(function () {
     JSON.stringify(lights.map(litOf)) === JSON.stringify([["1"], ["2"], ["1"], ["3"]]), lights.map(litOf));
   t("…each set says it in words: role img · aria-label วันที่ N จาก 3", /role="img" aria-label="วันที่ 1 จาก 3"/.test(lights[0]) && /aria-label="วันที่ 2 จาก 3"/.test(lights[1]) && /aria-label="วันที่ 3 จาก 3"/.test(lights[3]), lights[0]);
   var css = read("model7c.css");
-  t("light colours: 1 green · 2 orange · 3 yellow (CSS)", /\.m7-l1\s*\{[^}]*#34d399/.test(css) && /\.m7-l2\s*\{[^}]*#fb923c/.test(css) && /\.m7-l3\s*\{[^}]*#facc15/.test(css), css.slice(0, 400));
+  // 2026-12-23 (the user): the kind's own colour, deep → light — ซื้อ / เติมกลับ green · ลด 50% orange · ขาย red
+  function lc(sel, hex) { return new RegExp(sel.replace(/\./g, "\\.").replace(/ /g, "\\s+") + "\\s*[,{][^}]*" + hex).test(css); }
+  t("lights by kind (CSS): ซื้อ #16a34a → #4ade80 → #bbf7d0 · ลด 50% #ea580c → #fb923c → #fed7aa · ขาย #dc2626 → #f87171 → #fecaca",
+    lc(".m7-k-buy .m7-l1", "#16a34a") && lc(".m7-k-buy .m7-l2", "#4ade80") && lc(".m7-k-buy .m7-l3", "#bbf7d0") &&
+    lc(".m7-k-reduce .m7-l1", "#ea580c") && lc(".m7-k-reduce .m7-l2", "#fb923c") && lc(".m7-k-reduce .m7-l3", "#fed7aa") &&
+    lc(".m7-k-sell .m7-l1", "#dc2626") && lc(".m7-k-sell .m7-l2", "#f87171") && lc(".m7-k-sell .m7-l3", "#fecaca"), css.slice(css.indexOf("lights"), css.indexOf("lights") + 900));
+  t("…the yellow day-3 light is gone (#facc15 not used for the lights)", !/\.m7-l3\s*\{[^}]*#facc15/.test(css));
+  t("the legend shows each kind's three shades: ซื้อ / เติมกลับ · ลด 50% · ขาย · ดวงเข้ม = วันแรก",
+    /m7-lg[\s\S]*ซื้อ \/ เติมกลับ/.test(h) && /m7-lo[\s\S]*ลด 50%/.test(h) && /m7-lr[\s\S]*ขาย/.test(h) && /ดวงเข้ม = วันแรก/.test(x), x.slice(0, 400));
+  // final review: the explaining sentence sat in a nowrap .m7-key (~319px) → a 320px phone scrolled sideways
+  var lh = (h.match(/<span class="([^"]+)">ไฟบอกวันของสัญญาณ/) || [])[1] || "";
+  var lhCss = (css.match(new RegExp("\\." + (lh.split(" ")[0] || "none") + "\\s*\\{[^}]*\\}")) || [""])[0];
+  t("…the legend's sentence may wrap (its own .m7-legend-h, a full line, not the nowrap .m7-key)",
+    lh === "m7-legend-h" && /flex-basis:\s*100%/.test(lhCss) && !/nowrap/.test(lhCss), { cls: lh, css: lhCss });
+  console.log("== ROC 63 ==");
+  t("each card shows its ROC 63: CRWD ROC63 +12.3% · LLY ROC63 −3.2% (minus sign) · AMD (no ROC) shows none",
+    /CRWD[\s\S]*?ROC63 \+12\.3%/.test(x) && /LLY[\s\S]*?ROC63 −3\.2%/.test(x) && !/AMD[^]*?ROC63/.test(x.slice(x.indexOf("AMD"), x.indexOf("AMD") + 120)), x);
+  t("the server's order is kept (CRWD before AVGO in ซื้อ)", x.indexOf("CRWD") < x.indexOf("AVGO"));
+  t("each group says how it is ordered: ซื้อ ROC63 มาก → น้อย · ลด 50% / ขาย ROC63 น้อย → มาก",
+    /ซื้อ \(2\)[^]*?เรียงตาม ROC63 มาก → น้อย/.test(x) && /ลด 50% \(1\)[^]*?เรียงตาม ROC63 น้อย → มาก/.test(x) && /ขาย \(1\)[^]*?เรียงตาม ROC63 น้อย → มาก/.test(x), x);
+  var jr = P.M.html({ ok: true, computedAt: DATA.computedAt, asOf: "2026-12-18", count: 1, signals: [{ ticker: "ZZ", kind: "BUY", date: "2026-12-18", day: 1, close: 5, roc: "12" }] });
+  t("a ROC that is not a number (text) shows no pill (never NaN)", !/m7-roc/.test(jr) && !/ROC63 [+−]/.test(text(jr)) && !/NaN/.test(jr), text(jr));
   console.log("== the rest of the list ==");
   t("stocks with no signal fold away: <details> อีก 3 ตัวไม่มีสัญญาณใหม่ · AAPL META MSFT", /<details[\s\S]*อีก 3 ตัวไม่มีสัญญาณใหม่[\s\S]*AAPL[\s\S]*META[\s\S]*MSFT[\s\S]*<\/details>/.test(h), h.slice(-1200));
   t("named: ดึงราคาไม่ได้: BADX · ราคาไม่อัปเดต: OLDX · ข้อมูลยังไม่ถึง 200 วัน: NEWX", /ดึงราคาไม่ได้: BADX/.test(x) && /ราคาไม่อัปเดต: OLDX/.test(x) && /ข้อมูลยังไม่ถึง 200 วัน: NEWX/.test(x), x);
@@ -89,6 +125,86 @@ steps.push(function () {
   t("no stock list yet → ยังไม่มีรายชื่อหุ้น", /ยังไม่มีรายชื่อหุ้น/.test(text(z)), text(z));
   var junk = P.M.html({ ok: true, computedAt: "x", asOf: "bad", count: 1, signals: [{ ticker: "<b>X</b>", kind: "NOPE", date: "?", day: 9, close: null }], quiet: null });
   t("junk in → no crash, the tag escaped, an unknown kind dropped, no $ for a missing close", typeof junk === "string" && !/<b>X<\/b>/.test(junk) && !/\$NaN|\$null|\$0\.00/.test(junk), junk.slice(0, 400));
+});
+steps.push(function () {
+  console.log("== the track record ==");
+  var P = load(ok(DATA));
+  var closed = P.M.html(DATA);
+  t("a button under the signals opens it: data-m7=trk · aria-expanded false · ดูผลตอบแทนย้อนหลังของระบบ · the box hidden",
+    /<button[^>]*data-m7="trk"[^>]*aria-expanded="false"[^>]*>[^<]*ดูผลตอบแทนย้อนหลังของระบบ/.test(closed) && /<section class="m7-trk"[^>]*hidden/.test(closed) &&
+    closed.indexOf('data-m7="trk"') > closed.indexOf("AMD"), closed.slice(closed.indexOf("m7-trk") - 200, closed.indexOf("m7-trk") + 300));
+  var open = P.M.html(DATA, { open: true, key: "1y" }), ox = text(open);
+  t("open: the box shows (no hidden) · the button says ซ่อน · aria-expanded true", !/<section class="m7-trk"[^>]*hidden/.test(open) && /aria-expanded="true"/.test(open) && /ซ่อนผลตอบแทนย้อนหลัง/.test(ox));
+  var chips = open.match(/<button[^>]*data-m7="p:[^"]+"[^>]*>[^<]*<\/button>/g) || [];
+  t("five period buttons: 1 เดือน · 3 เดือน · 6 เดือน · 1 ปี · ตั้งแต่ 22 ธ.ค. · 1 ปี pressed",
+    chips.length === 5 && /1 เดือน/.test(chips[0]) && /3 เดือน/.test(chips[1]) && /6 เดือน/.test(chips[2]) && /1 ปี/.test(chips[3]) && /ตั้งแต่ 22 ธ\.ค\./.test(chips[4]) &&
+    /aria-pressed="true"/.test(chips[3]) && chips.filter(function (c) { return /aria-pressed="true"/.test(c); }).length === 1, chips);
+  t("1 ปี: ทำตามระบบ +12.8% · ถือเฉย ๆ (หุ้นชุดเดียวกัน) +20.4% · QQQ ซื้อแล้วถือ +15.0%",
+    /ทำตามระบบ \+12\.8%/.test(ox) && /ถือเฉย ๆ \(หุ้นชุดเดียวกัน\) \+20\.4%/.test(ox) && /QQQ ซื้อแล้วถือ \+15\.0%/.test(ox), ox);
+  t("…three lines in the chart (system · hold · QQQ) with a key for each", (open.match(/<polyline/g) || []).length === 3 && /ทำตามระบบ[\s\S]*ถือเฉย ๆ[\s\S]*QQQ/.test(ox));
+  // 2026-12-23 (real page at 390px): "−21.0%" did not fit left of the chart and lost its minus sign → whole-number labels, a wider margin
+  function yLabels(svg) { var out = [], re = /<text x="(\d+(?:\.\d+)?)" y="(\d+(?:\.\d+)?)"[^>]*text-anchor="end">([^<]*)<\/text>/g, m; while ((m = re.exec(svg))) out.push({ x: +m[1], y: +m[2], s: m[3] }); return out.filter(function (l) { return /%$/.test(l.s); }); }
+  var yl = yLabels(P.M.html(DATA, { open: true, key: "3m" }));
+  t("…the y-axis labels are whole percents (3 เดือน: 0% · +2% · −15%) and end ≥ 38px in so the minus sign fits",
+    JSON.stringify(yl.map(function (l) { return l.s; })) === JSON.stringify(["0%", "+2%", "−15%"]) && yl.every(function (l) { return l.x >= 38; }), yl);
+  // final review: the labels named the padded edge of the plot (−21%) where no line went below −15.8% — with no gridlines a visitor reads it as the low
+  var y1 = P.M.html(DATA, { open: true, key: "1y" }), l1 = yLabels(y1);
+  var ptsY = (y1.match(/points="[^"]+"/g) || []).join(" ").match(/,(\d+(?:\.\d+)?)/g).map(function (s) { return +s.slice(1); });
+  t("…the top label names the highest point any line reached (1 ปี: +40%, the hold line's peak) and sits level with it",
+    JSON.stringify(l1.map(function (l) { return l.s; })) === JSON.stringify(["0%", "+40%"]) && Math.abs(l1[1].y - 4 - Math.min.apply(null, ptsY)) < 0.2, { l1: l1, top: Math.min.apply(null, ptsY) });
+  var flat = JSON.parse(JSON.stringify(DATA));
+  flat.track.periods[0].curve = [["2026-11-18", 1, 1, 1], ["2026-12-01", 0.95, 0.9, 0.93], ["2026-12-18", 1.002, 0.94, 0.96]];
+  var fl = yLabels(P.M.html(flat, { open: true, key: "1m" }));
+  t("…a top that rounds to 0% (or sits on the 0% line) gets no label of its own — never two labels on top of each other",
+    fl.length === 2 && fl[0].s === "0%" && fl[1].s === "−10%" && Math.abs(fl[1].y - fl[0].y) >= 14, fl);
+  function apart(ls) { for (var i = 0; i < ls.length; i++) for (var j = i + 1; j < ls.length; j++) if (Math.abs(ls[i].y - ls[j].y) < 13) return false; return true; }
+  var near = JSON.parse(JSON.stringify(DATA));
+  near.track.periods[0].curve = [["2026-11-18", 1, 1, 1], ["2026-12-01", 1.0289, 1, 1], ["2026-12-18", 0.5, 0.6, 0.7]];
+  var nl = yLabels(P.M.html(near, { open: true, key: "1m" }));
+  t("…labels are judged where their text sits (baselines ≥ 13 apart) — a +3% top just over 0% is dropped, never drawn on top of it",
+    apart(yl) && apart(fl) && apart(nl) && apart(l1) && nl.map(function (l) { return l.s; }).join(" ") === "0% −50%", nl);
+  t("…deepest fall: ระบบ −18.5% · ถือเฉย ๆ −30.5% · QQQ −12.0%", /ลดลงหนักสุดระหว่างทาง: ระบบ −18\.5% · ถือเฉย ๆ −30\.5% · QQQ −12\.0%/.test(ox), ox);
+  t("…ช่วง 18 ธ.ค. 2568 → 18 ธ.ค. 2569 · ซื้อขาย 204 ไม้ · ตอนนี้ระบบถือ 10 จาก 22 ตัว",
+    /ช่วง 18 ธ\.ค\. 2568 → 18 ธ\.ค\. 2569/.test(ox) && /ซื้อขาย 204 ไม้/.test(ox) && /ตอนนี้ระบบถือ 10 จาก 22 ตัว/.test(ox), ox);
+  t("…how it is counted (equal money · next close · 0.3% a trade) and the caveats (today's list · past ≠ future)",
+    /แบ่งเงินเท่ากัน/.test(ox) && /ราคาปิดวันถัดไป/.test(ox) && /0\.3% ต่อไม้/.test(ox) && /ใช้รายชื่อหุ้นชุดปัจจุบัน/.test(ox) && /ผลในอดีตไม่รับประกันอนาคต/.test(ox), ox);
+  var m3 = text(P.M.html(DATA, { open: true, key: "3m" }));
+  t("3 เดือน: a loss shows with a minus sign: ทำตามระบบ −8.2% · ถือเฉย ๆ −8.0%", /ทำตามระบบ −8\.2%/.test(m3) && /ถือเฉย ๆ \(หุ้นชุดเดียวกัน\) −8\.0%/.test(m3), m3);
+  var live = text(P.M.html(DATA, { open: true, key: "live" }));
+  t("ตั้งแต่ 22 ธ.ค. with no close after it yet → เริ่มนับจากราคาปิด 22 ธ.ค. (no chart, no 0% shown as a result)",
+    /เริ่มนับจากราคาปิด 22 ธ\.ค\./.test(live) && !/<polyline/.test(P.M.html(DATA, { open: true, key: "live" })), live);
+  var noQ = JSON.parse(JSON.stringify(DATA));
+  noQ.track.periods.forEach(function (p) { p.qqq = null; p.ddQqq = null; p.curve.forEach(function (c) { c[3] = null; }); });
+  var nq = P.M.html(noQ, { open: true, key: "1y" });
+  t("no QQQ closes → two lines · QQQ ซื้อแล้วถือ ไม่มีข้อมูล (never 0%)", (nq.match(/<polyline/g) || []).length === 2 && /QQQ ซื้อแล้วถือ ไม่มีข้อมูล/.test(text(nq)) && !/QQQ ซื้อแล้วถือ \+?0\.0%/.test(text(nq)), text(nq));
+  var unknown = P.M.html(DATA, { open: true, key: "9y" });
+  t("an unknown period falls back to 1 ปี", /aria-pressed="true"[^>]*>1 ปี/.test(unknown) || /data-m7="p:1y"[^>]*aria-pressed="true"/.test(unknown), unknown.slice(unknown.indexOf("m7-chips"), unknown.indexOf("m7-chips") + 600));
+  var bad = [null, "x", { periods: "x" }, { periods: [{ key: "1y", sys: "a", curve: [] }] }];
+  t("no / junk track → no button, no crash", bad.every(function (tr) {
+    var d = JSON.parse(JSON.stringify(DATA)); d.track = tr; var hh = P.M.html(d, { open: true, key: "1y" });
+    return typeof hh === "string" && !/data-m7="trk"/.test(hh) && !/NaN/.test(hh);
+  }));
+  t("never ฿ in the track record", !/฿/.test(open));
+});
+steps.push(function () {
+  console.log("== the track record: clicks ==");
+  calls.length = 0;
+  var P = load(ok(DATA));
+  function el(v) { return { className: "", getAttribute: function (k) { return k === "data-m7" ? v : null; } }; }
+  return P.M.boot().then(function () {
+    t("after boot the box is closed", /<section class="m7-trk"[^>]*hidden/.test(P.root.innerHTML));
+    P.root.listeners.click({ target: el("trk") });
+    t("click the button → the box opens on 1 ปี", !/<section class="m7-trk"[^>]*hidden/.test(P.root.innerHTML) && /data-m7="p:1y"[^>]*aria-pressed="true"/.test(P.root.innerHTML));
+    P.root.listeners.click({ target: el("p:3m") });
+    t("click 3 เดือน → its numbers (ทำตามระบบ −8.2%) · 3 เดือน pressed", /ทำตามระบบ −8\.2%/.test(text(P.root.innerHTML)) && /data-m7="p:3m"[^>]*aria-pressed="true"/.test(P.root.innerHTML));
+    P.root.listeners.click({ target: el("p:bogus") });
+    t("a period the answer does not have changes nothing", /data-m7="p:3m"[^>]*aria-pressed="true"/.test(P.root.innerHTML));
+    return P.M.boot();
+  }).then(function () {
+    t("a fresh read (boot again) keeps the box open on 3 เดือน", !/<section class="m7-trk"[^>]*hidden/.test(P.root.innerHTML) && /data-m7="p:3m"[^>]*aria-pressed="true"/.test(P.root.innerHTML));
+    P.root.listeners.click({ target: el("trk") });
+    t("click the button again → closed", /<section class="m7-trk"[^>]*hidden/.test(P.root.innerHTML));
+  });
 });
 steps.push(function () {
   console.log("== boot ==");
