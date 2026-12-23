@@ -25,7 +25,11 @@ function T(iso) { return Math.floor(Date.parse(iso) / 1000); }
 var httpPath = require.resolve(path.join(ROOT, "lib", "http.js"));
 var httpCalls = [], httpAnswer = null;
 require.cache[httpPath] = { id: httpPath, filename: httpPath, loaded: true, exports: {
-  yahooChartJson: function (url) { httpCalls.push(String(url)); return Promise.resolve(httpAnswer); },
+  // httpAnswer: the answer · or a function (url) → the answer (one that throws = the request failed)
+  yahooChartJson: function (url) {
+    httpCalls.push(String(url));
+    try { return Promise.resolve(typeof httpAnswer === "function" ? httpAnswer(String(url)) : httpAnswer); } catch (e) { return Promise.reject(e); }
+  },
   fetchWithTimeout: function () { return Promise.reject(new Error("no network in tests")); },
   sleep: function () { return Promise.resolve(); }
 } };
@@ -242,6 +246,83 @@ console.log("== through the fetcher and into the cache merge ==");
   // a price saved while the session was open (another feature asked with an end date past today) must lose to the real close
   var merged = I.mergeBars([{ date: "2026-12-14", open: 687.56, high: 692.65, low: 657.19, close: 659.14, volume: 1 }, { date: "2026-12-15", open: 673.6, high: 675, low: 668, close: 670.1, volume: 5 }], got.bars);
   t("a mid-session copy of 15 Dec in the server's cache (close 670.10) is replaced by the session's close (657.72)", merged.length === 3 && last(merged).close === 657.72 && last(merged).high === 678.4125, merged);
+
+  console.log("== a 24-hour market's empty day, rebuilt from that day's hours (2026-12-23) ==");
+  // BTC-USD as Yahoo answered 2026-12-23 00:39 UTC (07:39 Thai): the 22 Dec daily bar wholly empty, the 23 Dec bar
+  // 39 minutes old behind it — while Yahoo's hourly bars for 22 Dec were all there (00:00 open 44,990.08 · 23:00 close
+  // 47,927.56). The same check on 21 Dec: the hours' close 44,990.98 vs the daily 44,984.32 (0.015%).
+  function btcDaily(o) {
+    o = o || {};
+    var ts = o.ts || ["2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z", "2026-12-22T00:00:00Z", "2026-12-23T00:00:00Z"];
+    var q = { open: [47046.84, 46406.33, null, 47973.51], high: [47361.46, 46439.32, null, 47973.51], low: [45711.89, 44472.09, null, 47324.54],
+      close: [46406.33, 44984.32, null, 47294.15], volume: [10, 11, null, 1] };
+    Object.keys(o.q || {}).forEach(function (k) { q[k] = o.q[k]; });
+    var quoteAt = T(o.quoteAt || "2026-12-23T00:39:29Z"), dayStart = Math.floor(quoteAt / 86400) * 86400;
+    return { chart: { result: [{ meta: { gmtoffset: 0, regularMarketPrice: 47294.15, regularMarketTime: quoteAt,
+        currentTradingPeriod: { regular: { start: dayStart, end: dayStart + 86340 } } },
+      timestamp: ts.slice(0, q.open.length).map(T), indicators: { quote: [q] } }] } };
+  }
+  // 22 Dec's 24 hours (00:00 → 23:00 UTC) + the 23 Dec 00:00 hour still trading, as Yahoo sends it
+  function btcHours(edit) {
+    var D = T("2026-12-22T00:00:00Z"), step = (47927.56 - 44990.08) / 24, q = { open: [], high: [], low: [], close: [], volume: [] }, ts = [];
+    for (var h = 0; h < 24; h++) {
+      var o = 44990.08 + h * step, c = h === 23 ? 47927.56 : o + step;
+      ts.push(D + h * 3600); q.open.push(o); q.close.push(c); q.high.push(Math.max(o, c) + 10); q.low.push(Math.min(o, c) - 10); q.volume.push(100);
+    }
+    q.high[15] = 49473.4; q.low[2] = 44594.4;
+    ts.push(D + 86400); q.open.push(47973.51); q.high.push(47973.51); q.low.push(47324.54); q.close.push(47294.15); q.volume.push(5);
+    if (edit) edit(q);
+    return { chart: { result: [{ meta: { gmtoffset: 0 }, timestamp: ts, indicators: { quote: [q] } }] } };
+  }
+  function byInterval(daily, hours) {
+    return function (url) {
+      if (/interval=1h/.test(url)) { if (hours instanceof Error) throw hours; return hours; }
+      return daily;
+    };
+  }
+  function dayOf(bars, d) { return bars.filter(function (b) { return b.date === d; })[0] || null; }
+
+  httpCalls = [];
+  httpAnswer = byInterval(btcDaily(), btcHours());
+  var rb = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23");
+  var d22 = dayOf(rb.bars, "2026-12-22");
+  t("BTC 22 Dec left wholly empty is rebuilt from its hours: open 44,990.08 · high 49,473.40 · low 44,594.40 · close 47,927.56",
+    !!d22 && Math.abs(d22.open - 44990.08) < 1e-6 && d22.high === 49473.4 && d22.low === 44594.4 && d22.close === 47927.56, d22);
+  t("…20–23 Dec all there · nothing held back any more", JSON.stringify(dates(rb.bars)) === JSON.stringify(["2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23"]) &&
+    Array.isArray(rb.heldBack) && rb.heldBack.length === 0, { dates: dates(rb.bars), heldBack: rb.heldBack });
+  t("…the 23 Dec 00:00 hour (still trading) is not part of 22 Dec (its 47,294.15 is not the close · its volume not added)", !!d22 && d22.close !== 47294.15 && d22.volume === 2400, d22);
+  t("…two requests: the daily answer, then hourly bars for just 22 Dec (period1 22 Dec 00:00 · period2 23 Dec 00:00 UTC)",
+    httpCalls.length === 2 && /interval=1d/.test(httpCalls[0]) && /\/v8\/finance\/chart\/BTC-USD\?/.test(httpCalls[1]) && /interval=1h/.test(httpCalls[1]) &&
+    new RegExp("period1=" + T("2026-12-22T00:00:00Z") + "(&|$)").test(httpCalls[1]) && new RegExp("period2=" + T("2026-12-23T00:00:00Z") + "(&|$)").test(httpCalls[1]), httpCalls);
+  var cachedMid = [{ date: "2026-12-21", open: 46406.33, high: 46439.32, low: 44472.09, close: 44984.32, volume: 1 }, { date: "2026-12-22", open: 44990, high: 46000, low: 44600, close: 45800, volume: 1 }];
+  var mr = I.mergeLive(cachedMid, rb.bars, rb.heldBack);
+  t("…into the cache merge: the rebuilt 22 Dec (47,927.56) replaces the cache's mid-day copy (45,800)", (dayOf(mr, "2026-12-22") || {}).close === 47927.56, mr);
+
+  function stillOut(name, daily, hours, wantCalls) {
+    httpCalls = [];
+    httpAnswer = byInterval(daily, hours);
+    return I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23").then(function (got) {
+      t(name, !dayOf(got.bars, "2026-12-22") && JSON.stringify(got.heldBack) === JSON.stringify(["2026-12-22"]) && (wantCalls == null || httpCalls.length === wantCalls),
+        { dates: dates(got.bars), heldBack: got.heldBack, calls: httpCalls.length });
+    }, function (e) { t(name + " (threw)", false, String(e && e.message || e)); });
+  }
+  await stillOut("the 23:00 hour has no close → 22 Dec stays out (held back) — no day without its last hour", btcDaily(), btcHours(function (q) { q.close[23] = null; }), 2);
+  await stillOut("the 00:00 hour has no open → stays out (the day's open is its first hour's)", btcDaily(), btcHours(function (q) { q.open[0] = null; }), 2);
+  await stillOut("only 18 of the 24 hours have a price → stays out", btcDaily(), btcHours(function (q) { for (var h = 3; h < 9; h++) q.close[h] = null; }), 2);
+  await stillOut("the hourly request fails → stays out, no throw", btcDaily(), new Error("429"), 2);
+  await stillOut("hours that are text / 0 / negative are not prices → stays out", btcDaily(), btcHours(function (q) { q.close[23] = "47927.56"; q.close[22] = 0; q.close[21] = -1; }), 2);
+  await stillOut("the quote says 22 Dec is still trading (stamped 23:30 UTC) → no hourly request, held back",
+    btcDaily({ ts: ["2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z", "2026-12-22T00:00:00Z"], quoteAt: "2026-12-22T23:30:00Z",
+      q: { open: [47046.84, 46406.33, null], high: [47361.46, 46439.32, null], low: [45711.89, 44472.09, null], close: [46406.33, 44984.32, null], volume: [10, 11, null] } }), btcHours(), 1);
+  httpCalls = [];
+  httpAnswer = byInterval(btcDaily({ ts: ["2026-12-14T00:00:00Z", "2026-12-15T00:00:00Z", "2026-12-16T00:00:00Z", "2026-12-17T00:00:00Z"] }), btcHours());
+  var old = await I.fetchYahooBars("BTC-USD", "2026-12-01", "2026-12-23");
+  t("an empty day more than 3 days before the quote (16 Dec, quote 23 Dec) → not rebuilt, no hourly request (stays held back)",
+    httpCalls.length === 1 && JSON.stringify(old.heldBack) === JSON.stringify(["2026-12-16"]) && !dayOf(old.bars, "2026-12-16"), { calls: httpCalls, heldBack: old.heldBack });
+  httpCalls = [];
+  httpAnswer = byInterval({ chart: { result: [chart()] } }, btcHours());
+  await I.fetchYahooBars("META", "2026-12-01", "2026-12-16");
+  t("a stock never asks for hours (one request, as before)", httpCalls.length === 1, httpCalls);
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(function (e) { console.log("  FAIL  test threw — " + (e && e.stack || e)); process.exit(1); });
