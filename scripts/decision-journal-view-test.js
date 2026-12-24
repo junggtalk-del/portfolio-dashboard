@@ -695,7 +695,7 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
       "/system-trading-engine.js?v=20261224-r14-sdt-7", "/system-trading-store.js?v=20261224-r14-sdt-7",
       "/decision-journal-engine.js?v=20261218-dj-11",
       "/decision-journal-page.js?v=20261218-dj-13", "/big-cache.js?v=20261110-bc-2",
-      "/app-navigation.js?v=20261224-nav-50"].join("|");
+      "/app-navigation.js?v=20261224-nav-51"].join("|");
   })(), dj.slice(dj.indexOf("<body")).match(/<script src="[^"]+"/g));
   t("lang th + viewport", /<html lang="th">/.test(dj) && /name="viewport"[^>]*width=device-width/.test(dj));
 
@@ -849,11 +849,13 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     // nav-48 (2026-12-23): ป้ายบนเมนูไม่นับ alert ที่ last ไม่ใช่วันที่ · SDT_SCRIPTS แท็ก 20261223-r12-sdt-7 (คริปโตถามใหม่หลัง 30 นาที · คำตอบเก่ากว่าไม่ทับ)
     // nav-49 (2026-12-24): พอร์ตจริง vs พอร์ตตามระบบ เพิ่มเส้น QQQM ซื้อแล้วถือ — สไตล์ชีตของหน้าเปลี่ยน · SDT_SCRIPTS แท็ก 20261224-r13-sdt-7
     // nav-50 (2026-12-24): บันทึกไม้เป็นบาทอย่างเดียว + เข้า AI Portfolio Manager — SDT_SCRIPTS แท็ก 20261224-r14-sdt-7
-    t("every HTML that references app-navigation.js uses 20261224-nav-50",
-      navRefs.length >= 19 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261224-nav-50"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261224-nav-50")/.test(readPub(f)); }),
-      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261224-nav-50"/.test(readPub(f)); }));
+    // nav-51 (2026-12-24): ตัด Action Center · Thai Catalyst Hunter · AI Cycle Intelligence · Market Scanner · Accumulation Center
+    //   ออกจากเมนู (ลบหน้าแล้ว) — html ที่โหลดเมนู / privacy.js เหลือ 16 ไฟล์
+    t("every HTML that references app-navigation.js uses 20261224-nav-51",
+      navRefs.length >= 16 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261224-nav-51"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261224-nav-51")/.test(readPub(f)); }),
+      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261224-nav-51"/.test(readPub(f)); }));
     t("every HTML that references privacy.js uses 20261025-pv-2",
-      pvRefs.length >= 19 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
+      pvRefs.length >= 16 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
       pvRefs.filter(function (f) { return !/privacy\.js\?v=20261025-pv-2"/.test(readPub(f)); }));
   });
 });

@@ -701,17 +701,10 @@
       { p: "/bitcoin-monitor", i: "₿", t: "Bitcoin Monitor" },
       { p: "/smart-dca", i: "🪙", t: "Smart DCA" }
     ] },
+    // ผู้ใช้สั่ง 2026-12-24: ตัด Thai Catalyst Hunter · AI Cycle Intelligence · Accumulation Center · Action Center ·
+    // Market Scanner ออก (ตรวจแล้วไม่มีหน้าพอร์ตใช้ข้อมูลของหน้าเหล่านี้) — กลุ่ม Strategic Intelligence / Signals หายทั้งกลุ่ม
     { label: "Thai Market", items: [
-      { p: "/catalyst-hunter", i: "🇹🇭", t: "Thai Catalyst Hunter" },
       { p: "/thai-dr-monitor", i: "🌏", t: "Thai DR Monitor" }
-    ] },
-    { label: "Strategic Intelligence", items: [
-      { p: "/ai-cycle", i: "🧭", t: "AI Cycle Intelligence" },
-      { p: "/accumulation-center", i: "🧺", t: "Accumulation Center" }
-    ] },
-    { label: "Signals", items: [
-      { p: "/action-center", i: "🎯", t: "Action Center" },
-      { p: "/scanner", i: "🔎", t: "Market Scanner" }
     ] },
     { label: "Research", items: [
       { p: "#", i: "⚖️", t: "Compare", soon: true }
@@ -728,20 +721,15 @@
 
   const PAGE_META = {
     "/": { category: "Portfolio Command Center", title: "Dashboard การลงทุน", subtitle: "ภาพรวมพอร์ตการลงทุนรายไตรมาส" },
-    "/action-center": { category: "Decision Center", title: "Action Center", subtitle: "list สินทรัพย์ที่ติดตาม + ควรทำอะไรกับแต่ละตัวตามสัญญาณของระบบ" },
-    "/scanner": { category: "Signals", title: "🔎 Market Scanner", subtitle: "สแกนสัญญาณซื้อ (EMA ตัดขึ้น + วอลุ่ม) — หุ้นไทย SET100+mai · หุ้นนอกที่มี DR ไทย · Crypto Top 10" },
     "/portfolio": { category: "Portfolio", title: "📊 Portfolio Position", subtitle: "มูลค่าและสัดส่วนพอร์ตตอนนี้ · แบ่งเป็น 3 ระยะ (สั้น · กลาง · ยาว) · ผลตอบแทนจริงหักเงินเติม/ถอน เทียบกับที่คาดหวัง · แผนเกษียณ" },
     "/market-risk": { category: "Risk Monitor", title: "Market Risk", subtitle: "VIX / VVIX / VIXEQ และระดับความเสี่ยงของตลาด" },
     "/wave3": { category: "Opportunity Radar", title: "🌊 Wave 3 Setup", subtitle: "สินทรัพย์ที่ใกล้เข้าสู่ Major Wave 3 — Portfolio · AI Boom · ไทย · Crypto (Readiness / Quality / Confidence)" },
-    "/ai-cycle": { category: "Strategic Intelligence", title: "🧭 AI Cycle Intelligence", subtitle: "วัฏจักร AI อยู่ตรงไหน · เงินหมุนเข้ากลุ่มไหน · พอร์ตวางตัวสอดคล้องแค่ไหน · ควรปรับกลยุทธ์อย่างไร" },
     "/backtest": { category: "Strategy Research", title: "Backtest Lab", subtitle: "ทดสอบกลยุทธ์ย้อนหลังด้วยข้อมูลราคาในอดีต" },
     "/smart-dca": { category: "Bitcoin", title: "🪙 Smart DCA", subtitle: "DCA บิทคอยน์ตามโซน MVRV — ซื้อมากตอนถูก ซื้อน้อยตอนแพง พร้อม backtest เทียบ DCA ปกติ" },
     "/nasdaq-trend": { category: "Mission Control", title: "📈 Nasdaq Trend", subtitle: "NDX กับเส้น 50 / 200 วัน และตัววัดความกลัว เป็นเส้นย้อนหลัง · กดกราฟความกลัวเพื่อเทียบกับ NDX · ข้อมูลอย่างเดียว ไม่มีคำแนะนำ" },
     "/system-daily-trading": { category: "Portfolio", title: "🚦 System Daily Trading", subtitle: "Model 7C · สแกนสัญญาณรายวันจากราคาปิด (EOD) ของหุ้นที่ติดตาม — EMA 12/26 · SMA 200 · ROC · Scale Out 50% · จัดน้ำหนักตามเกรด A → B → C" },
-    "/catalyst-hunter": { category: "Thai Market", title: "🇹🇭 Thai Catalyst Hunter", subtitle: "หุ้นไทยที่ราคาถูกทิ้ง แต่เรื่องราวของธุรกิจกำลังเปลี่ยน — ย่อลึก · ทำไมตก · เรื่องใหม่ · หลักฐาน · ตลาดรับรู้หรือยัง" },
     "/thai-dr-monitor": { category: "Thai Market", title: "🌏 Thai DR Monitor", subtitle: "DR ที่จดทะเบียนในไทยมีอะไรบ้าง — ยุบรวมตามสินทรัพย์อ้างอิง · แยกตลาด/ประเภท · ตัวไหนเพิ่งจดทะเบียน · ข้อมูลไหนยังต้องตรวจ" },
     "/thesis": { category: "Portfolio", title: "🧾 Investment Thesis", subtitle: "บริษัทนี้ยังเดินตาม thesis ระยะยาวอยู่ไหม — พื้นฐาน · AI execution · moat · ทำไมหุ้นตก · ควรสะสมจังหวะย่อไหม" },
-    "/accumulation-center": { category: "Strategic Intelligence", title: "🧺 Accumulation Center", subtitle: "จังหวะย่อตัวไหนควรค่าแก่การสะสมวันนี้ — จัดอันดับ 7 ปัจจัย (Thesis นำ · เทคนิคเป็นแค่เครื่องมือจับจังหวะ)" },
     "/portfolio-manager": { category: "Portfolio", title: "💼 AI Portfolio Manager", subtitle: "Portfolio Decision Layer — เงินก้อนถัดไปควรไปที่ไหน · Tier · Dynamic Target · Entry Ladder · Cash Deployment · Risk Rules" }
   };
 
@@ -768,7 +756,7 @@
         <div class="mc-assistant-badge">AI</div>
         <strong>AI Investment Assistant</strong>
         <p>Your intelligent co-pilot for smarter investment decisions</p>
-        <button type="button" onclick="window.location.href='/action-center'">Ask AI Assistant</button>
+        <button type="button" onclick="window.location.href='/portfolio-manager'">Ask AI Assistant</button>
       </div>`;
   }
 

@@ -32,9 +32,10 @@
   var EVICTABLE_KEYS = LEGACY_KEYS.concat([
     "decision_journal_ohlc_v1",   // decision-journal-page: cache แท่งราคา /api/ohlc
     "macro_ohlc_5y_v1",           // market-risk-page: cache ราคาปิด 5 ปี
-    "scanner_results_v1",         // Market Scanner: ผลสแกนล่าสุด (สแกนใหม่ได้)
-    "catalystScanCache_v3",       // Catalyst Hunter: สำเนาสำรองของผลสแกน (ตัวหลักอยู่ใน IndexedDB ของหน้านั้น)
-    "catalystScanCache_v2",       // Catalyst Hunter: ชุดเก่าที่เลิกใช้แล้ว
+    // 3 คีย์ถัดไป: หน้า Market Scanner / Thai Catalyst Hunter ถูกตัดแล้ว (2026-12-24) — ไม่มีผู้เขียน แต่เครื่องที่เคยเปิดยังค้าง
+    "scanner_results_v1",         // Market Scanner (ตัดแล้ว): ผลสแกนล่าสุด
+    "catalystScanCache_v3",       // Catalyst Hunter (ตัดแล้ว): สำเนาสำรองของผลสแกน
+    "catalystScanCache_v2",       // Catalyst Hunter (ตัดแล้ว): ชุดเก่า
     "smart_dca_cm_v1",            // Smart DCA: cache ข้อมูล Coin Metrics
     "btc_monitor_api_v1"          // Bitcoin Monitor: payload /api/bitcoin ล่าสุด
   ]);

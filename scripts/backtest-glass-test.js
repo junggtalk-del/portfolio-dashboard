@@ -354,7 +354,7 @@ function tone1(cls) { var tt = tonesOf(cls); return tt.length === 1 ? tt[0] : tt
   t("aria-label เดิม + data-target เดิม", /aria-label="เมนูหลัก"/.test(HTML) && /aria-label="Export backtest CSV"/.test(HTML) && /aria-label="Backtest sections"/.test(HTML) &&
     ["summarySection", "rankingSection", "tradesSection", "chartsSection"].every(function (x) { return HTML.indexOf('data-target="' + x + '"') >= 0; }));
   var TEXTS = ["Strategy Research", "Backtest Lab", "ห้องทดลองกลยุทธ์ ทดสอบย้อนหลังด้วยข้อมูลราคาในอดีต", "ผลลัพธ์ย้อนหลังไม่รับประกันผลลัพธ์ในอนาคต และหน้านี้ไม่มีการส่งคำสั่งซื้อขายจริง",
-    "กลับ Dashboard พอร์ต", "Market Scanner", "Action Center", "Portfolio Position", "Backtest Lab", "Market Risk", "Strategy Setup", "เลือกหุ้น/ETF และสมมติฐานสำหรับ backtest",
+    "กลับ Dashboard พอร์ต", "Portfolio Position", "Backtest Lab", "Market Risk", "Strategy Setup", "เลือกหุ้น/ETF และสมมติฐานสำหรับ backtest",
     "หุ้น/ETF", "กลยุทธ์", "เริ่ม", "สิ้นสุด", "เงินเริ่มต้น", "ค่า Slippage (%)", "ค่าคอมมิชชั่น", "เริ่ม Backtest", "Run Universe Backtest", "Export Ranking", "Export Trades",
     "Export Equity", "Phase 2 รองรับ US stocks และ ETFs เท่านั้น ยังไม่มี crypto / broker / live trading", "Backtest Results", "Strategy Ranking", "Trade Details", "Equity Curve",
     "Backtest Results", "กดเริ่ม Backtest เพื่อดูผลลัพธ์", "ยังไม่มีผลลัพธ์", "กราฟพอร์ตย้อนหลัง", "Equity curve และ drawdown ของผลลัพธ์ที่เลือก", "Equity Curve", "Drawdown",

@@ -200,11 +200,10 @@ console.log("== 4. §3 dip class · §4 decision · §9 competitive ==");
     t("§3 dip " + d[0] + ": the evidence card is gc-neutral", toneOf(h, "th-sec-body") === "gc-neutral", toneOf(h, "th-sec-body"));
     t("§3 dip " + d[0] + ": the strip keeps its th-tone-" + d[1] + " class", h.indexOf('<div class="th-dipbanner th-tone-' + d[1] + " gc-card gc-strip " + d[2] + '">') >= 0);
   });
-  // cross-page: /accumulation-center paints its 🟡 Macro Pullback card (engine dip macro / rotation + accumulate) with GC_DIP_TONE.macro
-  var accM = /\n  var GC_DIP_TONE = (\{[^}]*\});/.exec(read("accumulation-page.js").replace(/\r\n/g, "\n"));
-  var GDT = accM ? vm.runInNewContext("(" + accM[1] + ")") : null;
+  // macro / rotation dip = gc-normal (/accumulation-center เคยใช้สีเดียวกันกับการ์ด 🟡 Macro Pullback — หน้านั้นถูกตัด 2026-12-24 จึงล็อกค่าตรง ๆ)
+  var GDT = { macro: "gc-normal" };
   var tMacro = toneOf(P.fallingSection(fallingR("macro", "watch")), "th-dipbanner gc-strip"), tRot = toneOf(P.fallingSection(fallingR("rotation", "watch")), "th-dipbanner gc-strip");
-  t("§3 macro / rotation = /accumulation-center 🟡 Macro Pullback card (GC_DIP_TONE.macro read from accumulation-page.js)",
+  t("§3 macro / rotation → gc-normal (the 🟡 Macro Pullback tone)",
     !!GDT && GDT.macro === "gc-normal" && tMacro === GDT.macro && tRot === GDT.macro, [GDT && GDT.macro, tMacro, tRot]);
   // a WAIT answer next to a macro dip: only the dip strip is normal — hero, sticky bar and §4 Wait stay gc-warning
   var Rw = fallingR("macro", "watch"); Rw.finalVerdict.answer = "WAIT"; Rw.decision = { key: "wait", label: "Wait", thai: "รอ — เกตหลักยังปิด", tone: "watch", why: ["a"] };

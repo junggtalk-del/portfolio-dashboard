@@ -28,9 +28,10 @@ var fs = require("fs");
 var path = require("path");
 
 // ---- edit here when a page joins or the file is bumped ----
+// 2026-12-24: action-center · accumulation-center · ai-cycle · scanner · catalyst-hunter ถูกตัด (ผู้ใช้สั่ง)
 var PAGES = ["market-risk", "home", "portfolio-manager", "portfolio", "thesis",
-  "index", "action-center", "accumulation-center", "asset", "bitcoin-monitor", "smart-dca", "thai-dr-monitor",
-  "ai-cycle", "scanner", "backtest", "wave3", "adaptive-position", "catalyst-hunter", "decision-journal", "nasdaq-trend", "system-daily-trading", "signals"];
+  "index", "asset", "bitcoin-monitor", "smart-dca", "thai-dr-monitor",
+  "backtest", "wave3", "adaptive-position", "decision-journal", "nasdaq-trend", "system-daily-trading", "signals"];
 var GC_V = "20261121-gc-2";
 
 // shell / infrastructure scripts every page loads — never count as "the page renders glass cards"

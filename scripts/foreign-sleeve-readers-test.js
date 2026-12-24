@@ -1,13 +1,13 @@
 "use strict";
 // ============================================================
-// หุ้นต่างประเทศยึดหน้า AI Portfolio Manager — ผู้อ่านตัวเลขปัจจุบันบน Home (Mission Control) และ Action Center
+// หุ้นต่างประเทศยึดหน้า AI Portfolio Manager — ผู้อ่านตัวเลขปัจจุบันบน Home (Mission Control)
+//   (เดิมตรวจ Action Center ด้วย — หน้านั้นถูกตัด 2026-12-24 ตามที่ผู้ใช้สั่ง)
 //   node scripts/foreign-sleeve-readers-test.js
 //
 // สองหน้านี้ไม่มีชุดเทสต์ของตัวเอง และการรันทั้งหน้าใน VM ต้องจำลอง DOM / MarketRegime / engine อีกหลายตัว
 // → ดึงฟังก์ชันจริงออกจากซอร์ส (แบบ quarterly-editor-save-test.js ดึงจาก app.js — แก้หน้าแล้วเทสต์ตามทันที)
 //   แล้วรันใน sandbox ที่โหลด foreign-sleeve.js + portfolio-core.js ตัวจริง
 //   Mission Control: Q_TYPES · fin · esc · quarterlyPortfolio · fourAssetStrip · portfolioSection
-//   Action Center : holdingsFromSnapshot · computeQuarterlyBuckets (+ state.snapshot / core ของหน้า)
 // spec: docs/superpowers/specs/2026-11-09-pm-foreign-sleeve-design.md §3 (Home/Mission Control · Action Center)
 // ============================================================
 var fs = require("fs"), path = require("path"), vm = require("vm");
@@ -188,47 +188,11 @@ t("การ์ดพอร์ต (Home): title มีแต่ชื่อ + % 
   allTitles.length >= 8 && allTitles.every(moneyFreeTitle) && titlesOf(H1).some(function (s) { return /^ลงทุน [0-9]+% · เงินสด [0-9]+%$/.test(s); }),
   allTitles.filter(function (s) { return !moneyFreeTitle(s); }));
 
-// ============================================================ Action Center
-console.log("== Action Center · computeQuarterlyBuckets ==");
-var AC_SRC = read("action-center-page.js");
-var AC_CODE;
-try {
-  AC_CODE = [
-    "const core = window.PortfolioCore || {};",
-    grab(AC_SRC, fnRe("holdingsFromSnapshot"), "holdingsFromSnapshot"),
-    grab(AC_SRC, fnRe("computeQuarterlyBuckets"), "computeQuarterlyBuckets")
-  ].join("\n");
-} catch (e) {
-  t("ดึงฟังก์ชันจาก action-center-page.js ได้", false, e.message);
-  finish();
-}
-function ac(snapshot, withSleeve) {
-  var ctx = sandbox({ state: { snapshot: snapshot } });
-  load(ctx, "portfolio-core.js");
-  if (withSleeve !== false) load(ctx, "foreign-sleeve.js");
-  vm.runInContext(AC_CODE, ctx, { filename: "action-center-page.js (extracted)" });
-  return ctx.computeQuarterlyBuckets();
-}
-var acSnap = { portfolioStatus: { data: docOf(600000) }, portfolioHoldings: { data: clone(HOLD) } }, acSnapJson = JSON.stringify(acSnap);
-var B1 = ac(acSnap);
-t("pm: ฐาน % ของ foreign-stock = 4.8 ล้าน (หุ้นที่ถือ 4.2 + เงินสด 0.6 — ตัวเดียวกับหน้า PM) · bucket อื่นตาม Editor เดิม",
-  B1["foreign-stock"] === 4800000 && B1.bitcoin === 10000000 && B1["thai-stock"] === 4500000 && B1.cash === 2100000, B1);
-t("pm: snapshot ของหน้าไม่ถูกแก้", JSON.stringify(acSnap) === acSnapJson);
-// holdings ซ้ำ (NVDA สองแถว) → holdingsFromSnapshot (dedupeHoldings) นับครั้งเดียว เหมือนหน้า PM
-var dupHold = clone(HOLD).concat([{ canonicalSymbol: "NVDA", isHolding: true, marketValue: 2000000, portfolioBucket: "" }]);
-var B2 = ac({ portfolioStatus: { data: docOf(600000) }, portfolioHoldings: { data: dupHold } });
-t("pm: holdings มาจาก holdingsFromSnapshot (dedupe) — NVDA ซ้ำนับครั้งเดียว → 4.8 ล้าน ไม่ใช่ 6.8", B2["foreign-stock"] === 4800000, B2["foreign-stock"]);
-var B3 = ac({ portfolioStatus: { data: docOf(null) }, portfolioHoldings: { data: clone(HOLD) } });
-var B4 = ac({ portfolioStatus: { data: docOf(600000) }, portfolioHoldings: { data: [] } });
-var B5 = ac({ portfolioStatus: { data: docOf(600000) }, portfolioHoldings: { data: clone(HOLD) } }, false);
-t("editor: ไม่มี cash / holdings ว่าง / ไม่มีโมดูล → foreign-stock 4.0 ล้าน ตาม Editor (2 แถวรวมกัน)",
-  B3["foreign-stock"] === 4000000 && B4["foreign-stock"] === 4000000 && B5["foreign-stock"] === 4000000, [B3["foreign-stock"], B4["foreign-stock"], B5["foreign-stock"]]);
-
 // ============================================================ ซอร์ส + เวอร์ชัน
 console.log("== ซอร์ส ==");
 t("โค้ดที่เพิ่มไม่มีคำแนะนำซื้อขาย (รวมคอมเมนต์ในฟังก์ชันที่แก้)",
-  !ADVISORY.test(grab(MC_SRC, fnRe("quarterlyPortfolio"), "q") + grab(MC_SRC, fnRe("portfolioSection"), "p") + grab(AC_SRC, fnRe("computeQuarterlyBuckets"), "c")));
-t("home.html โหลด mission-control-page.js?v=20261122-mc2-21 (mc2-21: การ์ดแก้ว glass-cards.css) · action-center.html โหลด action-center-page.js?v=20261122-zones-17 (zones-16: การ์ดแก้ว · zones-17: ถือต่อทางสำรอง = normal)",
-  /\/mission-control-page\.js\?v=20261122-mc2-21"/.test(read("home.html")) && /\/action-center-page\.js\?v=20261122-zones-17"/.test(read("action-center.html")));
+  !ADVISORY.test(grab(MC_SRC, fnRe("quarterlyPortfolio"), "q") + grab(MC_SRC, fnRe("portfolioSection"), "p")));
+t("home.html โหลด mission-control-page.js?v=20261122-mc2-21 (mc2-21: การ์ดแก้ว glass-cards.css)",
+  /\/mission-control-page\.js\?v=20261122-mc2-21"/.test(read("home.html")));
 
 finish();

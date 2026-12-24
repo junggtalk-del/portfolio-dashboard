@@ -244,47 +244,7 @@ function actionTile(key) {
   A.win.Scoring.actionFromSignal = realAFS;
   t("hero: ไม่มี action (\"—\") → neutral", toneOf(c) === "gc-neutral" && /<div class="mc-value" style="font-size:24px;">—<\/div>/.test(A.html()), toneOf(c));
 })();
-// drift: อ่านซอร์สของ /action-center แล้วเทียบทุก key ที่ Scoring / ThesisReconcile ให้ได้ กับการ์ดของ /action-center ที่ลิงก์มา /asset
-//   key ที่ positionVerdict ให้คำตัดสิน (rank 0–2) → การ์ดหุ้นที่ถือ  gcPosTone(row, positionVerdict(row)) → GC_POS_TONE
-//   key ที่ positionVerdict ไม่มีคำตัดสิน (⚪ rank 3) → การ์ดตัดสินใจ  ACTION_CODE[key].code → decisionTone → gcDecisionTone → GC_DECISION_TONE
-//     (แถว watchlist ไม่มีการ์ดหุ้นที่ถือ) · key จริงทุกตัวต้องอยู่ใน ACTION_CODE ไม่งั้นการ์ดตัดสินใจตกไปค่าตั้งต้นของมันเอง → นับเป็น drift
-//   key สมมุติ ("" / SOME_NEW_KEY) ที่ /action-center ไม่รู้จัก → การ์ดหุ้นที่ถือ ⚪ (/asset ไม่ประดิษฐ์สถานะ → neutral)
-var AC = (function () {
-  var src = read("action-center-page.js").replace(/\r\n/g, "\n");
-  // ตั้งแต่บรรทัด start ถึงบรรทัดปิด end ตัวแรกหลัง after (หาไม่เจอ → null)
-  function cut(start, after, end) {
-    var i0 = src.indexOf(start), j = i0 < 0 ? -1 : src.indexOf(after, i0), i1 = j < 0 ? -1 : src.indexOf(end, j + 1);
-    return i0 < 0 || i1 < 0 ? null : src.slice(i0 + 1, i1 + end.length - 1);
-  }
-  var parts = [
-    cut("\n  var GC_POS_TONE = ", "\n  function gcPosTone(", "\n  }\n"), // GC_*_TONE + gcTone · isFallbackHold · gcDecisionTone · gcPosTone
-    cut("\n  const ACTION_CODE = {", "\n  const ACTION_CODE = {", "\n  };\n"),
-    cut("\n  function positionVerdict(row) {", "\n  function positionVerdict(row) {", "\n  }\n"),
-    cut("\n  function decisionTone(row) {", "\n  function decisionTone(row) {", "\n  }\n")
-  ];
-  if (parts.some(function (p) { return !p; })) return null;
-  var ctx = vm.createContext({});
-  vm.runInContext(parts.join("\n") + "\nthis.api = { ACTION_CODE: ACTION_CODE, positionVerdict: positionVerdict, decisionTone: decisionTone, gcPosTone: gcPosTone, gcDecisionTone: gcDecisionTone };", ctx);
-  return ctx.api;
-})();
-var PROBE_KEYS = ["", "SOME_NEW_KEY"];
-var RECON_KEYS = (function () { var out = [], re = /\bkey: "([A-Z_]+)"/g, m, s = read("thesis-reconcile.js"); while ((m = re.exec(s)) !== null) if (out.indexOf(m[1]) < 0) out.push(m[1]); return out; })();
-var REAL_KEYS = Object.keys(A.win.Scoring.ACTION_META).concat(RECON_KEYS).filter(function (k, i, a) { return a.indexOf(k) === i; });
-var ACTION_KEYS = REAL_KEYS.concat(PROBE_KEYS);
-function acCard(k) {
-  var row = { decision: { actionKey: k } }, v = AC.positionVerdict(row);
-  if (v.rank < 3 || PROBE_KEYS.indexOf(k) >= 0) return { card: "การ์ดหุ้นที่ถือ", tone: AC.gcPosTone(row, v) };
-  if (!Object.prototype.hasOwnProperty.call(AC.ACTION_CODE, k)) return { card: "การ์ดตัดสินใจ", tone: "ไม่มีใน ACTION_CODE" };
-  var d = { decision: { action: AC.ACTION_CODE[k].code, actionKey: k } };
-  return { card: "การ์ดตัดสินใจ", tone: AC.gcDecisionTone(d, AC.decisionTone(d)) };
-}
-var viaDecision = !AC ? [] : ACTION_KEYS.filter(function (k) { return acCard(k).card === "การ์ดตัดสินใจ"; });
-var drift = !AC ? ["อ่าน GC_*_TONE / ACTION_CODE / positionVerdict / decisionTone จาก action-center-page.js ไม่ได้"] :
-  ACTION_KEYS.filter(function (k) { return actionTile(k) !== acCard(k).tone; }).map(function (k) { var c = acCard(k); return k + ": asset " + actionTile(k) + " ≠ action-center " + c.card + " " + c.tone; });
-t("hero: Action tone = /action-center ทุก key (" + ACTION_KEYS.length + " keys · Scoring.ACTION_META + ThesisReconcile) — การ์ดหุ้นที่ถือ positionVerdict → GC_POS_TONE · " +
-  "ไม่มีคำตัดสิน → การ์ดตัดสินใจ decisionTone → GC_DECISION_TONE (" + viaDecision.join(" · ") + ")",
-  !!AC && RECON_KEYS.length >= 4 && REAL_KEYS.length >= 14 && drift.length === 0 &&
-  ["BUY_FIRST_WAIT_VOLUME", "BUY_FIRST_SMALL", "WATCH_WAIT"].every(function (k) { return viaDecision.indexOf(k) >= 0; }), drift);
+// (เดิมมีการเทียบสีกับซอร์สของ /action-center ทุก key — หน้านั้นถูกตัด 2026-12-24 · ตารางสีต่อ key ข้างบนคือสัญญาของ /asset เอง)
 
 // ================================================================ 2 · Signal & Action (signal.tone)
 var sigCard = function () { return cardWith(A.rerender(), "<h2>Signal &amp; Action</h2>"); };

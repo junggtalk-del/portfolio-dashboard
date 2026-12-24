@@ -23,33 +23,58 @@
       "permanent": false
     },
     {
+      "source": "/adaptive-position",
+      "destination": "/nasdaq-trend",
+      "permanent": false
+    },
+    {
+      "source": "/action-center",
+      "destination": "/home",
+      "permanent": false
+    },
+    {
+      "source": "/catalyst-hunter",
+      "destination": "/home",
+      "permanent": false
+    },
+    {
+      "source": "/ai-cycle",
+      "destination": "/home",
+      "permanent": false
+    },
+    {
+      "source": "/scanner",
+      "destination": "/home",
+      "permanent": false
+    },
+    {
+      "source": "/accumulation-center",
+      "destination": "/home",
+      "permanent": false
+    },
+    {
       "source": "/ai-boom-universe",
-      "destination": "/action-center",
+      "destination": "/home",
       "permanent": false
     },
     {
       "source": "/watchlist",
-      "destination": "/action-center",
+      "destination": "/home",
       "permanent": false
     },
     {
       "source": "/technical-signals",
-      "destination": "/scanner",
+      "destination": "/home",
       "permanent": false
     },
     {
       "source": "/signal-hot",
-      "destination": "/scanner",
+      "destination": "/home",
       "permanent": false
     },
     {
       "source": "/thai-stock-scanner",
-      "destination": "/scanner",
-      "permanent": false
-    },
-    {
-      "source": "/adaptive-position",
-      "destination": "/nasdaq-trend",
+      "destination": "/home",
       "permanent": false
     }
   ],
@@ -63,20 +88,12 @@
       "destination": "/market-risk.html"
     },
     {
-      "source": "/action-center",
-      "destination": "/action-center.html"
-    },
-    {
       "source": "/portfolio",
       "destination": "/portfolio.html"
     },
     {
       "source": "/home",
       "destination": "/home.html"
-    },
-    {
-      "source": "/scanner",
-      "destination": "/scanner.html"
     },
     {
       "source": "/asset/(.*)",
@@ -95,24 +112,12 @@
       "destination": "/thesis.html"
     },
     {
-      "source": "/accumulation-center",
-      "destination": "/accumulation-center.html"
-    },
-    {
       "source": "/portfolio-manager",
       "destination": "/portfolio-manager.html"
     },
     {
       "source": "/wave3",
       "destination": "/wave3.html"
-    },
-    {
-      "source": "/ai-cycle",
-      "destination": "/ai-cycle.html"
-    },
-    {
-      "source": "/catalyst-hunter",
-      "destination": "/catalyst-hunter.html"
     },
     {
       "source": "/asset",

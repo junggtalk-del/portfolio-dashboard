@@ -13,8 +13,6 @@ const backtestApiHandler = require("./api/backtest");
 const marketRiskApiHandler = require("./api/market-risk");
 const globalLiquidityApiHandler = require("./api/global-liquidity");
 const portfolioHoldingsApiHandler = require("./api/portfolio-holdings");
-const thaiStockScannerApiHandler = require("./api/thai-stock-scanner");
-const catalystScanApiHandler = require("./api/catalyst-scan");
 const thaiDrApiHandler = require("./api/thai-dr");
 const ohlcApiHandler = require("./api/ohlc");
 const bitcoinApiHandler = require("./api/bitcoin");
@@ -1159,16 +1157,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (requestUrl.pathname === "/api/thai-stock-scanner") {
-    invokeApiHandler(thaiStockScannerApiHandler, req, res, requestUrl);
-    return;
-  }
-
-  if (requestUrl.pathname === "/api/catalyst-scan") {
-    invokeApiHandler(catalystScanApiHandler, req, res, requestUrl);
-    return;
-  }
-
   if (requestUrl.pathname === "/api/thai-dr") {
     invokeApiHandler(thaiDrApiHandler, req, res, requestUrl);
     return;
@@ -1209,15 +1197,10 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // AI Boom Universe + Watchlist merged into the Action Center (one focus list);
-  // Technical Signals + สัญญาณเด่นวันนี้ + Thai Stock Scanner merged into /scanner.
-  if (["/ai-boom-universe", "/watchlist"].includes(requestUrl.pathname)) {
-    res.writeHead(302, { Location: "/action-center" });
-    res.end();
-    return;
-  }
-  if (["/technical-signals", "/signal-hot", "/thai-stock-scanner"].includes(requestUrl.pathname)) {
-    res.writeHead(302, { Location: "/scanner" });
+  // ผู้ใช้สั่ง 2026-12-24: ตัด Action Center · Thai Catalyst Hunter · AI Cycle Intelligence · Market Scanner ·
+  // Accumulation Center ออก — URL เก่า (รวมชื่อที่เคย redirect เข้าสองหน้านั้น) พาไป /home ไม่ตกไปหน้า Quarterly Editor
+  if (["/action-center", "/catalyst-hunter", "/ai-cycle", "/scanner", "/accumulation-center", "/ai-boom-universe", "/watchlist", "/technical-signals", "/signal-hot", "/thai-stock-scanner"].includes(requestUrl.pathname)) {
+    res.writeHead(302, { Location: "/home" });
     res.end();
     return;
   }

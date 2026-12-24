@@ -419,11 +419,11 @@ function lumHex(h) { var m = /^#([0-9a-f]{6})$/i.exec(h || ""); if (!m) return -
     fonts.filter(function (f) { return /LED|segment|digital|matrix/i.test(f); }));
 })();
 (function () {
-  var HOME = read("home.html"), AIC = read("ai-cycle.html"), W3 = read("wave3.html"), NAV = read("app-navigation.js");
+  var HOME = read("home.html"), W3 = read("wave3.html"), NAV = read("app-navigation.js");
   function ver(h, f) { var m = new RegExp(f.replace(/[.]/g, "\\.") + "\\?v=([^\"]+)\"").exec(h); return m ? m[1] : null; }
   var v2 = ver(HOME, "/mission-control-v2.css");
-  t("mission-control-v2.css bump → 20261122-mcx-12 ทั้ง home / ai-cycle / wave3 และเวอร์ชันที่ app-navigation ฉีด", v2 === "20261122-mcx-12" && ver(AIC, "/mission-control-v2.css") === v2 &&
-    ver(W3, "/mission-control-v2.css") === v2 && NAV.indexOf('ensureStylesheet("/mission-control-v2.css?v=' + v2 + '")') >= 0, [v2, ver(AIC, "/mission-control-v2.css"), ver(W3, "/mission-control-v2.css")]);
+  t("mission-control-v2.css bump → 20261122-mcx-12 ทั้ง home / wave3 และเวอร์ชันที่ app-navigation ฉีด (ai-cycle ถูกตัด 2026-12-24)", v2 === "20261122-mcx-12" &&
+    ver(W3, "/mission-control-v2.css") === v2 && NAV.indexOf('ensureStylesheet("/mission-control-v2.css?v=' + v2 + '")') >= 0, [v2, ver(W3, "/mission-control-v2.css")]);
   t("mission-control-page.js → 20261122-mc2-21 · home.html loads no home-action-* (box removed 2026-12-18)", ver(HOME, "/mission-control-page.js") === "20261122-mc2-21" && HOME.indexOf("home-action-") < 0,
     [ver(HOME, "/mission-control-page.js"), HOME.indexOf("home-action-")]);
   var iG = HOME.indexOf("/glass-cards.css?v="), iM = HOME.indexOf("/mission-control.css?v="), iV = HOME.indexOf("/mission-control-v2.css?v=");

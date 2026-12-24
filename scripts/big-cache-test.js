@@ -269,10 +269,14 @@ function boot(o) {
   t("EVICTABLE_KEYS is small and explicit (≤ 12 literal keys, no wildcards)", EV.length > 3 && EV.length <= 12 &&
     EV.every(function (k) { return typeof k === "string" && /^[A-Za-z0-9_]+$/.test(k); }), EV);
   // ทุกคีย์ในรายการต้องมีผู้เขียนจริงในเว็บ (ไม่ใช่ชื่อเดา)
+  //   ยกเว้นคีย์ของหน้าที่ผู้ใช้สั่งตัด 2026-12-24 (Market Scanner · Thai Catalyst Hunter) — ไม่มีผู้เขียนแล้ว แต่เครื่องที่เคยเปิด
+  //   ยังมีค้างใน localStorage จึงคงไว้ให้ลบคืนที่เมื่อพื้นที่เต็ม (ระบุชื่อตรง ๆ ไม่ใช่ข้อยกเว้นแบบกว้าง)
+  var REMOVED_PAGE_KEYS = ["scanner_results_v1", "catalystScanCache_v3", "catalystScanCache_v2"];
   var allSrc = fs.readdirSync(PUB).filter(function (f) { return /\.js$/.test(f) && f !== "big-cache.js"; })
     .map(function (f) { return read(f); }).join("\n");
-  t("every evictable key is a real key used somewhere in public/*.js", EV.every(function (k) { return LEGACY.indexOf(k) >= 0 || allSrc.indexOf('"' + k + '"') >= 0; }),
-    EV.filter(function (k) { return LEGACY.indexOf(k) < 0 && allSrc.indexOf('"' + k + '"') < 0; }));
+  t("every evictable key is a real key used somewhere in public/*.js", EV.every(function (k) { return LEGACY.indexOf(k) >= 0 || REMOVED_PAGE_KEYS.indexOf(k) >= 0 || allSrc.indexOf('"' + k + '"') >= 0; }),
+    EV.filter(function (k) { return LEGACY.indexOf(k) < 0 && REMOVED_PAGE_KEYS.indexOf(k) < 0 && allSrc.indexOf('"' + k + '"') < 0; }));
+  t("keys of removed pages stay evictable (machines that opened them still hold the data)", REMOVED_PAGE_KEYS.every(function (k) { return EV.indexOf(k) >= 0; }), REMOVED_PAGE_KEYS.filter(function (k) { return EV.indexOf(k) < 0; }));
   var evLs = mkStorage(init);
   EV.forEach(function (k) { evLs.setItem(k, "cache"); });
   var removed = M.evictLocalCaches(evLs);
