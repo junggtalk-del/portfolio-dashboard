@@ -24,7 +24,7 @@
   // Browser: window.SystemTradingPort · Node: module.exports. ES5 only.
   // ============================================================
 
-  var VERSION = "sdtp-1";
+  var VERSION = "sdtp-2";             // 2026-12-24: + benchOf (QQQM bought and held, the chart's third line)
   var COST = 0.003;                 // the user, 2026-12-19: fees + slippage, 0.3% of every trade's value
   var DAY_MS = 86400000;
   var EPS = 1e-9;
@@ -495,14 +495,20 @@
   //   D0 and every book day · both sides on today's closes and counts in today's basis · pct time-weighted from D0:
   //   (value − the money in since the last known day) ÷ the last known value − 1, chained; a day with no value is skipped ·
   //   thb = value − the start value − all money in up to that day · real / system / verdict as of the last day both are known
+  // the chart's days: D0 and every book day after it, oldest first → { dates, byDate: { date: book day } }
+  function chartDays(run) {
+    var book = (Array.isArray(run.book) ? run.book : []).filter(function (d) { return isObj(d) && isDay(d.date); });
+    var dates = [run.d0], byDate = {};
+    book.forEach(function (d) { byDate[d.date] = d; if (d.date > dates[dates.length - 1]) dates.push(d.date); });
+    return { dates: dates, byDate: byDate };
+  }
   function valuesOf(run, series, rates) {
     var empty = { value: null, pct: null, thb: null, date: null };
     if (!isObj(run) || !isObj(run.start) || !isDay(run.d0)) return { days: [], real: empty, system: empty, verdict: verdictOf(null, null), systemCostThb: 0 };
-    var splits = splitsOf(run), book = (Array.isArray(run.book) ? run.book : []).filter(function (d) { return isObj(d) && isDay(d.date); });
+    var splits = splitsOf(run);
     var shares = {}, cash = num(run.start.cashThb), flat = run.start.flat || {}, cost = 0, days = [];
     Object.keys(run.start.holdings || {}).forEach(function (tk) { var q = num(run.start.holdings[tk]); if (q != null) shares[tk] = q * factor(splits, tk, run.d0); });
-    var dates = [run.d0], byDate = {};
-    book.forEach(function (d) { byDate[d.date] = d; if (d.date > dates[dates.length - 1]) dates.push(d.date); });
+    var cd = chartDays(run), dates = cd.dates, byDate = cd.byDate;
     dates.forEach(function (date) {
       var day = byDate[date];
       if (day) {
@@ -551,6 +557,32 @@
     function lastOf(at) { for (var i = at.length - 1; i >= 0; i--) if (at[i]) return at[i]; return empty; }
     var sysSide = both >= 0 ? sysAt[both] : lastOf(sysAt), realSide = both >= 0 ? realAt_[both] : lastOf(realAt_);
     return { days: days, real: realSide, system: sysSide, verdict: verdictOf(sysSide.pct, realSide.pct), systemCostThb: round2(cost) };
+  }
+
+  // ---------------------------------------------------------------- QQQM bought and held (2026-12-24)
+  // The user: "ให้มี อีกกราฟคือเทียบกับ QQQM แบบซื้อแล้วถือด้วย" — a third line on the same chart.
+  // (run, series, rates, ticker) → [{ date, idx }] on the chart's days (valuesOf's dates) · idx = 100 × close(D) × rate(D)
+  //   ÷ (close(D0) × rate(D0)) — in baht like both portfolios · no cost, no dividends · money in / out would buy / sell it
+  //   at that day's price, so its time-weighted return is this ratio whatever the flows · the close ON the day only (an
+  //   earlier close never stands in — a close not refreshed would draw a flat line that looks current), else the close
+  //   the book kept that day ÷ the splits after it · null = not known that day (every day, when D0 is not)
+  function benchOf(run, series, rates, ticker) {
+    if (!isObj(run) || !isDay(run.d0) || typeof ticker !== "string" || !ticker) return [];
+    var splits = splitsOf(run), cd = chartDays(run);
+    function closeFor(date) {
+      var c = closeAt(series, ticker, date);
+      if (c != null) return c;
+      var kept = date === run.d0 && isObj(run.start) && isObj(run.start.closes) ? pos(run.start.closes[ticker]) : null;
+      var day = cd.byDate[date];
+      if (day && isObj(day.closes) && pos(day.closes[ticker]) != null) kept = pos(day.closes[ticker]);
+      return kept != null ? kept / factor(splits, ticker, date) : null;
+    }
+    function baht(date) { var c = closeFor(date), r = rateOn(rates, date); return c != null && r != null ? c * r : null; }
+    var base = baht(run.d0);
+    return cd.dates.map(function (date) {
+      var w = base != null ? baht(date) : null;
+      return { date: date, idx: w == null ? null : date === run.d0 ? 100 : 100 * w / base };
+    });
   }
 
   // ---------------------------------------------------------------- the real side: cash hints · what you did · matching
@@ -844,7 +876,7 @@
     rateOn: rateOn, closeOn: closeOn, closeAt: closeAt, startRun: startRun, systemState: systemState, stepSystem: stepSystem,
     tradingDays: tradingDays, realOf: realOf, advance: advance,
     SPLIT_RATIOS: SPLIT_RATIOS, findSplits: findSplits, realAt: realAt,
-    flowEditable: flowEditable, valuesOf: valuesOf, verdictOf: verdictOf, cashHints: cashHints, youDid: youDid, matchOf: matchOf,
+    flowEditable: flowEditable, valuesOf: valuesOf, benchOf: benchOf, verdictOf: verdictOf, cashHints: cashHints, youDid: youDid, matchOf: matchOf,
     mergeDocs: mergeDocs, summaryOf: summaryOf,
     _internal: { num: num, floor2: floor2, ceil4: ceil4 } };
   if (typeof window !== "undefined") window.SystemTradingPort = SystemTradingPort;

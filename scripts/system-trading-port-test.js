@@ -49,7 +49,7 @@ t("rateOn: the rate on the day, or the last earlier one (a weekend / ECB holiday
 t("rateOn: nothing on or before the day → null · 0 and \"abc\" are not rates", P.rateOn(RATES, "2026-12-16") === null && P.rateOn(null, D) === null);
 var CS = { AAA: [["2026-12-15", 10], ["2026-12-16", "abc"], ["2026-12-17", 12]] };
 t("closeOn: the close on the day or the last earlier one · a bad close is skipped", P.closeOn(CS, "AAA", "2026-12-17") === 12 && P.closeOn(CS, "AAA", "2026-12-16") === 10 && P.closeOn(CS, "AAA", "2026-12-14") === null && P.closeOn(CS, "ZZZ", D) === null);
-t("COST = 0.003 (the user: fees + slippage 0.3% a trade) · version sdtp-1", P.COST === 0.003 && P.VERSION === "sdtp-1");
+t("COST = 0.003 (the user: fees + slippage 0.3% a trade) · version sdtp-2 (2026-12-24: + benchOf)", P.COST === 0.003 && P.VERSION === "sdtp-2");
 
 console.log("== startRun: both portfolios from what PM holds ==");
 var SLEEVE = { holdings: [
@@ -381,6 +381,39 @@ t("final review I2: the real side unknown on the newest day (NEW has no close) �
 t("…the chart still draws every day each side knows (system 17 Dec stays on its line)", near(VVL.days[3].systemIdx, 100 + VV.system.pct, 1e-9) && VVL.days[3].realIdx === null, VVL.days[3]);
 t("verdict band: 0.09 → even · 0.11 → the side ahead, points = the gap",
   P.verdictOf(5.09, 5).who === "even" && P.verdictOf(5.11, 5).who === "system" && P.verdictOf(5, 5.11).who === "you" && near(P.verdictOf(5, 5.11).points, 0.11, 1e-9) && P.verdictOf(null, 5).who === null);
+
+console.log("== benchOf: QQQM bought and held (2026-12-24) ==");
+// the user: "ให้มี อีกกราฟคือเทียบกับ QQQM แบบซื้อแล้วถือด้วย" → a third line on the same chart (แบบ ก)
+// QQQM 400 · 404 · (no bar on 16 Dec) · 420 — the rate 100 until 17 Dec's 105 · VRUN's days, with its ฿5,000 deposit on day 1
+var BS = { QQQM: [[VD[0], 400], [VD[1], 404], [VD[3], 420]] }, BR = { "2026-12-14": 100, "2026-12-17": 105 };
+var BB = typeof P.benchOf === "function" ? P.benchOf(VRUN, BS, BR, "QQQM") : null;
+t("benchOf: one point for D0 and every book day — the very dates valuesOf gives the chart",
+  Array.isArray(BB) && same(BB.map(function (d) { return d.date; }), VV.days.map(function (d) { return d.date; })), BB);
+t("…an index from 100 in baht, close × rate ÷ (D0's close × D0's rate): 100 · 101 · null · 420 × 105 ÷ 40,000 × 100 = 110.25",
+  !!BB && BB[0].idx === 100 && near(BB[1].idx, 101, 1e-9) && near(BB[3].idx, 110.25, 1e-9), BB);
+t("…no close ON 16 Dec → a gap (null), never 15 Dec's close standing in for it (a close not refreshed would draw a flat line that looks current)",
+  !!BB && BB[2].idx === null, BB && BB[2]);
+var BNF = JSON.parse(JSON.stringify(VRUN)); BNF.flows = []; delete BNF.book[1].flowIds;
+t("…money in / out does not move it (bought and sold at the same day's price — its time-weighted return is the price ratio)",
+  !!BB && same(P.benchOf(BNF, BS, BR, "QQQM"), BB));
+// the series starts a day after D0 (a run older than the window) — the close the book kept at the start, in that day's basis
+var BK = JSON.parse(JSON.stringify(VRUN));
+BK.start.closes.QQQM = 400; BK.splits = [{ ticker: "QQQM", date: VD[1], ratio: 2, foundAt: "x" }];
+var BKB = typeof P.benchOf === "function" ? P.benchOf(BK, { QQQM: [[VD[1], 202], [VD[3], 210]] }, BR, "QQQM") : null;
+t("…the series shorter than the run → D0 from the start's kept close ÷ the split after it (400 ÷ 2 = 200): 100 · 101",
+  !!BKB && BKB[0].idx === 100 && near(BKB[1].idx, 101, 1e-9), BKB);
+var BKD = JSON.parse(JSON.stringify(VRUN)); BKD.book[2].closes = { QQQM: 410 };
+t("…a book day missing from the series takes the close the book kept that day (410 → 102.5)",
+  typeof P.benchOf === "function" && near(P.benchOf(BKD, BS, BR, "QQQM")[2].idx, 102.5, 1e-9));
+t("…no D0 close (nothing kept) · no rate on D0 · the ticker not in the series → every point null, never 0",
+  typeof P.benchOf === "function" &&
+  P.benchOf(VRUN, { QQQM: BS.QQQM.slice(1) }, BR, "QQQM").every(function (d) { return d.idx === null; }) &&
+  P.benchOf(VRUN, BS, { "2026-12-17": 105 }, "QQQM").every(function (d, i) { return d.idx === null; }) &&
+  P.benchOf(VRUN, BS, BR, "ZZZ").every(function (d) { return d.idx === null; }));
+t("…junk closes (\"abc\", 0, null, \" \") are not closes → null on those days · a bad run → []",
+  typeof P.benchOf === "function" &&
+  same(P.benchOf(VRUN, { QQQM: [[VD[0], 400], [VD[1], "abc"], [VD[2], 0], [VD[3], null]] }, BR, "QQQM").map(function (d) { return d.idx; }), [100, null, null, null]) &&
+  P.benchOf(VRUN, { QQQM: [[VD[0], " "]] }, BR, "QQQM")[0].idx === null && same(P.benchOf(null, BS, BR, "QQQM"), []) && same(P.benchOf({ d0: "x" }, BS, BR, "QQQM"), []));
 
 console.log("== the real side: cash hints · what you did · matching ==");
 var HR = JSON.parse(JSON.stringify(VRUN));

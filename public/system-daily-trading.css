@@ -483,8 +483,12 @@ a.sdt-alert-last:hover { border-color: var(--gc-ink); }
 .sdt-vs-you .sdt-vs-who { color: var(--sdt-hold); }
 .sdt-vs-sys .sdt-vs-who { color: var(--sdt-cash); }
 .sdt-vs-sys .sdt-vs-who::before { border-top-style: dashed; }
+/* 2026-12-24: QQQM bought and held — the benchmark, grey and dotted (not red / green: those mean loss / gain here) */
+.sdt-vs-qqq .sdt-vs-who { color: var(--sdt-watch); }
+.sdt-vs-qqq .sdt-vs-who::before { border-top-style: dotted; }
 .sdt-vs-pct { font-size: 34px; font-weight: 800; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; color: var(--gc-ink); }
 .sdt-vs-pct.sdt-up { color: var(--sdt-up); } .sdt-vs-pct.sdt-dn { color: var(--sdt-dn); }
+.sdt-vs-qqq .sdt-vs-pct { font-size: 24px; }
 .sdt-vs-thb { font-size: 13px; font-weight: 700; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }
 .sdt-vs-verdict { margin: 0; padding: 4px 12px; border-radius: 999px; font-size: 15px; font-weight: 800; color: var(--gc-ink); background: var(--sdt-chip); border: 1px solid var(--sdt-chip-line); }
 .sdt-vs-asof { flex-basis: 100%; margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--gc-ink-2); }
@@ -495,6 +499,7 @@ a.sdt-alert-last:hover { border-color: var(--gc-ink); }
 .sdt-vs-l { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .sdt-vs-l-you { stroke: var(--sdt-hold); }
 .sdt-vs-l-sys { stroke: var(--sdt-cash); stroke-dasharray: 7 5; }
+.sdt-vs-l-qqq { stroke: var(--sdt-watch); stroke-dasharray: 0.5 5.5; }
 .sdt-vs-dot { stroke-width: 8; stroke-dasharray: none; }
 .sdt-vs-y100 { position: absolute; left: 0; transform: translateY(-50%); font-size: 11px; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }
 .sdt-vs-xax { display: flex; justify-content: space-between; padding-left: 30px; font-size: 11px; color: var(--gc-ink-2); }
@@ -504,6 +509,9 @@ a.sdt-alert-last:hover { border-color: var(--gc-ink); }
 .sdt-vs-key-you { color: var(--sdt-hold); }
 .sdt-vs-key-sys { color: var(--sdt-cash); }
 .sdt-vs-key-sys::before { border-top-style: dashed; }
+.sdt-vs-key-qqq { color: var(--sdt-watch); }
+.sdt-vs-key-qqq::before { border-top-style: dotted; }
+.sdt-vs-bwait { display: block; color: var(--sdt-warn); font-weight: 700; }
 .sdt-vs-money { display: grid; gap: 8px; padding: 10px 14px 12px; border-radius: 14px; background: var(--sdt-chip); border: 1px solid var(--sdt-chip-line); }
 .sdt-vs-money-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0; font-size: 13px; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }
 .sdt-vs-money-h b { font-size: 14px; color: var(--gc-ink); }

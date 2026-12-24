@@ -2361,14 +2361,17 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   var iPort = html.indexOf("/system-trading-port.js?v="), iVs = html.indexOf("/system-daily-trading-vs.js?v=");
   var portTag = /system-trading-port\.js\?v=([\w-]+)/.exec(html), vsTag = /system-daily-trading-vs\.js\?v=([\w-]+)/.exec(html);
   t("2026-12-19: system-trading-port.js → system-daily-trading-vs.js load after the trades card and before the page · each tag ends with its module's own version · the menu's background scan does not load them",
-    iPort > iTT && iVs > iPort && iP > iVs && !!portTag && /-sdtp-1$/.test(portTag[1]) && !!vsTag && /-sdtv-1$/.test(vsTag[1]) &&
+    iPort > iTT && iVs > iPort && iP > iVs && !!portTag && /-sdtp-2$/.test(portTag[1]) && !!vsTag && /-sdtv-2$/.test(vsTag[1]) &&
       !/system-trading-port|system-daily-trading-vs/.test(sdtList ? sdtList[1] : ""), [iTT, iPort, iVs, iP]);
   t("…the page's six files moved on from 20261218-r10-sdt-7 together (the page script changed) — no html still loads an r10 copy",
     tags[0] !== "20261218-r10-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r10-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r10-sdt-7") >= 0; })]);
   // 2026-12-23: the store (coins asked again after 30 minutes · an older answer never replaces a newer part · junk alerts
   // left out) + the crypto module (the expected close judged at when this computer asked) + the engine (alertDayOf) changed
   t("…and on from 20261219-r11-sdt-7 together (2026-12-23 · r12) — no html still loads an r11 copy",
-    tags[0] === "20261223-r12-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r11-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r11-sdt-7") >= 0; })]);
+    tags[0] !== "20261219-r11-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r11-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r11-sdt-7") >= 0; })]);
+  // 2026-12-24: the stylesheet changed (QQQM bought and held — the real-vs-system chart's third line)
+  t("…and on from 20261223-r12-sdt-7 together (2026-12-24 · r13) — no html still loads an r12 copy",
+    tags[0] === "20261224-r13-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r12-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r12-sdt-7") >= 0; })]);
 
   var nav = read("app-navigation.js");
   // the user, 2026-12-16 (round five): "ย้าย menu System Daily Trading ไปอยู่ใต้ AI Portfolio Manager"
@@ -2381,8 +2384,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("vercel.json: /system-daily-trading → /system-daily-trading.html, before the SPA catch-all (which stays last)",
     (vj.rewrites || []).some(function (r) { return r.source === "/system-daily-trading" && r.destination === "/system-daily-trading.html"; }) && rw.indexOf("/system-daily-trading") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-4));
   var htmls = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); });
-  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45|20261218-nav-46|20261219-nav-47)"/.test(read(f)); });
-  t("every page loads the new menu (no nav-39 … nav-47 left · 2026-12-23 nav-48: the background scan loads the r12 copies)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261223-nav-48") >= 0; }), old);
+  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45|20261218-nav-46|20261219-nav-47|20261223-nav-48)"/.test(read(f)); });
+  t("every page loads the new menu (no nav-39 … nav-48 left · 2026-12-24 nav-49: the background scan loads the r13 copies)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261224-nav-49") >= 0; }), old);
   var css = read("system-daily-trading.css");
   // is there a rule that names exactly this selector (alone or in a list) and whose declarations match?
   function ruleWith(sheet, sel, re) {
@@ -2391,6 +2394,13 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
       return rule.slice(0, i).split(",").map(function (s) { return s.replace(/^\s+|\s+$/g, ""); }).indexOf(sel) >= 0 && re.test(rule.slice(i));
     });
   }
+  // 2026-12-24: QQQM bought and held — grey and dotted, never red / green (loss / gain here) · placed before .sdt-vs-dot so
+  // a single point still draws as a dot (same specificity — the later rule wins)
+  t("stylesheet: the QQQM line is grey (--sdt-watch) and dotted, before .sdt-vs-dot · its legend key and headline label dotted grey",
+    ruleWith(css, ".sdt-vs-l-qqq", /stroke:\s*var\(--sdt-watch\)[^}]*stroke-dasharray:\s*[\d.]+ [\d.]+/) && css.indexOf(".sdt-vs-l-qqq") < css.indexOf(".sdt-vs-dot") &&
+    ruleWith(css, ".sdt-vs-key-qqq", /color:\s*var\(--sdt-watch\)/) && ruleWith(css, ".sdt-vs-key-qqq::before", /border-top-style:\s*dotted/) &&
+    ruleWith(css, ".sdt-vs-qqq .sdt-vs-who", /color:\s*var\(--sdt-watch\)/) && ruleWith(css, ".sdt-vs-qqq .sdt-vs-who::before", /border-top-style:\s*dotted/) &&
+    !/\.sdt-vs-l-qqq\s*\{[^}]*var\(--sdt-(?:up|dn|buy|sell)\)/.test(css));
   t("stylesheet colours the three actions and has light-theme values", /\.sdt-sell/.test(css) && /\.sdt-buy/.test(css) && /\.sdt-hold/.test(css) && /html\[data-theme="light"\]/.test(css));
   t("stylesheet: REDUCE has its own colour everywhere it shows (row · badge · tile · count · filter) — and a REDUCE with nothing left to sell, and a top-up, look different from the plain ones",
     /--sdt-reduce:/.test(css) && /\.sdt-row\.sdt-reduce > td\s*\{[^}]*background:\s*var\(--sdt-reduce-bg\)/.test(css) && /\.sdt-b-reduce\s*\{[^}]*background:\s*var\(--sdt-reduce\)/.test(css) && /\.sdt-t-reduce\s*\{[^}]*background:\s*var\(--sdt-reduce-bg\)/.test(css) &&

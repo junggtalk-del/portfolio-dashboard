@@ -158,13 +158,54 @@ function step(fn) { steps.push(fn); }
 step(function () {
   console.log("== the module ==");
   var H = card();
-  t("public/system-daily-trading-vs.js loads → window.SystemDailyTradingVs sdtv-1", !!H.V && H.V.VERSION === "sdtv-1");
+  t("public/system-daily-trading-vs.js loads → window.SystemDailyTradingVs sdtv-2 (2026-12-24: + QQQM bought and held)", !!H.V && H.V.VERSION === "sdtv-2");
   if (!H.V) return Promise.reject(new Error("module missing"));
   t("DOC_URL /api/portfolio?doc=sdtport · PENDING_KEY sdtPortPending_v1 · RATES_KEY sdtPortRates_v1",
     H.V.DOC_URL === "/api/portfolio?doc=sdtport" && H.V.PENDING_KEY === "sdtPortPending_v1" && H.V.RATES_KEY === "sdtPortRates_v1");
   t("cardHtml is pure: the same model → the same text, with the title", typeof H.V.cardHtml === "function" &&
     H.V.cardHtml({ read: "ok", run: null, start: { ok: false, why: "x" } }) === H.V.cardHtml({ read: "ok", run: null, start: { ok: false, why: "x" } }) &&
     /พอร์ตจริง vs พอร์ตตามระบบ/.test(H.V.cardHtml({ read: "ok", run: null, start: { ok: true, why: "" } })));
+});
+
+// ---------------------------------------------------------------- 2026-12-24: QQQM bought and held — the chart's third line
+// the user: "ให้มี อีกกราฟคือเทียบกับ QQQM แบบซื้อแล้วถือด้วย" → แบบ ก, a third line on the same chart
+function benchModel(bench, chart, locked) {
+  return { read: "ok", locked: !!locked, start: { ok: true, why: "" }, past: [],
+    run: { d0: "2026-12-17", startValue: 100000, real: { pct: 1, thb: 1000 }, system: { pct: 2, thb: 2000 }, verdict: { who: "system", points: 1 }, asOf: "2026-12-18", cost: 0,
+      chart: chart || [{ date: "2026-12-17", r: 100, s: 100, q: 100 }, { date: "2026-12-18", r: 101, s: 102, q: 103.5 }], flows: [], flowTotal: 0, hints: [], orders: [], trades: [],
+      you: [], held: [], flat: [], cash: { you: 1, sys: 1 }, bench: bench, openSet: {} } };
+}
+function pointsOf(html, cls) {
+  var m = new RegExp('<polyline class="sdt-vs-l ' + cls + '" points="([^"]+)"').exec(html);
+  return m ? m[1].split(" ").map(function (p) { return p.split(",").map(Number); }) : null;
+}
+step(function () {
+  console.log("== 2026-12-24: QQQM bought and held (the card) ==");
+  var V = card().V, h = V.cardHtml(benchModel({ ticker: "QQQM", pct: 3.5, date: "2026-12-18" })), x = text(h);
+  var iq = h.indexOf("sdt-vs-l-qqq"), is = h.indexOf("sdt-vs-l-sys"), iy = h.indexOf("sdt-vs-l-you");
+  t("the chart draws a third line, QQQM, under the other two (drawn first)", iq > 0 && is > iq && iy > is, [iq, is, iy]);
+  var q = pointsOf(h, "sdt-vs-l-qqq");
+  t("…on the same scale: QQQM's highest point (103.5) is inside the plot, the top of it", !!q && q.every(function (p) { return p[1] >= 0 && p[1] <= 160; }) &&
+    q[1][1] <= Math.min.apply(null, pointsOf(h, "sdt-vs-l-sys").map(function (p) { return p[1]; })), q);
+  t("…its legend QQQM 103.5 · the chart's aria-label names all three", /QQQM 103\.5/.test(x) && /aria-label="[^"]*คุณ[^"]*ระบบ[^"]*QQQM 103\.5[^"]*"/.test(h), x);
+  t("the headline has a third number: QQQM ถือเฉย ๆ +3.50% — a percentage only, no ฿ beside it",
+    /<div class="sdt-vs-side sdt-vs-qqq">[\s\S]*?QQQM ถือเฉย ๆ[\s\S]*?\+3\.50%[\s\S]*?<\/div>/.test(h) && !/<div class="sdt-vs-side sdt-vs-qqq">(?:(?!<\/div>)[\s\S])*฿/.test(h), h.slice(0, 900));
+  t("…the verdict still compares คุณ and ระบบ only (ระบบนำ 1 จุด)", /ระบบนำ 1(\.00)? จุด/.test(x), x);
+  t("…a line says what the QQQM line is: same start value, bought on the start day and held · no cost · no dividends",
+    /QQQM ถือเฉย ๆ = ซื้อ QQQM ด้วยมูลค่าเริ่มต้นเดียวกันวันที่ 17 ธ\.ค\. แล้วถือ · ไม่หักค่าธรรมเนียม · ไม่รวมปันผล/.test(x), x);
+  var hl = V.cardHtml(benchModel({ ticker: "QQQM", pct: 3.5, date: "2026-12-18" }, null, true));
+  t("locked: QQQM's % stays (percentages are shown) · no title or aria-label carries ฿", /\+3\.50%/.test(text(hl)) && !/(title|aria-label)="[^"]*฿/.test(hl + h));
+  var hn = V.cardHtml(benchModel({ ticker: "QQQM", pct: null, date: null }, [{ date: "2026-12-17", r: 100, s: 100, q: null }, { date: "2026-12-18", r: 101, s: 102, q: null }])), xn = text(hn);
+  t("QQQM not known on the verdict's day → — in the headline · ยังไม่มีราคาปิด QQQM ของวันที่ 18 ธ.ค. — กด Refresh / Scan Signals · no QQQM line drawn",
+    /QQQM ถือเฉย ๆ\s*—/.test(xn) && /ยังไม่มีราคาปิด QQQM ของวันที่ 18 ธ\.ค\. — กด Refresh \/ Scan Signals/.test(xn) && hn.indexOf("sdt-vs-l-qqq") < 0, xn);
+  t("…while QQQM is known there, no such note", !/ยังไม่มีราคาปิด QQQM/.test(x));
+  // final review: QQQM's closes stop at 18 Dec (Load Latest Data on another page moved the scan to 19 Dec, no Refresh yet) →
+  // the legend and the aria-label say QQQM on the verdict's day like the headline (—), never 18 Dec's 100.4 beside 19 Dec's
+  var ms = benchModel({ ticker: "QQQM", pct: null, date: null }, [{ date: "2026-12-17", r: 100, s: 100, q: 100 }, { date: "2026-12-18", r: 100.5, s: 100.6, q: 100.4 }, { date: "2026-12-19", r: 101, s: 102, q: null }]);
+  ms.run.asOf = "2026-12-19";
+  var hs = V.cardHtml(ms), xs = text(hs);
+  t("final review: QQQM known only up to 18 Dec, the verdict on 19 Dec → legend QQQM — and aria-label QQQM — (the headline's day), the line still drawn to 18 Dec",
+    /QQQM —/.test(xs) && !/QQQM 100\.4/.test(xs) && /aria-label="[^"]*QQQM —"/.test(hs) && hs.indexOf("sdt-vs-l-qqq") > 0, xs.slice(0, 600));
 });
 
 // ---------------------------------------------------------------- no run: the start button and why it is off
@@ -464,6 +505,30 @@ step(function () {
       H.srv.puts.length === 1 && /ณ ราคาปิด 17 ธ\.ค\./.test(x) && /มูลค่าวันที่ 18 ธ\.ค\. ยังคิดไม่ครบ \(ราคาปิดบางตัวยังไม่มา\) — เทียบกันที่ 17 ธ\.ค\./.test(x), { puts: H.srv.puts.length, html: x });
   });
 });
+
+step(function () {
+  console.log("== 2026-12-24: QQQM's closes come with Refresh / Scan Signals ==");
+  // QQQM 400 + 2 a day · 17 Dec 970 → 18 Dec 972 · the rate 35 both days → +0.2062%
+  var QB = days(300, "2026-12-31").map(function (d, i) { return { date: d, close: 400 + 2 * i }; });
+  var H = card({ server: { v: 1, run: runTo17(), past: [] }, local: keptRates("2026-12-19T03:00:00.000Z"), ctx: { pm: { state: "ok", sleeve: FS } }, ohlc: { QQQM: QB } });
+  return H.api.open().then(settle).then(function () {
+    t("opening the page fetches no QQQM (no prices on open — round six)", H.ohlcCalls.indexOf("QQQM") < 0, H.ohlcCalls);
+    return H.api.refresh();
+  }).then(settle).then(function () {
+    var put = H.srv.puts[H.srv.puts.length - 1], d = put && put.run.book[put.run.book.length - 1], h = H.html(), x = text(h);
+    t("Refresh / Scan Signals fetches QQQM with the outside closes · 18 Dec written", H.ohlcCalls.indexOf("QQQM") >= 0 && !!d && d.date === "2026-12-18", { ohlc: H.ohlcCalls, d: d });
+    t("…QQQM is nothing the book keeps (not in the day's closes)", !!d && !(isObjT(d.closes) && Object.prototype.hasOwnProperty.call(d.closes, "QQQM")), d && d.closes);
+    t("…the card: QQQM ถือเฉย ๆ +0.21% on the verdict's day (972 × 35 ÷ (970 × 35)) · its line and legend QQQM 100.2",
+      /QQQM ถือเฉย ๆ\s*\+0\.21%/.test(x) && h.indexOf("sdt-vs-l-qqq") > 0 && /QQQM 100\.2/.test(x), x.slice(0, 500));
+    var H2 = card({ server: { v: 1, run: runTo17(), past: [] }, local: keptRates("2026-12-19T03:00:00.000Z"), ctx: { pm: { state: "ok", sleeve: FS } } });
+    return H2.api.open().then(function () { return H2.api.refresh(); }).then(settle).then(function () {
+      var p2 = H2.srv.puts[H2.srv.puts.length - 1], d2 = p2 && p2.run.book[p2.run.book.length - 1];
+      t("QQQM's fetch fails → 18 Dec is still written (QQQM never holds the book up) · ยังไม่มีราคาปิด QQQM ของวันที่ 18 ธ.ค.",
+        H2.ohlcCalls.indexOf("QQQM") >= 0 && !!d2 && d2.date === "2026-12-18" && /ยังไม่มีราคาปิด QQQM ของวันที่ 18 ธ\.ค\./.test(text(H2.html())), { d: d2, html: text(H2.html()).slice(0, 400) });
+    });
+  });
+});
+function isObjT(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
 
 steps.reduce(function (p, fn) { return p.then(fn); }, Promise.resolve()).catch(function (e) {
   fail++;

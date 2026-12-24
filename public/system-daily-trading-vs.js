@@ -23,10 +23,15 @@
   //   No ฿ in a title or an aria-label.
   // Two slots of the page: #sdtVs (the card — rewritten only when what it shows changed) and #sdtVsForm (the forms —
   //   rewritten only when one opens, closes or the lock changes, so what is half-typed stays).
+  // 2026-12-24 (spec 2026-12-24-sdt-vs-qqqm-design.md): a third line — QQQM bought on D0 with the same start value and
+  //   held (SystemTradingPort.benchOf) — and its % in the headline on the verdict's day. The user: "ให้มี อีกกราฟคือเทียบกับ
+  //   QQQM แบบซื้อแล้วถือด้วย" → แบบ ก, the same chart. Its closes come with the outside closes (never on open) and it is
+  //   nothing the book keeps or waits for.
   // Browser only: window.SystemDailyTradingVs. ES5.
   // ============================================================
 
-  var VERSION = "sdtv-1";
+  var VERSION = "sdtv-2";
+  var BENCH = "QQQM";
   var DOC_URL = "/api/portfolio?doc=sdtport";
   var PENDING_KEY = "sdtPortPending_v1";
   var RATES_KEY = "sdtPortRates_v1";
@@ -206,12 +211,19 @@
     return '<div class="sdt-vs-side sdt-vs-' + key + '"><span class="sdt-vs-who">' + label + '</span><b class="sdt-vs-pct' + tone(side.pct) + '">' + pct(side.pct) +
       '</b><span class="sdt-vs-thb">(' + signedBaht(side.thb, lock) + ")</span></div>";
   }
-  // two index lines from 100 (you solid · the system dashed), one point a written day; a day with no value is a gap.
-  //   The lines stretch with the card (preserveAspectRatio none + non-scaling strokes); the labels are HTML.
-  function chartHtml(pts) {
+  // the benchmark's number: a percentage only — it has no money of its own (no ฿, nothing to mask)
+  function benchHtml(b) {
+    b = isObj(b) ? b : {};
+    return '<div class="sdt-vs-side sdt-vs-qqq"><span class="sdt-vs-who">' + esc(b.ticker || BENCH) + ' ถือเฉย ๆ</span><b class="sdt-vs-pct' + tone(b.pct) + '">' + pct(b.pct) + "</b></div>";
+  }
+  // index lines from 100 (you solid · the system dashed · QQQM bought and held dotted, under the other two), one point
+  //   a written day; a day with no value is a gap. The lines stretch with the card (preserveAspectRatio none +
+  //   non-scaling strokes); the labels are HTML. qNow = QQQM's index on the headline's day (asOf) — its legend and
+  //   aria-label say that, never an older day's point beside the other two lines' newest (final review)
+  function chartHtml(pts, qNow) {
     if (!Array.isArray(pts) || !pts.length) return "";
     var W = 600, H = 160, vals = [100];
-    each(pts, function (p) { if (p.r != null) vals.push(p.r); if (p.s != null) vals.push(p.s); });
+    each(pts, function (p) { if (p.r != null) vals.push(p.r); if (p.s != null) vals.push(p.s); if (p.q != null) vals.push(p.q); });
     var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), span = hi - lo;
     if (span < 2) { lo -= (2 - span) / 2; hi += (2 - span) / 2; span = 2; }
     lo -= span * 0.1; hi += span * 0.1;
@@ -234,14 +246,14 @@
     function lastOf(key) { for (var i = n - 1; i >= 0; i--) if (pts[i][key] != null) return pts[i][key]; return null; }
     function idx(v) { return v == null ? "—" : fmt(v, 1); }
     var yb = y(100);
-    var label = "ดัชนีเริ่มที่ 100 ตั้งแต่ " + thDate(pts[0].date) + ": คุณ " + idx(lastOf("r")) + " · ระบบ " + idx(lastOf("s"));
+    var label = "ดัชนีเริ่มที่ 100 ตั้งแต่ " + thDate(pts[0].date) + ": คุณ " + idx(lastOf("r")) + " · ระบบ " + idx(lastOf("s")) + " · " + BENCH + " " + idx(numOf(qNow));
     return '<figure class="sdt-vs-chart"><div class="sdt-vs-plot"><svg class="sdt-vs-svg" viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="none" role="img" aria-label="' + esc(label) + '">' +
       '<line class="sdt-vs-base" x1="0" y1="' + yb.toFixed(1) + '" x2="' + W + '" y2="' + yb.toFixed(1) + '"/>' +
-      line("s", "sdt-vs-l-sys") + line("r", "sdt-vs-l-you") + "</svg>" +
+      line("q", "sdt-vs-l-qqq") + line("s", "sdt-vs-l-sys") + line("r", "sdt-vs-l-you") + "</svg>" +
       '<span class="sdt-vs-y100" style="top:' + (yb / H * 100).toFixed(1) + '%">100</span></div>' +
       '<div class="sdt-vs-xax"><span>' + thDate(pts[0].date) + "</span>" + (n > 1 ? "<span>" + thDate(pts[n - 1].date) + "</span>" : "") + "</div>" +
       '<figcaption class="sdt-vs-legend"><span class="sdt-vs-key sdt-vs-key-you">คุณ ' + idx(lastOf("r")) + '</span><span class="sdt-vs-key sdt-vs-key-sys">ระบบ ' + idx(lastOf("s")) +
-      "</span><span>ดัชนีเริ่มที่ 100 · จุดละวันทำการ</span></figcaption></figure>";
+      '</span><span class="sdt-vs-key sdt-vs-key-qqq">' + BENCH + " " + idx(numOf(qNow)) + "</span><span>ดัชนีเริ่มที่ 100 · จุดละวันทำการ</span></figcaption></figure>";
   }
   function moneyHtml(run, m, lock) {
     var dis = lock ? " disabled" : "", flows = run.flows || [];
@@ -325,10 +337,13 @@
     // both sides are compared on the last day both are known (final review I2) — say when that is not the last day written
     if (run.behind) waits.push("มูลค่าวันที่ " + thDate(run.behind.last) + " ยังคิดไม่ครบ (ราคาปิดบางตัวยังไม่มา) — เทียบกันที่ " + thDate(run.behind.asOf));
     if (m.stale && !m.conflict) waits.push("ราคาที่จำไว้ยังไม่ใช่ล่าสุด — กด Refresh / Scan Signals เพื่อบันทึกวันใหม่");
-    return '<div class="sdt-vs-hero">' + sideHtml("you", "คุณ", run.real, lock) + sideHtml("sys", "ระบบ", run.system, lock) +
+    var bench = isObj(run.bench) ? run.bench : { ticker: BENCH, pct: null };
+    return '<div class="sdt-vs-hero">' + sideHtml("you", "คุณ", run.real, lock) + sideHtml("sys", "ระบบ", run.system, lock) + benchHtml(bench) +
       '<p class="sdt-vs-verdict">' + verdictText(run.verdict) + "</p>" +
       '<p class="sdt-vs-asof">' + (run.asOf ? "ณ ราคาปิด " + thDate(run.asOf) : "ยังคิดมูลค่าไม่ได้") + " · ผลตอบแทนถ่วงเวลา ไม่นับเงินเข้า / ออกเป็นกำไร</p></div>" +
-      chartHtml(run.chart) +
+      chartHtml(run.chart, bench.pct == null ? null : 100 + bench.pct) +
+      '<p class="sdt-vs-line sdt-vs-bline">' + (bench.pct == null ? '<span class="sdt-vs-bwait">ยังไม่มีราคาปิด ' + BENCH + (run.asOf ? " ของวันที่ " + thDate(run.asOf) : "") + " — กด Refresh / Scan Signals</span> " : "") +
+        BENCH + " ถือเฉย ๆ = ซื้อ " + BENCH + " ด้วยมูลค่าเริ่มต้นเดียวกันวันที่ " + thDate(run.d0) + " แล้วถือ · ไม่หักค่าธรรมเนียม · ไม่รวมปันผล</p>" +
       moneyHtml(run, m, lock) +
       (waits.length ? '<ul class="sdt-vs-waits">' + waits.map(function (w) { return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : "") +
       '<p class="sdt-vs-line sdt-vs-orders">ระบบจะทำวันทำการถัดไป: ' + (orders.length ? orders.map(function (o) {
@@ -347,7 +362,7 @@
       (Array.isArray(m.past) && m.past.length ? '<p class="sdt-tr-note">รอบก่อน ๆ</p>' + pastList(m.past, lock) : "");
   }
   // m = { locked, read, readError, saving, saveError, pending, unkept, note, msg, conflict, stale, start: { ok, why },
-  //   past, run: null | { d0, startValue, real, system, verdict, asOf, cost, chart, flows, flowTotal, hints, orders, trades,
+  //   past, run: null | { d0, startValue, real, system, bench: { ticker, pct, date }, verdict, asOf, cost, chart: [{ date, r, s, q }], flows, flowTotal, hints, orders, trades,
   //   you, held, flat, cash, wait, pmUnread, cashKept, behind: null | { last, asOf }, armDel, openSet } }
   function cardHtml(m) {
     m = isObj(m) ? m : {};
@@ -494,10 +509,15 @@
         .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
       var total = 0;
       flows.forEach(function (f) { total += f.thb; });
-      var lastDay = r.book.length ? r.book[r.book.length - 1] : null, d0 = v.days[0];
-      return { d0: r.d0, last: last, asOf: v.system.date || v.real.date, startValue: d0 && d0.system != null ? round2(d0.system - d0.flow) : null,
+      var lastDay = r.book.length ? r.book[r.book.length - 1] : null, d0 = v.days[0], asOf = v.system.date || v.real.date;
+      // QQQM bought and held (2026-12-24): its index on each chart day · its % on the verdict's day (asOf), or not known
+      var bq = {};
+      each(Pm.benchOf(r, series, rates, BENCH), function (b) { if (isObj(b) && numOf(b.idx) != null) bq[b.date] = b.idx; });
+      var bAt = asOf && bq[asOf] != null ? bq[asOf] : null;
+      return { d0: r.d0, last: last, asOf: asOf, startValue: d0 && d0.system != null ? round2(d0.system - d0.flow) : null,
         real: { pct: v.real.pct, thb: v.real.thb }, system: { pct: v.system.pct, thb: v.system.thb }, verdict: v.verdict, cost: v.systemCostThb,
-        chart: v.days.map(function (d) { return { date: d.date, r: r3(d.realIdx), s: r3(d.systemIdx) }; }),
+        bench: { ticker: BENCH, pct: bAt == null ? null : bAt - 100, date: bAt == null ? null : asOf },
+        chart: v.days.map(function (d) { return { date: d.date, r: r3(d.realIdx), s: r3(d.systemIdx), q: r3(bq[d.date] != null ? bq[d.date] : null) }; }),
         flows: flows, flowTotal: round2(total), hints: Pm.cashHints(r, series, rates),
         orders: state.orders.map(function (o) { return { ticker: o.ticker, side: o.side, shares: o.shares, why: o.why, note: o.note || null }; }),
         trades: trades, you: you, held: held, flat: flat, cash: { you: realNow.cashThb, sys: state.cash }, wait: st.wait,
@@ -729,7 +749,7 @@
     }
     // the stocks either portfolio holds (or held) outside the kept scan, and PM's priced holdings (SGOV among them)
     function extraWanted(c, r) {
-      var want = [];
+      var want = [BENCH];   // QQQM bought and held (2026-12-24) — skipped when the kept scan has it (the watchlist)
       each(pmSleeve(c) && pmSleeve(c).holdings, function (h) { if (isObj(h) && h.priced !== false) want.push(h.ticker); });
       if (r) {
         Object.keys(r.start.holdings || {}).forEach(function (tk) { want.push(tk); });
