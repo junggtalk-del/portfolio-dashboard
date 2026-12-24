@@ -23,12 +23,17 @@
   //   baht ÷ the baht the system said. Per round trip, "exact" — in USD, price only (no fx, no fees), three ways:
   //   actual (the real shares and prices) · atSignal (the real shares at the signal's close) · system (the system's
   //   buy sizes, each sell the same fraction of its own holding, at the signal's close) → priceEffectUsd, sizeEffectUsd.
+  // 2026-12-24 (sdtl-2) — fills recorded in baht only (px "signal"): price = the signal's close, qty = baht ÷ (close × fx) ·
+  //   no price slip for them (est on the view · exact.priceReal false when no fill in the round trip has a real price) ·
+  //   pm (what AI Portfolio Manager got — system-trading-pm-write.js), pmWant and all ride along on the view for the card ·
+  //   a sell with all: true (ขายหมด) sells what the round trip holds then — its stored qty is only what was held when it
+  //   was saved (shares worked out from baht move when an earlier fill is edited; the round trip still closes).
   // Nothing that is not a number becomes 0: a broken fill is skipped with a warning (deleted / untagged: silently).
   // Pure: no DOM, no network, no storage, does not change what it is given.
   // Browser: window.SystemTradingLedger · Node: module.exports. ES5 only.
   // ============================================================
 
-  var VERSION = "sdtl-1";
+  var VERSION = "sdtl-2";
   var EPS = 1e-6;   // fewer shares than this left = none (fractional shares: 0.3 + 0.6 − 0.9 is not quite 0)
 
   function isObj(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
@@ -74,7 +79,9 @@
     if (qty === null || price === null || thb === null) return null;
     return { id: tr.id, ticker: ticker, date: tr.date, createdAt: typeof tr.createdAt === "string" ? tr.createdAt : "",
       side: tr.side, qty: qty, price: price, thb: thb, signal: signalOf(tr.signal),
-      note: typeof tr.note === "string" ? tr.note : "", idx: idx };
+      note: typeof tr.note === "string" ? tr.note : "", idx: idx,
+      est: tr.px === "signal", pm: isObj(tr.pm) ? tr.pm : null, pmWant: tr.pmWant === true ? true : tr.pmWant === false ? false : null,
+      all: tr.side === "sell" && tr.all === true };
   }
   // the order fills were typed in (createdAt, then their place in the list)
   function typed(a, b) {
@@ -95,9 +102,9 @@
         var j = i;
         while (j < fs.length && fs[j].date === fs[i].date) j++;
         var day = fs.slice(i, j), h = held, ok = true;
-        day.forEach(function (f) { if (f.side === "buy") h += f.qty; else { if (f.qty > h + EPS) ok = false; h = Math.max(0, h - f.qty); } });
+        day.forEach(function (f) { if (f.side === "buy") h += f.qty; else { var q = f.all ? h : f.qty; if (q > h + EPS) ok = false; h = Math.max(0, h - q); } });
         if (!ok) day.sort(buysFirst);
-        day.forEach(function (f, k) { f.seq = k; if (f.side === "buy") held += f.qty; else held = Math.max(0, held - f.qty); });
+        day.forEach(function (f, k) { f.seq = k; if (f.side === "buy") held += f.qty; else held = Math.max(0, held - (f.all ? held : f.qty)); });
         i = j;
       }
     });
@@ -127,7 +134,7 @@
   function sorted(trades) { return live(trades).list; }
 
   function slipOf(f) {
-    if (!f.signal) return null;
+    if (!f.signal || f.est) return null;   // a baht-only fill's price is the signal's close: no slip to tell
     var r = f.price / f.signal.close;
     return (f.side === "buy" ? r - 1 : 1 - r) * 100;
   }
@@ -161,7 +168,8 @@
     }
     var actual = way(a, c.open ? heldA : 0), atSignal = way(s, c.open ? heldA : 0), system = canSys ? way(y, c.open ? heldY : 0) : null;
     return { actual: actual, atSignal: atSignal, system: system, priceEffectUsd: actual.pnlUsd - atSignal.pnlUsd,
-      sizeEffectUsd: system ? atSignal.pnlUsd - system.pnlUsd : null };
+      sizeEffectUsd: system ? atSignal.pnlUsd - system.pnlUsd : null,
+      priceReal: fills.some(function (x) { return !x.est; }) };
   }
 
   function round2(v) { return Math.round(v * 100) / 100; }
@@ -177,9 +185,10 @@
     var open = Object.create(null), list = [];
     lt.list.forEach(function (f) {
       var c = open[f.ticker];
+      if (f.all && c && c.qty > EPS) f.qty = c.qty;
       var view = { id: f.id, date: f.date, side: f.side, qty: f.qty, price: f.price, thb: f.thb, usedQty: f.qty, usedThb: f.thb,
         heldBefore: c ? c.qty : 0, signal: f.signal, slipPct: slipOf(f), sizeRatio: f.signal && f.signal.thb ? f.thb / f.signal.thb : null,
-        note: f.note, oversold: false };
+        note: f.note, oversold: false, est: f.est, pm: f.pm, pmWant: f.pmWant, all: f.all };
       if (f.side === "buy") {
         if (!c) {
           c = { ticker: f.ticker, open: true, start: f.date, end: null, fills: [], boughtThb: 0, soldThb: 0, qty: 0, costThb: 0,

@@ -41,7 +41,7 @@ function sig(close, shares, thb, action, date) { return { date: date || "2026-11
 function run(trades, opts) { return L.cycles(trades, opts || {}); }
 
 // ---- 1. the module
-t("VERSION is sdtl-1", L.VERSION === "sdtl-1", L.VERSION);
+t("VERSION is sdtl-2 (2026-12-24: baht-only fills)", L.VERSION === "sdtl-2", L.VERSION);
 t("exports cycles · check · untagged · isSdt", typeof L.cycles === "function" && typeof L.check === "function" && typeof L.untagged === "function" && typeof L.isSdt === "function");
 
 // ---- 2. one closed round trip = baht in − baht out, exactly
@@ -304,6 +304,53 @@ t("exports cycles · check · untagged · isSdt", typeof L.cycles === "function"
   var u = L.untagged(list, ["AMZN", "GOOG", "MSFT"]).map(function (x) { return x.id; });
   t("untagged: watchlist stocks in USD, not tagged, not deleted (GOOGL → GOOG)", u.join() === "j1,j5", u);
   t("untagged: nothing to look at → []", L.untagged(null, ["AMZN"]).length === 0 && L.untagged(list, null).length === 0);
+})();
+
+// ---- 18. fills recorded in baht only (2026-12-24 · px "signal"): the price IS the signal's close — no price slip to tell
+//   spec: docs/superpowers/specs/2026-12-24-sdt-fill-baht-pm-design.md · the user: "ใส่เป็นจำนวนเงินบาทไปเลย ไม่ต้องมีจำนวนหุ้น หรือ ราคาที่ได้"
+(function () {
+  var mark = { at: "2026-12-24T03:00:00.000Z", ticker: "AAA", side: "buy", thb: 3400, stock: 3400, cash: -3400, removed: false, created: true, missing: false };
+  var b = tr("p1", "2026-12-02", "buy", 1, 100, 3400, { px: "signal", fx: 34, signal: sig(100, 1.2, 4000), pm: mark, pmWant: true });
+  var s1 = tr("p2", "2026-12-05", "sell", 1, 110, 3700, { px: "signal", fx: 34, signal: sig(110, null, null, "SELL", "2026-12-04") });
+  var res = L.cycles([b, s1]), f = res.cycles[0].fills;
+  t("a baht-only fill: no price slip (its price is the signal's close — always 'at the signal', saying so means nothing) · the size against the system still counts (3,400 ÷ 4,000)",
+    f[0].slipPct === null && f[1].slipPct === null && res.summary.buySlipN === 0 && res.summary.sellSlipN === 0 && res.summary.buySlipPct === null && near(f[0].sizeRatio, 0.85), f);
+  t("…marked est on the fill view · its PM marker and pmWant come along (the card says whether it is in AI Portfolio Manager)",
+    f[0].est === true && f[1].est === true && JSON.stringify(f[0].pm) === JSON.stringify(mark) && f[0].pmWant === true && f[1].pm === null && f[1].pmWant === null, f);
+  t("…the round trip against the system: the price part cannot be told (priceReal false) — the size part still can", res.cycles[0].exact && res.cycles[0].exact.priceReal === false, res.cycles[0].exact);
+  var real = L.cycles([tr("q1", "2026-12-02", "buy", 1, 101, 3400, { signal: sig(100, 1, 3400) }), tr("q2", "2026-12-05", "sell", 1, 110, 3700, { px: "signal", signal: sig(110, null, null, "SELL") })]);
+  t("…one fill with a real price in the round trip → priceReal true · that fill keeps its slip (+1%)", real.cycles[0].exact.priceReal === true && near(real.cycles[0].fills[0].slipPct, 1) && real.cycles[0].fills[0].est === false, real.cycles[0].exact);
+  t("…a marker that is not an object is no marker (pm null) · pmWant true / false as stored, anything else (absent: a fill from before) null", L.cycles([tr("r1", "2026-12-02", "buy", 1, 100, 3400, { pm: "yes", pmWant: "true" })]).cycles[0].fills[0].pm === null &&
+    L.cycles([tr("r2", "2026-12-02", "buy", 1, 100, 3400, { pm: "yes", pmWant: "true" })]).cycles[0].fills[0].pmWant === null && L.cycles([tr("r3", "2026-12-02", "buy", 1, 100, 3400, { pmWant: false })]).cycles[0].fills[0].pmWant === false);
+})();
+
+// ---- 19. ขายหมด (all: true · 2026-12-24): sells what is held then — shares worked out from baht move when an earlier fill
+//   is edited, and a sell-all must still close the round trip (the stored qty is only what was held when it was saved)
+(function () {
+  var b1 = tr("a1", "2026-12-02", "buy", 10, 100, 34000);
+  var sAll = tr("a2", "2026-12-05", "sell", 10, 110, 37400, { all: true });
+  var r0 = L.cycles([b1, sAll]);
+  t("a sell-all of the 10 held closes the round trip (as any sell of 10 would)", r0.cycles.length === 1 && r0.cycles[0].open === false && r0.problems.length === 0, r0.cycles[0]);
+  var b1b = tr("a1", "2026-12-02", "buy", 10.5, 100, 35700);
+  var r1 = L.cycles([b1b, sAll]);
+  t("…the buy edited to 10.5 shares → the sell-all sells 10.5, not its stored 10: closed, nothing left over · the fill shows 10.5 · profit on all of it (37,400 − 35,700)",
+    r1.cycles[0].open === false && r1.cycles[0].fills[1].qty === 10.5 && r1.cycles[0].fills[1].usedQty === 10.5 && near(r1.cycles[0].pnlThb, 1700) && r1.problems.length === 0, r1.cycles[0]);
+  var b1c = tr("a1", "2026-12-02", "buy", 9.5, 100, 32300);
+  var r2 = L.cycles([b1c, sAll]);
+  t("…edited down to 9.5 → it sells 9.5: no oversell, no problem", r2.cycles[0].open === false && r2.cycles[0].fills[1].qty === 9.5 && r2.cycles[0].fills[1].oversold === false && r2.problems.length === 0, r2);
+  t("…check() lets that edit through (a plain sell of 10 after it would break)", L.check([b1, sAll], b1c).ok === true && L.check([b1, tr("a3", "2026-12-05", "sell", 10, 110, 37400)], b1c).why === "breaks-later",
+    [L.check([b1, sAll], b1c), L.check([b1, tr("a3", "2026-12-05", "sell", 10, 110, 37400)], b1c)]);
+  var late = tr("a4", "2026-12-07", "buy", 2, 120, 8160);
+  var r3 = L.cycles([b1, sAll, late]);
+  t("…a buy after the sell-all opens a new round trip (2 held) — the sell-all took only what was held before it", r3.cycles.length === 2 && r3.cycles[0].open === false && r3.cycles[1].open === true && r3.cycles[1].qty === 2, r3.cycles);
+  var orphan = L.cycles([tr("a5", "2026-12-05", "sell", 3, 110, 11220, { all: true })]);
+  t("…a sell-all with nothing held is still an orphan (said, not counted)", orphan.cycles.length === 0 && orphan.problems.length === 1 && orphan.problems[0].why === "orphan", orphan);
+  t("…all only means something on a sell, and only when it is true (\"true\" · 1 · a buy with all: plain)",
+    L.cycles([b1, tr("a6", "2026-12-05", "sell", 5, 110, 18700, { all: "true" })]).cycles[0].qty === 5 && L.cycles([b1, tr("a7", "2026-12-05", "sell", 5, 110, 18700, { all: 1 })]).cycles[0].qty === 5 &&
+      L.cycles([tr("a8", "2026-12-02", "buy", 4, 100, 13600, { all: true })]).cycles[0].qty === 4);
+  // review (2026-12-24): the card tells a marker that matches its fill from one PM got before an edit — the sell-all flag is part of that
+  t("…the view of a fill says whether it is a sell-all (true on that sell · false on the buy and on a plain sell)",
+    r0.cycles[0].fills[1].all === true && r0.cycles[0].fills[0].all === false && L.cycles([b1, tr("a9", "2026-12-05", "sell", 5, 110, 18700)]).cycles[0].fills[1].all === false, r0.cycles[0].fills);
 })();
 
 console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");

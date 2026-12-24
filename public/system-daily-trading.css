@@ -431,8 +431,19 @@ a.sdt-alert-last:hover { border-color: var(--gc-ink); }
 .sdt-trf-f .gc-field { width: 100%; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sdt-trf-f .gc-field[aria-invalid="true"] { border-color: var(--sdt-sell); box-shadow: 0 0 0 1px var(--sdt-sell); }
 .sdt-trf-btns { display: flex; flex-wrap: wrap; gap: 8px 10px; margin: 0; }
-/* ขายหมด is always in the form and shown or hidden in place — .gc-btn's inline-flex would beat the browser's [hidden] */
-.sdt-trf-all[hidden] { display: none; }
+/* 2026-12-24 baht only: the share count worked out under the fields · the AI Portfolio Manager box and what PM gets */
+.sdt-trf-calc { margin: 0; min-height: 18px; font-size: 12.5px; line-height: 1.55; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }
+.sdt-trf-pmrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0; }
+.sdt-trf-pm { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; font-size: 13.5px; font-weight: 700; color: var(--gc-ink); cursor: pointer; }
+.sdt-trf-pm input { width: 18px; height: 18px; margin: 0; accent-color: var(--sdt-buy); }
+.sdt-trf-pm input:disabled + span { color: var(--gc-ink-2); }
+.sdt-trf-pmtxt { font-size: 12.5px; line-height: 1.55; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }
+/* a fill's place in AI Portfolio Manager (on its row) · the ≈ share counts · the link after a save */
+.sdt-fill-pm { font-size: 12px; color: var(--gc-ink-2); }
+.sdt-fill-pm-in { color: var(--sdt-up); }
+.sdt-fill-pm-out { color: var(--sdt-warn); }
+.sdt-cy-estnote { margin: 0; font-size: 12px; line-height: 1.5; color: var(--gc-ink-2); }
+.sdt-tr-pmlink { color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
 /* "บันทึกว่าทำแล้ว" · "บันทึกว่าไม่ทำ" (2026-12-18) on a signal tile: two quiet buttons at its foot, side by side —
    one under the other on a narrow phone */
 .sdt-sig-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-self: start; margin-top: 4px; }

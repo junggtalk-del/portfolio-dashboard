@@ -1298,10 +1298,12 @@
   // each is redrawn on its own afterwards
   var trades = null;
   // what the trades card reads at every draw: the kept closes, the rate, the lock and the tickers watched · 2026-12-18:
-  // Model 7C's list (a skip freezes its judgment) and what to do when the skips change (the signals are drawn again)
+  // Model 7C's list (a skip freezes its judgment) and what to do when the skips change (the signals are drawn again) ·
+  // 2026-12-24: a fill wrote AI Portfolio Manager → it is read again (the signals follow what PM holds now)
   function tradesCtx() {
     return { locked: locked(), series: state.series, fx: state.fx, tickers: tickers(), watchlist: state.cfg ? watchlistOf(state.cfg) : null,
-      onSkips: function () { if (pageRoot && mounted(pageRoot)) drawResults(pageRoot); } };
+      onSkips: function () { if (pageRoot && mounted(pageRoot)) drawResults(pageRoot); },
+      onPm: function () { if (pageRoot && mounted(pageRoot) && readsPm()) readPm(pageRoot); } };
   }
   // the signals the user chose not to act on: the trades card's (the journal it read, with this browser's queue) — the
   // list kept for every page when there is no card

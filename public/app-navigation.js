@@ -579,11 +579,11 @@
   //    their alerts (cal "7d": calendar days, no grade) are counted here like a stock's.
   const SDT_SCRIPTS = [
     ["AITechnicalIndicators", "/technical-indicators.js?v=20260617-action-priority"],
-    ["SystemTrading", "/system-trading-engine.js?v=20261224-r13-sdt-7"],
-    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20261224-r13-sdt-7"],
+    ["SystemTrading", "/system-trading-engine.js?v=20261224-r14-sdt-7"],
+    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20261224-r14-sdt-7"],
     ["ForeignSleeve", "/foreign-sleeve.js?v=20261109-fs-4"],
-    ["SystemTradingPM", "/system-trading-pm.js?v=20261224-r13-sdt-7"],
-    ["SystemTradingStore", "/system-trading-store.js?v=20261224-r13-sdt-7"]
+    ["SystemTradingPM", "/system-trading-pm.js?v=20261224-r14-sdt-7"],
+    ["SystemTradingStore", "/system-trading-store.js?v=20261224-r14-sdt-7"]
   ];
   //  · 2026-12-18 · บันทึกว่าไม่ทำ: a signal the user chose not to act on (sdtSkips_v1 — the same stock · kind · run as
   //    the alert) is not counted. The alert itself is kept as found. The same run = the same first day, or a first day no
