@@ -30,7 +30,6 @@ const LOCAL_JOURNAL_FILE = path.join(LOCAL_DATA_DIR, "decision-journal.json");
 const LOCAL_PM_SETTINGS_FILE = path.join(LOCAL_DATA_DIR, "pm-settings.json");
 const LOCAL_SDT_SETTINGS_FILE = path.join(LOCAL_DATA_DIR, "sdt-settings.json");
 const LOCAL_SDT_PORT_FILE = path.join(LOCAL_DATA_DIR, "sdt-port.json");
-const LOCAL_AI_UNIVERSE_FILE = path.join(LOCAL_DATA_DIR, "ai-universe.json");
 const LOCAL_THAI_NAV_CACHE_FILE = path.join(LOCAL_DATA_DIR, "thai-fund-nav-cache.json");
 const LOCAL_MARKET_DATA_CACHE_FILE = path.join(LOCAL_DATA_DIR, "market-data-cache.json");
 const ENABLE_LOCAL_FALLBACK = String(process.env.ENABLE_LOCAL_FALLBACK || "").toLowerCase() === "true";
@@ -47,40 +46,11 @@ const MIME_TYPES = {
 };
 const PORTFOLIO_SCHEMA = process.env.SUPABASE_SCHEMA || "portfolio_dashboard";
 const PORTFOLIO_STATE_ID = "main";
-const AI_UNIVERSE_STATE_ID = "ai_boom_universe_main";
 const THAI_FUND_SYMBOL_ALIASES = {
   "K-GTECHRMF": "K-GTECHRMF",
   KGTECHRMF: "K-GTECHRMF",
   "K-USXNDQRMF": "K-USXNDQRMF",
   KUSXNDQRMF: "K-USXNDQRMF"
-};
-const THAI_STOCK_SYMBOL_ALIASES = {
-  "GULF.BK": "GULF.BK",
-  GULFBK: "GULF.BK",
-  GULF: "GULF.BK"
-};
-const THAI_INDEX_SYMBOL_ALIASES = {
-  SET: "^SET.BK",
-  "SET.BK": "^SET.BK",
-  "^SET.BK": "^SET.BK",
-  SETINDEX: "^SET.BK",
-  SET50: "^SET50.BK",
-  "SET50.BK": "^SET50.BK",
-  "^SET50.BK": "^SET50.BK",
-  SET50INDEX: "^SET50.BK",
-  SET100: "^SET100.BK",
-  "SET100.BK": "^SET100.BK",
-  "^SET100.BK": "^SET100.BK",
-  SET100INDEX: "^SET100.BK"
-};
-const US_INDEX_SYMBOL_ALIASES = {
-  SPX: "^GSPC",
-  "^GSPC": "^GSPC",
-  GSPC: "^GSPC",
-  IXIC: "^IXIC",
-  "^IXIC": "^IXIC",
-  NDX: "^NDX",
-  "^NDX": "^NDX"
 };
 const THAI_FUND_PROVIDER_CONFIG = {
   "K-GTECHRMF": {
@@ -536,114 +506,6 @@ function writeLocalSdtPortData(data) {
     JSON.stringify({ data, updatedAt: new Date().toISOString() }, null, 2),
     "utf8"
   );
-}
-
-function sanitizeAiUniverseState(data) {
-  const safe = data && typeof data === "object" ? data : {};
-  const seen = new Set();
-  const userAssets = (Array.isArray(safe.userAssets) ? safe.userAssets : []).filter((asset) => {
-    const key = canonicalAiUniverseSymbol(asset?.ticker);
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    asset.ticker = key;
-    return true;
-  });
-  return {
-    userAssets,
-    removedIds: Array.isArray(safe.removedIds) ? safe.removedIds : []
-  };
-}
-
-function canonicalAiUniverseSymbol(rawTicker) {
-  const normalized = String(rawTicker || "").trim().toUpperCase().replace(/[^A-Z0-9.^-]/g, "");
-  const compact = normalized.replace(/[^A-Z0-9]/g, "");
-  return (
-    THAI_INDEX_SYMBOL_ALIASES[normalized] ||
-    THAI_INDEX_SYMBOL_ALIASES[compact] ||
-    US_INDEX_SYMBOL_ALIASES[normalized] ||
-    US_INDEX_SYMBOL_ALIASES[compact] ||
-    THAI_FUND_SYMBOL_ALIASES[normalized] ||
-    THAI_FUND_SYMBOL_ALIASES[compact] ||
-    THAI_STOCK_SYMBOL_ALIASES[normalized] ||
-    THAI_STOCK_SYMBOL_ALIASES[compact] ||
-    normalized
-  );
-}
-
-function readLocalAiUniverseState() {
-  try {
-    if (!fs.existsSync(LOCAL_AI_UNIVERSE_FILE)) return sanitizeAiUniverseState(null);
-    const raw = fs.readFileSync(LOCAL_AI_UNIVERSE_FILE, "utf8");
-    if (!raw.trim()) return sanitizeAiUniverseState(null);
-    const parsed = JSON.parse(raw);
-    return sanitizeAiUniverseState(parsed?.data);
-  } catch (_error) {
-    return sanitizeAiUniverseState(null);
-  }
-}
-
-function writeLocalAiUniverseState(data) {
-  fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true });
-  fs.writeFileSync(
-    LOCAL_AI_UNIVERSE_FILE,
-    JSON.stringify({ data: sanitizeAiUniverseState(data), updatedAt: new Date().toISOString() }, null, 2),
-    "utf8"
-  );
-}
-
-async function handleAiUniverse(req, res) {
-  const useSupabase = hasSupabaseCoreConfig();
-
-  try {
-    if (!useSupabase) {
-      if (req.method === "GET") {
-        sendJson(res, 200, { data: readLocalAiUniverseState(), mode: "local-fallback" });
-        return;
-      }
-
-      if (req.method === "PUT") {
-        const body = await getRequestBody(req);
-        writeLocalAiUniverseState(body?.data ?? null);
-        sendJson(res, 200, { ok: true, mode: "local-fallback" });
-        return;
-      }
-
-      sendJson(res, 405, { error: "Method not allowed." });
-      return;
-    }
-
-    if (!isPortfolioPasswordValid(req)) {
-      sendJson(res, 401, { error: "Unauthorized: missing or incorrect password." });
-      return;
-    }
-
-    if (req.method === "GET") {
-      const endpoint = `${getSupabaseUrl()}/rest/v1/app_state?id=eq.${AI_UNIVERSE_STATE_ID}&select=data`;
-      const response = await fetch(endpoint, { headers: portfolioHeaders() });
-      if (!response.ok) throw new Error(await response.text());
-      const rows = await response.json();
-      sendJson(res, 200, { data: sanitizeAiUniverseState(rows[0]?.data), mode: "supabase" });
-      return;
-    }
-
-    if (req.method === "PUT") {
-      const body = await getRequestBody(req);
-      const endpoint = `${getSupabaseUrl()}/rest/v1/app_state`;
-      const payload = sanitizeAiUniverseState(body?.data);
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: portfolioHeaders({ prefer: "resolution=merge-duplicates,return=minimal" }),
-        body: JSON.stringify([{ id: AI_UNIVERSE_STATE_ID, data: payload, updated_at: new Date().toISOString() }])
-      });
-      if (!response.ok) throw new Error(await response.text());
-      sendJson(res, 200, { ok: true, mode: "supabase" });
-      return;
-    }
-
-    sendJson(res, 405, { error: "Method not allowed." });
-  } catch (error) {
-    sendJson(res, 500, { error: error.message });
-  }
 }
 
 async function handlePortfolio(req, res) {
@@ -1174,11 +1036,6 @@ const server = http.createServer((req, res) => {
 
   if (requestUrl.pathname === "/api/portfolio") {
     handlePortfolio(req, res);
-    return;
-  }
-
-  if (requestUrl.pathname === "/api/ai-universe") {
-    handleAiUniverse(req, res);
     return;
   }
 

@@ -4,8 +4,8 @@
 // ผู้ใช้: "ตัดหน้า Action center, Thai Catalyst Hunter, AI Cycle Intelligence, Market Scanner, Accumulation Center ออก
 //          แต่ก่อนตัดออก เช็คว่า ข้อมูลพวกนี้ใช้กับส่วนของ portfolio ฉันหรือไม่"
 // ตรวจแล้ว: ไม่มีหน้าพอร์ตตัวไหนอ่านข้อมูลที่ 5 หน้านี้สร้าง — ของที่ใช้ร่วม (portfolio-manager-engine · thesis-* ·
-// ai-rotation-engine · ai-boom-universe-* · /api/ai-universe ที่ Load Latest Data อ่าน · lib/discovery/thaiDrAdapter.js
-// ของ Thai DR Monitor) ต้องอยู่ต่อ
+// ai-rotation-engine · ai-boom-universe-* · lib/discovery/thaiDrAdapter.js
+// ของ Thai DR Monitor) ต้องอยู่ต่อ · /api/ai-universe ถูกลบตามมาทีหลัง (Load Latest Data ดึงบริษัทใน Thesis แทน — snapshot-universe-test.js)
 //
 // สิ่งที่ต้องจริงเสมอ:
 //   · ไฟล์หน้า + สคริปต์/สไตล์ที่มีแต่ 5 หน้านี้ใช้ + API ของ Scanner / Catalyst Hunter + โค้ดฝั่งเซิร์ฟเวอร์ที่มีแต่ API นั้นใช้ = ลบแล้ว
@@ -38,7 +38,7 @@ var CUT_ASSETS = ["accumulation-page.js", "accumulation.css", "action-center-pag
 var CUT_SERVER = ["api/catalyst-scan.js", "api/thai-stock-scanner.js", "lib/evidence", "lib/discovery/registry.js",
   "lib/discovery/kaohoonAdapter.js", "lib/discovery/thaiviAdapter.js", "lib/discovery/userProvidedAdapter.js",
   "lib/thaiUniverseFull.js", "lib/config/thaiStockUniverse.js", "lib/config/thaiStockUniverse.ts"];
-var KEPT = ["api/ai-universe.js", "api/thai-dr.js", "lib/discovery/thaiDrAdapter.js", "public/portfolio-manager-engine.js",
+var KEPT = ["api/thai-dr.js", "lib/discovery/thaiDrAdapter.js", "public/portfolio-manager-engine.js",
   "public/thesis-engine.js", "public/thesis-data.js", "public/thesis-reconcile.js", "public/ai-rotation-engine.js",
   "public/ai-boom-universe-data.js", "public/ai-boom-universe-scoring.js", "public/signal-quality.js",
   "public/technical-indicators.js", "public/intelligence-engine.js", "public/valuation-engine.js", "public/data-snapshot.js"];

@@ -315,15 +315,42 @@
     };
   }
 
+  // บริษัทใน Investment Thesis (ผู้ใช้สั่ง 2026-12-24: เลิกดึงหุ้นที่เคยเพิ่มใน Action Center — หน้าถูกตัด — แล้วดึงบริษัทใน Thesis แทน)
+  //   หน้า Thesis / PM อ่านราคา + สัญญาณเทคนิคของแต่ละบริษัทจาก snapshot นี้ → กด Load Latest Data หน้าไหนก็ต้องได้ชุดเดียวกัน
+  //   หน้าที่โหลด thesis-data.js แล้วใช้ window.ThesisData · หน้าอื่นอ่าน /thesis-data.js เป็นข้อความแล้ว JSON.parse (ไม่รันสคริปต์)
+  //   อ่านไม่ได้ → [] (ดึงชุดที่เหลือตามเดิม ไม่ throw) · ตัวสำรองใน app-navigation.js ทำแบบเดียวกัน
+  function thesisDataFromText(text) {
+    const s = String(text || "");
+    const head = "var ThesisData = ";
+    const start = s.indexOf(head);
+    const footer = start < 0 ? -1 : s.indexOf("if (typeof window", start);
+    const end = footer < 0 ? -1 : s.lastIndexOf(";", footer);
+    if (start < 0 || end <= start) return null;
+    try { return JSON.parse(s.slice(start + head.length, end)); } catch (_error) { return null; }
+  }
+
+  async function loadThesisAssets() {
+    const own = window.ThesisData;
+    let data = own && own.companies && typeof own.companies === "object" ? own : null;
+    if (!data) {
+      try {
+        const response = await originalFetch("/thesis-data.js", { cache: "no-cache" });
+        if (response.ok) data = thesisDataFromText(await response.text());
+      } catch (_error) {}
+    }
+    const companies = data && data.companies && typeof data.companies === "object" ? data.companies : {};
+    return Object.keys(companies).map((key) => {
+      const company = companies[key] && typeof companies[key] === "object" ? companies[key] : {};
+      const ticker = typeof company.ticker === "string" && company.ticker.trim() ? company.ticker.trim() : key;
+      return { ticker, name: typeof company.name === "string" && company.name ? company.name : ticker };
+    });
+  }
+
   async function loadUniverseAssets() {
     const assets = [];
     const seedAssets = window.AIBoomUniverseSeed?.ai_boom_universe || [];
     assets.push(...seedAssets);
-    try {
-      const response = await originalFetch("/api/ai-universe?snapshot=bypass", { cache: "no-store" });
-      const payload = response.ok ? await response.json() : null;
-      assets.push(...(payload?.data?.userAssets || []));
-    } catch (_error) {}
+    assets.push(...(await loadThesisAssets()));
     try {
       const response = await originalFetch("/api/portfolio-holdings", { cache: "no-store" });
       const payload = response.ok ? await response.json() : null;

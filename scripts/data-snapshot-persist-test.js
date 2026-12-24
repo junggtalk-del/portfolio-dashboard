@@ -96,7 +96,6 @@ function marketPayload(sym) {
 }
 function fakeFetch(url) {
   var u = String(url);
-  if (/^\/api\/ai-universe/.test(u)) return Promise.resolve(fakeResponse(200, { data: { userAssets: [] } }));
   if (/^\/api\/portfolio-holdings/.test(u)) return Promise.resolve(fakeResponse(200, { data: [] }));
   if (/^\/api\/market-risk/.test(u)) return Promise.resolve(fakeResponse(200, { risk: { score: 40 } }));
   if (/^\/api\/portfolio(\?|$)/.test(u)) return Promise.resolve(fakeResponse(200, { data: null }));
