@@ -75,6 +75,7 @@ html, body { margin: 0; min-height: 100%; }
 .m7-trk { display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 12px; border-radius: 18px; background: rgba(255, 255, 255, 0.07); }
 .m7-trk[hidden] { display: none; }
 .m7-trk-h { margin: 0; font-size: 17px; font-weight: 800; }
+.m7-nw { white-space: nowrap; }
 .m7-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .m7-chips button { min-height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.22); background: transparent; color: #f5f5fa;
   font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }

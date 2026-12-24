@@ -30,13 +30,19 @@ var NOW = Date.parse("2026-12-19T03:00:00Z");   // Friday's close is final
 console.log("== the module ==");
 // p7c-2 (2026-12-23): signals carry ROC 63 and are ordered by it · the answer carries the track record (+ QQQ)
 // p7c-3 (2026-12-24): the comparison line is QQQM (the user: "QQQM ก็เหมือนกัน คือ ซื้อแล้วถือ") and the answer names it (track.bench)
-// p7c-4 (2026-12-24 · the user: "ขอผลตอบแทนย้อนหลัง 2,3,4,5.10 ปี ด้วยสิ"): windows of 2 · 3 · 4 · 5 · 10 years · QQQM began
-// 13 Oct 2020, so a window that starts before its first close is measured on QQQ (the same Nasdaq-100) and says so
-t("lib/public-7c-signals.js loads · VERSION p7c-4 · ALERT_DAYS 3 · BENCHMARK QQQM · ALT_BENCHMARK QQQ",
-  L.VERSION === "p7c-4" && L.ALERT_DAYS === 3 && L.BENCHMARK === "QQQM" && L.ALT_BENCHMARK === "QQQ");
-t("p7c-4: closes fetched far enough back for 10 years + SMA 200 + the walk settling (HISTORY_DAYS ≥ 4,200, used for the fetch's start)",
-  typeof L.HISTORY_DAYS === "number" && L.HISTORY_DAYS >= 4200 &&
-  /HISTORY_DAYS \* DAY_MS/.test(require("fs").readFileSync(require("path").join(__dirname, "..", "lib", "public-7c-signals.js"), "utf8")), L.HISTORY_DAYS);
+// p7c-4 (2026-12-24) added 2 · 3 · 4 · 5 · 10 year windows · p7c-5 (the same day, the user: "เอาผลตอบแทนย้อนหลังออกไปดีกว่า
+// เอาแค่ ตั้งแต่ 22/12") took every back-tested window away — the record is "since 22 Dec" only, measured on QQQM
+t("lib/public-7c-signals.js loads · VERSION p7c-5 · ALERT_DAYS 3 · BENCHMARK QQQM · no QQQ stand-in any more",
+  L.VERSION === "p7c-5" && L.ALERT_DAYS === 3 && L.BENCHMARK === "QQQM" && L.ALT_BENCHMARK === undefined);
+// the fetch starts at a fixed day — 800 days before 22 Dec 2026 — so the system's position on 22 Dec (where the record opens) is
+// worked out from the same closes every day; a start that slid with today would move it (and drop 22 Dec out of reach ~2029)
+var SRC7 = require("fs").readFileSync(require("path").join(__dirname, "..", "lib", "public-7c-signals.js"), "utf8");
+t("p7c-5: closes fetched from 13 Oct 2024 (800 days before 22 Dec 2026) — on 24 Dec 2026 and in 2030 alike · the fetch uses it",
+  typeof L.historyStart === "function" && L.historyStart(Date.parse("2026-12-24T03:00:00Z")) === "2024-10-13" &&
+  L.historyStart(Date.parse("2030-06-01T00:00:00Z")) === "2024-10-13" && /historyStart\(/.test(SRC7.slice(SRC7.indexOf("function defaultDeps"))),
+  typeof L.historyStart === "function" ? [L.historyStart(Date.parse("2026-12-24T03:00:00Z")), L.historyStart(Date.parse("2030-06-01T00:00:00Z"))] : null);
+t("…a clock before 22 Dec still gets 800 days of closes (the earlier of the two starts)",
+  typeof L.historyStart === "function" && L.historyStart(Date.parse("2026-01-01T00:00:00Z")) === new Date(Date.parse("2026-01-01T00:00:00Z") - 800 * DAY).toISOString().slice(0, 10));
 
 // (final review 1) a signal's day = trading days in the stock's own closes from its date to the page's close, both counted —
 // the full page's runBars — never weekdays: a market holiday has no bar and must not use up a day
@@ -139,112 +145,76 @@ t("…after เติมกลับ the slot is all in shares again (the next b
   !!top && top.i + 1 < cT.length && Math.abs(STp.values[top.i + 1] / STp.values[top.i] - cT[top.i + 1] / cT[top.i]) < 1e-12, top);
 t("simulate: junk / short in → no fills, nothing held, no throw", L.simulate(null).fills.length === 0 && L.simulate([["2026-01-02", 5]]).held === "none");
 
-console.log("== the track record: periods ==");
-t("monthsBefore: 18 Dec −1 → 18 Nov · 31 Mar −1 → 28 Feb (29 in 2024) · 31 Dec −6 → 30 Jun · 15 Jan −1 → 15 Dec last year · junk → null",
-  L.monthsBefore("2026-12-18", 1) === "2026-11-18" && L.monthsBefore("2026-03-31", 1) === "2026-02-28" && L.monthsBefore("2024-03-31", 1) === "2024-02-29" &&
-  L.monthsBefore("2026-12-31", 6) === "2026-06-30" && L.monthsBefore("2026-01-15", 1) === "2025-12-15" && L.monthsBefore("x", 1) === null);
-var D2 = weekdays(320, LAST);
+console.log("== the track record: since 22 Dec — the only window (p7c-5) ==");
+// 2026-12-24 (the user): "เอาผลตอบแทนย้อนหลังออกไปดีกว่า เอาแค่ ตั้งแต่ 22/12" — the 1 month … 10 year windows are gone; the record
+// counts from the close the page went live (LIVE_FROM) and grows by itself every day
+var LIVE = L.LIVE_FROM, END = "2027-01-29";                    // a Friday, 27 closes after 22 Dec
+var D2 = weekdays(340, END);
 function ser(dates, f) { return dates.map(function (d, i) { return [d, f(i)]; }); }
 function at(s, day) { var r = null; s.forEach(function (p) { if (p[0] <= day) r = p; }); return r; }
 function r4(x) { return Math.round(x * 1e4) / 1e4; }
-var TA = ser(D2, function (i) { return 100 + i; });          // bought on bar 199, filled bar 200 (~early Jul), held since
+var TA = ser(D2, function (i) { return 100 + i; });          // bought on bar 199, filled bar 200 (mid 2026), held since
 var TB = ser(D2, function (i) { return 500 - i; });          // always under its SMA 200: never bought (cash 1)
-var TQ = ser(D2, function (i) { return 200 + i; });          // QQQ
-var TE = ser(D2.slice(-230), function (i) { return 100 + i; });   // only 230 closes: none on the 1-year start
-var TR = L.trackRecord({ series: { AAA: TA, BBB: TB, EEE: TE }, qqq: TQ, asOf: LAST });
-t("periods 1m · 3m · 6m · 1y · live, starting 18 Nov · 18 Sep · 18 Jun · 18 Dec 2025 · 22 Dec 2026", !!TR &&
-  same(TR.periods.map(function (p) { return p.key; }), ["1m", "3m", "6m", "1y", "live"]) &&
-  same(TR.periods.map(function (p) { return p.from; }), ["2026-11-18", "2026-09-18", "2026-06-18", "2025-12-18", "2026-12-22"]), TR && TR.periods.map(function (p) { return [p.key, p.from]; }));
-var P1 = TR.periods[0], bA = at(TA, "2026-11-18")[1], bB = at(TB, "2026-11-18")[1], bQ = at(TQ, "2026-11-18")[1];
-var rA = 419 / bA, rB = 181 / bB, rQ = 519 / bQ, rE = 329 / at(TE, "2026-11-18")[1];
-// EEE's ซื้อ filled early Nov (its bar 200), so it is held all month too
-t("1m, three stocks: AAA and EEE held all month, BBB cash → system = (rAAA + rEEE + 1) / 3 − 1 · hold = (rAAA + rBBB + rEEE) / 3 − 1",
+var TQ = ser(D2, function (i) { return 200 + i; });          // QQQM
+var TE = ser(D2.slice(-245), function (i) { return 100 + i; });   // 245 closes: its ซื้อ filled late Nov, held through the window
+var TR = L.trackRecord({ series: { AAA: TA, BBB: TB, EEE: TE }, qqq: TQ, asOf: END });
+t("one window only — live, from 22 Dec 2026 to the page's close (no 1 เดือน … 10 ปี, though the closes reach back far enough for 1 เดือน)",
+  !!TR && same(TR.periods.map(function (p) { return [p.key, p.from, p.to]; }), [["live", LIVE, END]]), TR && TR.periods.map(function (p) { return [p.key, p.from, p.to]; }));
+var P1 = TR.periods[0];
+var rA = at(TA, END)[1] / at(TA, LIVE)[1], rB = at(TB, END)[1] / at(TB, LIVE)[1], rQ = at(TQ, END)[1] / at(TQ, LIVE)[1], rE = at(TE, END)[1] / at(TE, LIVE)[1];
+t("three stocks: AAA and EEE held through the window, BBB cash → system = (rAAA + rEEE + 1) / 3 − 1 · hold = (rAAA + rBBB + rEEE) / 3 − 1 · n 3",
   P1.n === 3 && P1.sys === r4((rA + rE + 1) / 3 - 1) && P1.hold === r4((rA + rB + rE) / 3 - 1), { sys: P1.sys, want: r4((rA + rE + 1) / 3 - 1), hold: P1.hold, n: P1.n });
-t("…QQQ line = 519 / its 18 Nov close − 1", P1.qqq === r4(rQ - 1), { qqq: P1.qqq, want: r4(rQ - 1) });
-var P1two = L.trackRecord({ series: { AAA: TA, BBB: TB }, qqq: TQ, asOf: LAST }).periods[0];
-t("two stocks only: system = (AAA + cash) / 2 · hold = (AAA + BBB) / 2 · no trades in the month",
+t("…QQQM line = its 29 Jan close ÷ its 22 Dec close − 1 · no trades inside the window (EEE's ซื้อ filled before 22 Dec)",
+  P1.qqq === r4(rQ - 1) && P1.trades === 0, { qqq: P1.qqq, want: r4(rQ - 1), trades: P1.trades });
+t("held / of: the system holds AAA and EEE now, not BBB → 2 of 3", TR.held === 2 && TR.of === 3, { held: TR.held, of: TR.of });
+var P1two = L.trackRecord({ series: { AAA: TA, BBB: TB }, qqq: TQ, asOf: END }).periods[0];
+t("two stocks only: system = (AAA + cash) / 2 · hold = (AAA + BBB) / 2 · n 2",
   P1two.sys === r4((rA + 1) / 2 - 1) && P1two.hold === r4((rA + rB) / 2 - 1) && P1two.trades === 0 && P1two.n === 2, P1two);
-t("…the curve starts at the start date (1, 1, 1) and ends on the page's close date with the same numbers as the summary",
-  same(P1two.curve[0], ["2026-11-18", 1, 1, 1]) && P1two.curve[P1two.curve.length - 1][0] === LAST &&
+t("…the curve starts at 22 Dec (1, 1, 1) and ends on the page's close with the same numbers as the summary",
+  same(P1two.curve[0], [LIVE, 1, 1, 1]) && P1two.curve[P1two.curve.length - 1][0] === END &&
   Math.abs(P1two.curve[P1two.curve.length - 1][1] - (P1two.sys + 1)) < 1.5e-4 && Math.abs(P1two.curve[P1two.curve.length - 1][3] - (P1two.qqq + 1)) < 1.5e-4,
   [P1two.curve[0], P1two.curve[P1two.curve.length - 1]]);
 t("…deepest fall: the system only rises (0) · hold only falls (BBB falls faster) → its deepest fall is where it ends",
   P1two.ddSys === 0 && P1two.ddHold < 0 && Math.abs(P1two.ddHold - P1two.hold) < 2e-4, { ddSys: P1two.ddSys, ddHold: P1two.ddHold, hold: P1two.hold });
-var P6 = TR.periods[2], P12 = TR.periods[3];
-t("6m (from 18 Jun): AAA was still cash then — its ซื้อ filled inside the window counts as a trade (EEE's too)",
-  P6.trades === 2 && P6.n === 3, { trades: P6.trades, n: P6.n });
-t("1y: EEE has no close on the start date → left out of that window (n 2)", P12.n === 2, P12.n);
-t("held / of: the system holds AAA and EEE now, not BBB → 2 of 3", TR.held === 2 && TR.of === 3, { held: TR.held, of: TR.of });
-var PL = TR.periods[4];
-t("live (22 Dec) with no close after it yet → one point, all 0, no trades", PL.curve.length === 1 && PL.sys === 0 && PL.hold === 0 && PL.trades === 0, PL);
-var TX = ser(D2, function (i) { return i < 318 ? 100 + i : i === 318 ? 150 : 140; });
-var PX = L.trackRecord({ series: { AAA: TX }, qqq: null, asOf: LAST }).periods[0];
-t("a ขาย inside the month (bar 318) fills at the next close (140) paying 0.3% → system = 140 × 0.997 / start close − 1 · one trade",
-  PX.sys === r4(140 * 0.997 / at(TX, "2026-11-18")[1] - 1) && PX.trades === 1, { sys: PX.sys, want: r4(140 * 0.997 / at(TX, "2026-11-18")[1] - 1), trades: PX.trades });
-t("no QQQ closes → the QQQ numbers are null (never 0) and the curve's third value is null", PX.qqq === null && PX.ddQqq === null && PX.curve.every(function (c) { return c[3] === null; }), PX);
-// p7c-3 final review: the index's closes stop before the stocks' (its newest row missing, or ended before the window) — it was measured
-// to an earlier day, or not at all (0.0%, DD 0.0%) under the window's "→ 18 ธ.ค." · the index line needs a close on the window's last day
-var TQlate = TQ.slice(0, -1);                                   // QQQM's 18 Dec row missing — the stocks have it
-var PQ1 = L.trackRecord({ series: { AAA: TA, BBB: TB }, qqq: TQlate, asOf: LAST }).periods;
-t("the index has no close on the window's last day (its newest row missing) → its numbers are null in every window (ไม่มีข้อมูล, never measured to an earlier day)",
-  PQ1.length === 5 && PQ1.every(function (p) { return p.qqq === null && p.ddQqq === null && p.curve.every(function (c) { return c[3] === null; }); }), PQ1.map(function (p) { return [p.key, p.qqq, p.ddQqq]; }));
-var TQold = TQ.filter(function (p) { return p[0] < "2026-11-10"; });   // the index ended before the 1-month window (18 Nov)
-var PQ2 = L.trackRecord({ series: { AAA: TA, BBB: TB }, qqq: TQold, asOf: LAST }).periods[0];
+var TN = ser(D2.slice(-210), function (i) { return 100 + i; });   // its ซื้อ fills on its bar 200 — inside the window
+var fillDay = D2[D2.length - 210 + 200];
+var PN = L.trackRecord({ series: { AAA: TA, NNN: TN }, qqq: TQ, asOf: END }).periods[0];
+t("a ซื้อ filled inside the window counts as a trade · that slot is cash until the fill, then 0.997 × close ÷ the fill's close",
+  fillDay > LIVE && PN.trades === 1 && PN.sys === r4((rA + 0.997 * at(TN, END)[1] / at(TN, fillDay)[1]) / 2 - 1),
+  { fillDay: fillDay, trades: PN.trades, sys: PN.sys, want: r4((rA + 0.997 * at(TN, END)[1] / at(TN, fillDay)[1]) / 2 - 1) });
+var TX = ser(D2, function (i) { return i < 336 ? 100 + i : i === 336 ? 150 : 140; });
+var PX = L.trackRecord({ series: { AAA: TX }, qqq: null, asOf: END }).periods[0];
+t("a ขาย inside the window (26 Jan) fills at the next close (140) paying 0.3% → system = 140 × 0.997 / its 22 Dec close − 1 · one trade",
+  PX.sys === r4(140 * 0.997 / at(TX, LIVE)[1] - 1) && PX.trades === 1, { sys: PX.sys, want: r4(140 * 0.997 / at(TX, LIVE)[1] - 1), trades: PX.trades });
+t("no QQQM closes → its numbers are null (never 0) and the curve's third value is null", PX.qqq === null && PX.ddQqq === null && PX.curve.every(function (c) { return c[3] === null; }), PX);
+// p7c-3 final review: the index's closes stop before the stocks' — measured to an earlier day, or not at all — so it needs a close on the window's last day
+var PQ1 = L.trackRecord({ series: { AAA: TA, BBB: TB }, qqq: TQ.slice(0, -1), asOf: END }).periods[0];
+t("the index has no close on the window's last day (its newest row missing) → null (ไม่มีข้อมูล, never measured to an earlier day)",
+  PQ1.qqq === null && PQ1.ddQqq === null && PQ1.curve.every(function (c) { return c[3] === null; }), { qqq: PQ1.qqq, ddQqq: PQ1.ddQqq });
+var PQ2 = L.trackRecord({ series: { AAA: TA, BBB: TB }, qqq: TQ.filter(function (p) { return p[0] < "2026-12-10"; }), asOf: END }).periods[0];
 t("…the index ended before the window started → null (never 0.0% · DD 0.0%)", PQ2.qqq === null && PQ2.ddQqq === null, { qqq: PQ2.qqq, ddQqq: PQ2.ddQqq });
-t("…the stocks' numbers do not move when the index is missing (same as with it)", PQ1[0].sys === P1two.sys && PQ1[0].hold === P1two.hold && PQ1[0].ddHold === P1two.ddHold, { sys: PQ1[0].sys, want: P1two.sys });
-t("…a window with no close after its start yet (live, one point) keeps the index at 0 when the index has the start close (nothing has moved)",
-  L.trackRecord({ series: { AAA: TA, BBB: TB }, qqq: TQ, asOf: LAST }).periods[4].qqq === 0);
-t("no stock with a closes series → no track (null)", L.trackRecord({ series: {}, qqq: TQ, asOf: LAST }) === null && L.trackRecord(null) === null);
-// final review ruling: a stock with no 7C zone yet (fewer than 200 closes, shown as ข้อมูลยังไม่ถึง 200 วัน) is left out of BOTH lines —
-// the system cannot trade it, so counting it would add idle cash to the system line and its price moves to the hold line only
+t("…the stocks' numbers do not move when the index is missing (same as with it)", PQ1.sys === P1two.sys && PQ1.hold === P1two.hold && PQ1.ddHold === P1two.ddHold, { sys: PQ1.sys, want: P1two.sys });
+function upTo(s) { return s.filter(function (p) { return p[0] <= LIVE; }); }
+var P0 = L.trackRecord({ series: { AAA: upTo(TA), BBB: upTo(TB) }, qqq: upTo(TQ), asOf: LIVE }).periods[0];
+t("no close after 22 Dec yet → one point, all 0 (the index too, when it has the 22 Dec close), no trades",
+  P0.curve.length === 1 && P0.sys === 0 && P0.hold === 0 && P0.qqq === 0 && P0.trades === 0, P0);
+t("no stock with a closes series → no track (null)", L.trackRecord({ series: {}, qqq: TQ, asOf: END }) === null && L.trackRecord(null) === null);
+// final review ruling: a stock with no 7C zone yet (fewer than 200 closes, shown as ข้อมูลยังไม่ถึง 200 วัน) is left out of BOTH lines
 var TS = ser(D2.slice(-150), function (i) { return 50 + 2 * i; });
-var PS = L.trackRecord({ series: { AAA: TA, BBB: TB, SSS: TS }, qqq: TQ, asOf: LAST });
+var PS = L.trackRecord({ series: { AAA: TA, BBB: TB, SSS: TS }, qqq: TQ, asOf: END });
 t("a stock with fewer than 200 closes counts in neither line: same numbers as without it · n 2 · of 2",
   same(PS.periods[0], P1two) && PS.of === 2 && PS.periods[0].n === 2, { with: PS.periods[0].hold, without: P1two.hold, of: PS.of });
-var CT = L.compute({ tickers: ["AAA", "BBB"], now: NOW, data: { AAA: { bars: bars(D2, TA.map(function (p) { return p[1]; })), fetchedAt: new Date(NOW).toISOString() },
-  BBB: { bars: bars(D2, TB.map(function (p) { return p[1]; })), fetchedAt: new Date(NOW).toISOString() } }, benchmark: { bars: bars(D2, TQ.map(function (p) { return p[1]; })), fetchedAt: new Date(NOW).toISOString() } });
+// a stock listed after 22 Dec (once it has 200 closes, mid 2028 on) has no close on the window's start → left out, n counts the rest
+var DF = weekdays(800, "2028-06-30");
+var PF = L.trackRecord({ series: { AAA: ser(DF, function (i) { return 100 + i; }), NEW: ser(DF.filter(function (d) { return d >= "2027-02-01"; }), function (i) { return 50 + i; }) }, qqq: null, asOf: "2028-06-30" });
+t("a stock listed in Feb 2027 (with 200+ closes by mid 2028) has no close on 22 Dec → left out of the window: n 1 · of 2",
+  PF.periods.length === 1 && PF.periods[0].n === 1 && PF.of === 2, { n: PF.periods[0].n, of: PF.of });
+var NOW2 = Date.parse("2027-01-30T03:00:00Z");
+function bars2(s) { return { bars: bars(s.map(function (p) { return p[0]; }), s.map(function (p) { return p[1]; })), fetchedAt: new Date(NOW2).toISOString() }; }
+var CT = L.compute({ tickers: ["AAA", "BBB"], now: NOW2, data: { AAA: bars2(TA), BBB: bars2(TB) }, benchmark: bars2(TQ) });
 t("compute hands back the track record for the stocks it worked out, with QQQM as the benchmark, named (bench QQQM · fee 0.003 · live 22 Dec)",
-  !!CT.track && CT.track.bench === "QQQM" && CT.track.fee === 0.003 && CT.track.live === "2026-12-22" && CT.track.periods[0].sys === P1two.sys && CT.track.periods[0].qqq === P1two.qqq, CT.track && CT.track.periods[0]);
-t("…every window names its index (period.bench QQQM)", CT.track.periods.every(function (p) { return p.bench === "QQQM"; }), CT.track.periods.map(function (p) { return p.bench; }));
-
-console.log("== p7c-4: 2 · 3 · 4 · 5 · 10 years ==");
-var DL = weekdays(2800, LAST);                                         // ~10.7 years of weekdays up to 18 Dec 2026
-var LA = ser(DL, function (i) { return 100 + i; });
-var LQ = ser(DL, function (i) { return 1000 + 2 * i; });                // QQQ: the whole span
-var LM = ser(DL, function (i) { return 50 + i; }).filter(function (p) { return p[0] >= "2020-10-13"; });   // QQQM from 13 Oct 2020
-function per(tr, key) { return tr.periods.filter(function (p) { return p.key === key; })[0]; }
-var TRL = L.trackRecord({ series: { AAA: LA }, qqq: LM, alt: LQ, asOf: LAST });
-t("periods 1m · 3m · 6m · 1y · 2y · 3y · 4y · 5y · 10y · live — the long ones from 18 Dec 2024 · 2023 · 2022 · 2021 · 2016", !!TRL &&
-  same(TRL.periods.map(function (p) { return p.key; }), ["1m", "3m", "6m", "1y", "2y", "3y", "4y", "5y", "10y", "live"]) &&
-  same(TRL.periods.slice(4, 9).map(function (p) { return p.from; }), ["2024-12-18", "2023-12-18", "2022-12-18", "2021-12-18", "2016-12-18"]),
-  TRL && TRL.periods.map(function (p) { return [p.key, p.from]; }));
-var L5 = per(TRL, "5y"), L10 = per(TRL, "10y");
-t("5 ปี: QQQM has a close by 18 Dec 2021 → measured on QQQM, named QQQM",
-  !!L5 && L5.bench === "QQQM" && L5.qqq === r4(at(LM, LAST)[1] / at(LM, "2021-12-18")[1] - 1), L5 && { bench: L5.bench, qqq: L5.qqq, want: r4(at(LM, LAST)[1] / at(LM, "2021-12-18")[1] - 1) });
-t("10 ปี: QQQM's first close (13 Oct 2020) is after 18 Dec 2016 → measured on QQQ, named QQQ · its line drawn the whole way",
-  !!L10 && L10.bench === "QQQ" && L10.qqq === r4(at(LQ, LAST)[1] / at(LQ, "2016-12-18")[1] - 1) && L10.ddQqq === 0 && L10.curve.every(function (c) { return typeof c[3] === "number"; }),
-  L10 && { bench: L10.bench, qqq: L10.qqq, want: r4(at(LQ, LAST)[1] / at(LQ, "2016-12-18")[1] - 1) });
-t("…every other window names QQQM", TRL.periods.filter(function (p) { return p.key !== "10y"; }).every(function (p) { return p.bench === "QQQM"; }), TRL.periods.map(function (p) { return [p.key, p.bench]; }));
-t("…the stock's numbers: 10 ปี hold = its 18 Dec 2026 close ÷ its 16 Dec 2016 close − 1 · n 1",
-  L10.n === 1 && L10.hold === r4(at(LA, LAST)[1] / at(LA, "2016-12-18")[1] - 1), { hold: L10.hold, n: L10.n });
-var TRn = L.trackRecord({ series: { AAA: LA }, qqq: null, alt: LQ, asOf: LAST });
-t("QQQM with no closes at all (its fetch failed) → never QQQ instead: every window ไม่มีข้อมูล (null), named QQQM",
-  TRn.periods.every(function (p) { return p.qqq === null && p.ddQqq === null && p.bench === "QQQM"; }), TRn.periods.map(function (p) { return [p.key, p.bench, p.qqq]; }));
-var TRm = L.trackRecord({ series: { AAA: LA }, qqq: LM.slice(0, -1), alt: LQ, asOf: LAST });
-t("QQQM reaches back but its 18 Dec row is missing → 5 ปี null (the p7c-3 rule), never switched to QQQ",
-  per(TRm, "5y").qqq === null && per(TRm, "5y").bench === "QQQM", { q: per(TRm, "5y").qqq, b: per(TRm, "5y").bench });
-var TRa = L.trackRecord({ series: { AAA: LA }, qqq: LM, alt: null, asOf: LAST });
-t("10 ปี needs QQQ but it has no closes → null (ไม่มีข้อมูล, never 0), named QQQ · 5 ปี still QQQM",
-  per(TRa, "10y").qqq === null && per(TRa, "10y").ddQqq === null && per(TRa, "10y").bench === "QQQ" && typeof per(TRa, "5y").qqq === "number",
-  { q10: per(TRa, "10y").qqq, b10: per(TRa, "10y").bench, q5: per(TRa, "5y").qqq });
-var LS = ser(DL.filter(function (d) { return d >= "2021-07-29"; }), function (i) { return 30 + i; });   // listed 29 Jul 2021
-var TRs = L.trackRecord({ series: { AAA: LA, NEW: LS }, qqq: LM, alt: LQ, asOf: LAST });
-t("a stock listed in Jul 2021 counts from 5 ปี down (n 2) but not in 10 ปี (n 1) · of 2",
-  per(TRs, "5y").n === 2 && per(TRs, "10y").n === 1 && TRs.of === 2, { n5: per(TRs, "5y").n, n10: per(TRs, "10y").n, of: TRs.of });
-function lbars(s) { return { bars: bars(s.map(function (p) { return p[0]; }), s.map(function (p) { return p[1]; })), fetchedAt: new Date(NOW).toISOString() }; }
-var CL = L.compute({ tickers: ["AAA"], now: NOW, data: { AAA: lbars(LA) }, benchmark: lbars(LM), alt: lbars(LQ) });
-t("compute: alt ({ bars, fetchedAt } of QQQ) reaches the track record — 10 ปี named QQQ with QQQ's number · track.bench stays QQQM",
-  !!CL.track && CL.track.bench === "QQQM" && per(CL.track, "10y").bench === "QQQ" && per(CL.track, "10y").qqq === L10.qqq, CL.track && per(CL.track, "10y"));
+  !!CT.track && CT.track.bench === "QQQM" && CT.track.fee === 0.003 && CT.track.live === LIVE && CT.track.periods.length === 1 &&
+  CT.track.periods[0].sys === P1two.sys && CT.track.periods[0].qqq === P1two.qqq, CT.track && CT.track.periods[0]);
 
 console.log("== final review 1: a market holiday does not use up a day ==");
 // Fri 25 Dec 2026 is a US market holiday: no bar. A ขาย on Wed 23 Dec, the page's close Mon 28 Dec = bars 23 · 24 · 28 → day 3
@@ -282,7 +252,7 @@ var DOC = { v: 1, updatedAt: "2026-12-18T10:00:00.000Z", config: { savedAt: 1, g
   tickers: ["AAA", "BBB"], holdings: ["ZZHELD"], weights: { AAA: 12.5, ZZHELD: 7 }, source: "pm" } };
 var asked = [];
 var deps = { readDoc: function () { return Promise.resolve(DOC); },
-  getBars: function (tk) { asked.push(tk); return Promise.resolve(tk === "AAA" ? data(crash) : tk === "BBB" ? data(rise) : tk === "QQQM" || tk === "QQQ" ? data(rise) : { bars: [], error: "x" }); },
+  getBars: function (tk) { asked.push(tk); return Promise.resolve(tk === "AAA" ? data(crash) : tk === "BBB" ? data(rise) : tk === "QQQM" ? data(rise) : { bars: [], error: "x" }); },
   now: function () { return NOW; } };
 var steps = [];
 steps.push(function () {
@@ -291,12 +261,10 @@ steps.push(function () {
     var body = JSON.parse(res.body);
     t("200 with no password · ok · asOf 18 Dec · AAA ขาย day 1 (ROC −49.49%) · BBB quiet", res.statusCode === 200 && body.ok === true && body.asOf === LAST &&
       same(body.signals, [{ ticker: "AAA", kind: "SELL", date: LAST, day: 1, close: 150, roc: -49.49 }]) && same(body.quiet, ["BBB"]), body);
-    t("fetched the watchlist tickers (AAA, BBB) + QQQM and QQQ for the comparison line — not the held one", same(asked.slice().sort(), ["AAA", "BBB", "QQQ", "QQQM"]), asked);
-    // these closes begin 19 Dec 2025, after the 1-year start (18 Dec 2025): no stock has a close there, so 1y is left out
-    t("the answer carries the track record: 1m · 3m · 6m · live (no 1y: no close on its start) · QQQM numbers present, named on each window · version p7c-4",
-      !!body.track && same(body.track.periods.map(function (p) { return p.key; }), ["1m", "3m", "6m", "live"]) && typeof body.track.periods[0].qqq === "number" && body.track.bench === "QQQM" &&
-      body.track.periods.every(function (p) { return p.bench === "QQQM"; }) && body.version === "p7c-4",
-      body.track && body.track.periods.map(function (p) { return p.key; }));
+    t("fetched the watchlist tickers (AAA, BBB) + QQQM for the comparison line — not the held one, not QQQ", same(asked.slice().sort(), ["AAA", "BBB", "QQQM"]), asked);
+    t("the answer carries the track record: live only (since 22 Dec) · QQQM number present, named · version p7c-5",
+      !!body.track && same(body.track.periods.map(function (p) { return p.key; }), ["live"]) && typeof body.track.periods[0].qqq === "number" && body.track.bench === "QQQM" &&
+      body.version === "p7c-5", body.track && body.track.periods.map(function (p) { return p.key; }));
     t("the answer never carries holdings, weights, grades or the held ticker", !/ZZHELD|weights|holdings|gradeOf|grades|12\.5/.test(res.body), res.body);
     t("cache: s-maxage=900, stale-while-revalidate=86400 · JSON", res.headers["cache-control"] === "s-maxage=900, stale-while-revalidate=86400" && /application\/json/.test(res.headers["content-type"]), res.headers);
     t("computedAt is the server's time (ISO)", body.computedAt === new Date(NOW).toISOString(), body.computedAt);
@@ -335,27 +303,6 @@ steps.push(function () {
   });
 });
 steps.push(function () {
-  var res = fakeRes();
-  return H.sevenC({ url: "/api/ohlc?mode=7c" }, res, { readDoc: deps.readDoc, getBars: function (tk) { return tk === "QQQ" ? Promise.reject(new Error("429")) : deps.getBars(tk); }, now: deps.now }).then(function () {
-    var body = JSON.parse(res.body);
-    t("p7c-4: QQQ cannot be fetched but no window needs it (QQQM reaches back far enough) → nothing missing · the full cache (900 s)",
-      res.statusCode === 200 && body.track.periods.every(function (p) { return typeof p.qqq === "number"; }) && res.headers["cache-control"] === "s-maxage=900, stale-while-revalidate=86400",
-      { h: res.headers, q: body.track && body.track.periods.map(function (p) { return p.qqq; }) });
-  });
-});
-steps.push(function () {
-  var res = fakeRes();
-  var DOC1 = { config: { tickers: ["AAA"] } };
-  var long = { AAA: lbars(LA), QQQM: lbars(LM) };
-  return H.sevenC({ url: "/api/ohlc?mode=7c" }, res, { readDoc: function () { return Promise.resolve(DOC1); },
-    getBars: function (tk) { return long[tk] ? Promise.resolve(long[tk]) : Promise.reject(new Error("429")); }, now: deps.now }).then(function () {
-    var body = JSON.parse(res.body), p10 = per(body.track, "10y");
-    t("p7c-4: 10 ปี needs QQQ and QQQ cannot be fetched → 10 ปี ไม่มีข้อมูล (null), named QQQ · a short cache (60 s) · the rest of the answer still comes",
-      res.statusCode === 200 && !!p10 && p10.qqq === null && p10.bench === "QQQ" && typeof per(body.track, "5y").qqq === "number" && res.headers["cache-control"] === "s-maxage=60",
-      { h: res.headers, p10: p10 && { q: p10.qqq, b: p10.bench } });
-  });
-});
-steps.push(function () {
   console.log("== final review 2: Yahoo down for every stock ==");
   var res = fakeRes();
   return H.sevenC({ url: "/api/ohlc?mode=7c" }, res, { readDoc: deps.readDoc, getBars: function () { return Promise.reject(new Error("429")); }, now: deps.now }).then(function () {
@@ -385,11 +332,11 @@ steps.push(function () {
     clock = NOW + 4 * 60e3;
     return h({ url: "/api/ohlc?mode=7c", method: "GET" }, r2);
   }).then(function () {
-    t("final review 3: a warm instance answers again within 5 minutes from memory (2 stocks + QQQM + QQQ fetched once) · the same body", n === 4 && r2.statusCode === 200 && r2.body === r1.body, { n: n });
+    t("final review 3: a warm instance answers again within 5 minutes from memory (2 stocks + QQQM fetched once) · the same body", n === 3 && r2.statusCode === 200 && r2.body === r1.body, { n: n });
     clock = NOW + 6 * 60e3;
     return h({ url: "/api/ohlc?mode=7c", method: "GET" }, r3);
   }).then(function () {
-    t("…after 5 minutes it works it out again (8 fetches)", n === 8 && r3.statusCode === 200, n);
+    t("…after 5 minutes it works it out again (6 fetches)", n === 6 && r3.statusCode === 200, n);
   });
 });
 

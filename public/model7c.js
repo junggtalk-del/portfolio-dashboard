@@ -13,10 +13,12 @@
   // trade) against the same stocks held still and QQQ bought and held — spec 2026-12-23-model7c-roc-lights-track-design.md.
   // 2026-12-24 (m7-3 · spec 2026-12-24-model7c-qqqm-dd-design.md): the index is QQQM, named by the answer (track.bench —
   // an older answer without it measured QQQ and is labelled so) · each big % carries its DD (deepest fall) in brackets.
+  // 2026-12-24 (m7-5 · the user: "เอาผลตอบแทนย้อนหลังออกไปดีกว่า เอาแค่ ตั้งแต่ 22/12"): the back-tested windows are gone — the
+  // box shows the record since 22 Dec only (the live window), no period buttons · spec 2026-12-24-model7c-since-live-only-design.md
   // Never money: no ฿, no weights, no grades. ES5 only.
   // ============================================================
 
-  var VERSION = "m7-4";
+  var VERSION = "m7-5";
   var URL = "/api/ohlc?mode=7c";
   var STALE_MS = 30 * 60 * 1000;   // a tab left open: read again when it comes back after 30 minutes
   var MO = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
@@ -29,13 +31,8 @@
   var GROUPS = [{ key: "buy", title: "ซื้อ", sub: "เรียงตาม ROC63 มาก → น้อย (แรงส่งดีสุดก่อน)" },
     { key: "reduce", title: "ลด 50%", sub: "เรียงตาม ROC63 น้อย → มาก (อ่อนแรงสุดก่อน)" },
     { key: "sell", title: "ขาย", sub: "เรียงตาม ROC63 น้อย → มาก (อ่อนแรงสุดก่อน)" }];
-  // m7-4 (2026-12-24 · the user: "ขอผลตอบแทนย้อนหลัง 2,3,4,5.10 ปี ด้วยสิ"): 2 · 3 · 4 · 5 · 10 ปี · each window names its own
-  // index (period.bench — QQQ where QQQM had not begun yet) · a long window warns that today's list flatters it more
-  var PERIODS = { "1m": "1 เดือน", "3m": "3 เดือน", "6m": "6 เดือน", "1y": "1 ปี", "2y": "2 ปี", "3y": "3 ปี", "4y": "4 ปี", "5y": "5 ปี", "10y": "10 ปี", live: "ตั้งแต่" };
-  var LONG = { "2y": 1, "3y": 1, "4y": 1, "5y": 1, "10y": 1 };
-  var DEFAULT_PERIOD = "1y";
-  // the track record box: open or not, and which period — kept across a redraw (a click or a fresh read)
-  var view = { open: false, key: DEFAULT_PERIOD };
+  // the track record box: open or not — kept across a redraw (a click or a fresh read)
+  var view = { open: false };
 
   function isObj(v) { return !!v && typeof v === "object"; }
   function list(v) { return Array.isArray(v) ? v : []; }
@@ -81,23 +78,18 @@
   }
 
   // ---- the track record (the server's answer.track)
-  // only well-formed periods are drawn: a known key, dates, finite numbers, a curve of [date, sys, hold, qqq | null]
-  function periodsOf(track) {
-    if (!isObj(track)) return [];
+  // the live window (since 22 Dec) is the only one drawn — an older answer's back-tested windows are passed over — and only
+  // when well formed: dates, finite numbers, a curve of [date, sys, hold, qqq | null]
+  function liveOf(track) {
+    if (!isObj(track)) return null;
     return list(track.periods).filter(function (p) {
-      if (!isObj(p) || !PERIODS.hasOwnProperty(p.key) || !isDay(p.from) || !isDay(p.to)) return false;
+      if (!isObj(p) || p.key !== "live" || !isDay(p.from) || !isDay(p.to)) return false;
       if (!num(p.sys) || !num(p.hold) || !num(p.ddSys) || !num(p.ddHold) || !num(p.trades) || !num(p.n)) return false;
       if (!(p.qqq === null || num(p.qqq)) || !(p.ddQqq === null || num(p.ddQqq))) return false;
       var c = list(p.curve);
       return c.length >= 1 && c.every(function (x) { return Array.isArray(x) && isDay(x[0]) && num(x[1]) && num(x[2]) && (x[3] === null || num(x[3])); });
-    });
+    })[0] || null;
   }
-  function pickPeriod(ps, key) {
-    var i, fallback = null;
-    for (i = 0; i < ps.length; i++) { if (ps[i].key === key) return ps[i]; if (ps[i].key === DEFAULT_PERIOD) fallback = ps[i]; }
-    return fallback || ps[0];
-  }
-  function chipLabel(p) { return p.key === "live" ? "ตั้งแต่ " + thDate(p.from) : PERIODS[p.key]; }
   function cls(v) { return v > 0.0005 ? "m7-pos" : v < -0.0005 ? "m7-neg" : "m7-flat"; }
   // the chart's end labels carry the short Buddhist year once the two ends are in different years
   function axisDate(d, first, last) { return first.slice(0, 4) !== last.slice(0, 4) ? thDate(d) + " " + String(Number(d.slice(0, 4)) + 543).slice(2) : thDate(d); }
@@ -105,10 +97,6 @@
   // and measured QQQ, so it is labelled QQQ (never QQQM over a QQQ line)
   function benchOf(track) {
     return isObj(track) && typeof track.bench === "string" && /^[A-Z][A-Z0-9-]{0,9}$/.test(track.bench) ? track.bench : "QQQ";
-  }
-  // the window's own index (p7c-4 on: QQQ where QQQM had not begun at the window's start) — none / junk → the answer's
-  function periodBench(track, p) {
-    return isObj(p) && typeof p.bench === "string" && /^[A-Z][A-Z0-9-]{0,9}$/.test(p.bench) ? p.bench : benchOf(track);
   }
   // a big return with its deepest fall beside it in brackets — 2026-12-24 (the user): "dd … ทำเป็นวงเล็บข้างๆ ตัวเลข %"
   // (a missing dd → the % alone, never "DD 0.0%")
@@ -120,7 +108,7 @@
     for (i = 0; i < curve.length; i++) { ys.push(curve[i][1] - 1, curve[i][2] - 1); if (withQ) ys.push(curve[i][3] - 1); }
     var top = Math.max.apply(null, ys), low = Math.min.apply(null, ys), pad = (top - low) * 0.08 || 0.01;
     // a whole percent with a real minus sign and thousands separators: "+2,050%" · the left margin widens to the longest label
-    // (m7-4: a 10-year line reached +2,050% — "+2,050%" did not fit in the old 44px)
+    // ("+2,050%" did not fit in the old 44px)
     function pctTxt(n) { return (n > 0 ? "+" : "−") + group(Math.abs(n)) + "%"; }
     [top, low].forEach(function (v) { var n = Math.round(v * 100); if (n !== 0) L = Math.max(L, Math.ceil(10 + 6.5 * pctTxt(n).length)); });
     var lo = low - pad, hi = top + pad;
@@ -148,43 +136,35 @@
       '<text x="' + (W - R) + '" y="' + (H - 4) + '" fill="#8a93ad" font-size="11" text-anchor="end">' + axisDate(z, a, z) + "</text>" +
       line(2, "#8a93ad", "5 4") + (withQ ? line(3, "#fbbf24", "2 3") : "") + line(1, "#a5b4fc", "") + "</svg>";
   }
-  function trackBody(track, p, ps) {
-    var chips = '<div class="m7-chips" role="group" aria-label="ช่วงเวลา">' + ps.map(function (q) {
-      return '<button type="button" data-m7="p:' + q.key + '" aria-pressed="' + (q.key === p.key) + '">' + chipLabel(q) + "</button>";
-    }).join("") + "</div>";
+  function trackBody(track, p) {
     var fee = num(track.fee) ? (track.fee * 100).toFixed(1) : "0.3";
+    // the record uses today's stock list: a stock added (or removed) later is counted (or dropped) from 22 Dec too
     var how = '<p class="m7-how">คิดแบบ: แบ่งเงินเท่ากันทุกตัว (ช่วงนี้ ' + p.n + " ตัว) · ซื้อขายที่ราคาปิดวันถัดไปหลังเกิดสัญญาณ · หักค่าธรรมเนียม " + fee +
-      "% ต่อไม้ · เงินที่ว่างไม่มีดอกเบี้ย · วันแรกของช่วงเริ่มจากหุ้นที่ระบบถืออยู่วันนั้น<br>" +
-      "ใช้รายชื่อหุ้นชุดปัจจุบันคิดย้อนหลัง ผลย้อนหลังจึงมักดูดีกว่าที่เกิดขึ้นจริง · ผลในอดีตไม่รับประกันอนาคต</p>";
+      "% ต่อไม้ · เงินที่ว่างไม่มีดอกเบี้ย · วันแรกเริ่มจากหุ้นที่ระบบถืออยู่วันนั้น<br>" +
+      "คิดจากรายชื่อหุ้นชุดปัจจุบัน — หุ้นที่เพิ่มหรือเอาออกทีหลังจะเปลี่ยนตัวเลขย้อนไปถึง " + thDate(p.from) + " ด้วย · ผลในอดีตไม่รับประกันอนาคต</p>";
     if (p.curve.length < 2) {
-      return chips + '<p class="m7-empty">เริ่มนับจากราคาปิด ' + thDate(p.from) + " — ตัวเลขแรกขึ้นหลังตลาดปิดวันถัดไป แล้วยาวขึ้นเองทุกวัน</p>" + how;
+      return '<p class="m7-empty">เริ่มนับจากราคาปิด ' + thDate(p.from) + " — ตัวเลขแรกขึ้นหลังตลาดปิดวันถัดไป แล้วยาวขึ้นเองทุกวัน</p>" + how;
     }
     var withQ = p.qqq !== null && p.curve.every(function (c) { return num(c[3]); });
     var held = num(track.held) && num(track.of) ? " · ตอนนี้ระบบถือ " + track.held + " จาก " + track.of + " ตัว" : "";
-    var B0 = benchOf(track), B = periodBench(track, p);
-    // the window measured on another index than the answer's (QQQ before QQQM began) says why
-    var why = B !== B0 ? "<li>" + esc(B0) + " ยังไม่มีราคาตอนต้นช่วงนี้ จึงใช้ " + esc(B) + (B0 === "QQQM" && B === "QQQ" ? " ซึ่งตามดัชนี Nasdaq-100 ตัวเดียวกัน" : "") + "</li>" : "";
-    // a long window: today's list (the stocks that already won) flatters it more the further back it goes · the stocks not yet
-    // listed at its start are not counted
-    var longNote = LONG[p.key] ? '<p class="m7-note m7-note-warn m7-long">ย้อนหลังยาว: รายชื่อหุ้นคือตัวที่ชนะมาแล้ววันนี้ ยิ่งย้อนนานตัวเลขยิ่งดูดีเกินจริง (โดยเฉพาะเส้นถือเฉย ๆ)' +
-      (num(track.of) && p.n < track.of ? " · นับเฉพาะ " + p.n + " จาก " + track.of + " ตัวที่เข้าตลาดแล้วตอนต้นช่วง" : "") + "</p>" : "";
-    return chips +
-      '<div class="m7-big"><div class="m7-big-sys"><small>ทำตามระบบ</small>' + numHtml(p.sys, p.ddSys) + "</div>" +
+    var B = benchOf(track);
+    return '<div class="m7-big"><div class="m7-big-sys"><small>ทำตามระบบ</small>' + numHtml(p.sys, p.ddSys) + "</div>" +
       "<div><small>ถือเฉย ๆ (หุ้นชุดเดียวกัน)</small>" + numHtml(p.hold, p.ddHold) + "</div>" +
       "<div><small>" + esc(B) + " ซื้อแล้วถือ</small>" + (withQ ? numHtml(p.qqq, p.ddQqq) : '<b class="m7-flat m7-na">ไม่มีข้อมูล</b>') + "</div></div>" +
-      longNote + chartHtml(p.curve, withQ, B) +
+      chartHtml(p.curve, withQ, B) +
       '<div class="m7-keyrow"><span><i class="m7-key-sys"></i>ทำตามระบบ</span><span><i class="m7-key-hold"></i>ถือเฉย ๆ</span>' + (withQ ? '<span><i class="m7-key-q"></i>' + esc(B) + "</span>" : "") + "</div>" +
-      '<ul class="m7-facts"><li>ช่วง ' + thDateY(p.from) + " → " + thDateY(p.to) + "</li>" + why +
+      '<ul class="m7-facts"><li>ช่วง ' + thDateY(p.from) + " → " + thDateY(p.to) + "</li>" +
       "<li>DD = ลดลงหนักสุดระหว่างทาง วัดจากจุดสูงสุดก่อนหน้า</li>" +
       "<li>ซื้อขาย <b>" + p.trades + "</b> ไม้" + held + "</li></ul>" + how;
   }
   function trackHtml(track, v) {
-    var ps = periodsOf(track);
-    if (!ps.length) return "";
-    var p = pickPeriod(ps, v.key);
+    var p = liveOf(track);
+    if (!p) return "";
+    var since = "ตั้งแต่ " + thDate(p.from);
     return '<button type="button" class="m7-trk-btn" data-m7="trk" aria-expanded="' + (v.open ? "true" : "false") + '" aria-controls="m7Trk">' +
-      (v.open ? "ซ่อนผลตอบแทนย้อนหลัง" : "📈 ดูผลตอบแทนย้อนหลังของระบบ") + "</button>" +
-      '<section class="m7-trk" id="m7Trk"' + (v.open ? "" : " hidden") + '><h2 class="m7-trk-h">ผลตอบแทนถ้าเข้า-ออกตามระบบ</h2>' + (v.open ? trackBody(track, p, ps) : "") + "</section>";
+      (v.open ? "ซ่อนผลตอบแทน" : "📈 ดูผลตอบแทนของระบบ " + since) + "</button>" +
+      '<section class="m7-trk" id="m7Trk"' + (v.open ? "" : " hidden") + '><h2 class="m7-trk-h">ผลตอบแทนถ้าเข้า-ออกตามระบบ <span class="m7-nw">' + since + "</span></h2>" +
+      (v.open ? trackBody(track, p) : "") + "</section>";
   }
   function note(cls, label, names) { return names.length ? '<p class="m7-note ' + cls + '">' + label + ": " + names.map(esc).join(", ") + "</p>" : ""; }
 
@@ -260,18 +240,13 @@
     }).then(function () { busy = null; });
     return busy;
   }
-  // the track box's button (data-m7="trk") opens / closes it · a period button (data-m7="p:1y") picks a period the answer
-  // has — the page is drawn again from the answer it already holds, and the pressed button keeps the focus
+  // the track box's button (data-m7="trk") opens / closes it — the page is drawn again from the answer it already holds, and
+  // the button keeps the focus
   function onTrack(box, t) {
     var b = t && t.closest ? t.closest("[data-m7]") : t;
     var v = b && b.getAttribute ? b.getAttribute("data-m7") : null;
-    if (!v || !lastData) return;
-    if (v === "trk") view.open = !view.open;
-    else if (v.indexOf("p:") === 0) {
-      var k = v.slice(2), has = periodsOf(lastData.track).some(function (p) { return p.key === k; });
-      if (!has) return;
-      view.key = k;
-    } else return;
+    if (v !== "trk" || !lastData) return;
+    view.open = !view.open;
     box.innerHTML = html(lastData);
     if (box.querySelector) { var again = box.querySelector('[data-m7="' + v + '"]'); if (again && again.focus) again.focus(); }
   }
