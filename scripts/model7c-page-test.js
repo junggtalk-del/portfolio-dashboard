@@ -29,8 +29,8 @@ if (!exists("model7c.html") || !exists("model7c.js")) { console.log("\n" + (pass
 var HTML = read("model7c.html");
 t("the page loads model7c.js and model7c.css with a ?v= tag · lang th · phone viewport",
   /<script src="\/model7c\.js\?v=[^"]+"><\/script>/.test(HTML) && /<link rel="stylesheet" href="\/model7c\.css\?v=[^"]+"/.test(HTML) && /<html lang="th">/.test(HTML) && /width=device-width/.test(HTML));
-t("2026-12-24: both carry the new tag 20261224-m7-3 (QQQM · DD beside each %)",
-  /model7c\.js\?v=20261224-m7-3"/.test(HTML) && /model7c\.css\?v=20261224-m7-3"/.test(HTML), HTML);
+t("2026-12-24: both carry the new tag 20261224-m7-4 (2 · 3 · 4 · 5 · 10 ปี)",
+  /model7c\.js\?v=20261224-m7-4"/.test(HTML) && /model7c\.css\?v=20261224-m7-4"/.test(HTML), HTML);
 t("no password, lock or menu: no api-auth.js · privacy.js · app-navigation.js · portfolio-core.js", !/api-auth\.js|privacy\.js|app-navigation\.js|portfolio-core\.js/.test(HTML), HTML);
 var VJ = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8"));
 var rw = VJ.rewrites.map(function (r) { return r.source; });
@@ -205,6 +205,47 @@ steps.push(function () {
     return typeof hh === "string" && !/data-m7="trk"/.test(hh) && !/NaN/.test(hh);
   }));
   t("never ฿ in the track record", !/฿/.test(open));
+});
+steps.push(function () {
+  // p7c-4 / m7-4 (2026-12-24 · the user: "ขอผลตอบแทนย้อนหลัง 2,3,4,5.10 ปี ด้วยสิ") — real numbers at 23 Dec close
+  console.log("== m7-4: 2 · 3 · 4 · 5 · 10 years ==");
+  var P = load(ok(DATA));
+  var D4 = JSON.parse(JSON.stringify(DATA));
+  function lp(key, from, n, bench, sys, hold, q, dd) {
+    var p = period(key, from, "2026-12-18", sys, hold, q, dd, 300, [[from, 1, 1, 1], ["2021-11-19", 3, 21.5, 3.2], ["2026-12-18", 1 + sys, 1 + hold, 1 + q]]);
+    p.n = n; p.bench = bench; return p;
+  }
+  var longs = [lp("2y", "2024-12-18", 22, "QQQM", 0.359, 0.678, 0.295, [-0.177, -0.318, -0.228]), lp("3y", "2023-12-18", 22, "QQQM", 0.97, 1.891, 0.66, [-0.18, -0.343, -0.228]),
+    lp("4y", "2022-12-18", 22, "QQQM", 1.762, 5.553, 1.535, [-0.176, -0.352, -0.228]), lp("5y", "2021-12-18", 22, "QQQM", 1.393, 2.26, 0.708, [-0.176, -0.464, -0.355]),
+    lp("10y", "2016-12-18", 15, "QQQ", 4.964, 18.926, 4.634, [-0.243, -0.58, -0.356])];
+  D4.track.periods = D4.track.periods.slice(0, 4).concat(longs, D4.track.periods.slice(4));
+  D4.track.periods.slice(0, 4).concat(D4.track.periods.slice(9)).forEach(function (p) { p.bench = "QQQM"; });
+  var o10 = P.M.html(D4, { open: true, key: "10y" }), x10 = text(o10);
+  var chips = o10.match(/<button[^>]*data-m7="p:[^"]+"[^>]*>[^<]*<\/button>/g) || [];
+  t("ten period buttons in order: 1 เดือน · 3 เดือน · 6 เดือน · 1 ปี · 2 ปี · 3 ปี · 4 ปี · 5 ปี · 10 ปี · ตั้งแต่ 22 ธ.ค. · 10 ปี pressed",
+    JSON.stringify(chips.map(function (c) { return text(c).trim(); })) === JSON.stringify(["1 เดือน", "3 เดือน", "6 เดือน", "1 ปี", "2 ปี", "3 ปี", "4 ปี", "5 ปี", "10 ปี", "ตั้งแต่ 22 ธ.ค."]) &&
+    /data-m7="p:10y"[^>]*aria-pressed="true"/.test(o10), chips.map(function (c) { return text(c).trim(); }));
+  t("10 ปี: big returns get thousands separators — ทำตามระบบ +496.4% (DD −24.3%) · ถือเฉย ๆ +1,892.6% (DD −58.0%) · QQQ ซื้อแล้วถือ +463.4% (DD −35.6%)",
+    /ทำตามระบบ \+496\.4% \(DD −24\.3%\)/.test(x10) && /ถือเฉย ๆ \(หุ้นชุดเดียวกัน\) \+1,892\.6% \(DD −58\.0%\)/.test(x10) && /QQQ ซื้อแล้วถือ \+463\.4% \(DD −35\.6%\)/.test(x10), x10);
+  t("…the window's own index (period.bench QQQ) names the line, the chart and its key — never QQQM over it",
+    !/QQQM ซื้อแล้วถือ/.test(x10) && /aria-label="กราฟผลตอบแทน ทำตามระบบ เทียบถือเฉย ๆ และ QQQ"/.test(o10) && /<i class="m7-key-q"><\/i>QQQ</.test(o10), x10);
+  t("…and says why: QQQM ยังไม่มีราคาตอนต้นช่วงนี้ จึงใช้ QQQ ซึ่งตามดัชนี Nasdaq-100 ตัวเดียวกัน",
+    /QQQM ยังไม่มีราคาตอนต้นช่วงนี้ จึงใช้ QQQ ซึ่งตามดัชนี Nasdaq-100 ตัวเดียวกัน/.test(x10), x10);
+  t("…a long window warns plainly: ยิ่งย้อนนาน … ดูดีเกินจริง · นับเฉพาะ 15 จาก 22 ตัวที่เข้าตลาดแล้วตอนต้นช่วง (n 15 < of 22)",
+    /class="m7-note m7-note-warn m7-long"/.test(o10) && /ยิ่งย้อนนาน[^<]*ดูดีเกินจริง/.test(x10) && /นับเฉพาะ 15 จาก 22 ตัวที่เข้าตลาดแล้วตอนต้นช่วง/.test(x10), x10);
+  var x5 = text(P.M.html(D4, { open: true, key: "5y" }));
+  t("5 ปี: QQQM ซื้อแล้วถือ +70.8% · no why-QQQ line · the long warning without นับเฉพาะ (all 22 counted)",
+    /QQQM ซื้อแล้วถือ \+70\.8%/.test(x5) && !/จึงใช้ QQQ/.test(x5) && /ยิ่งย้อนนาน/.test(x5) && !/นับเฉพาะ/.test(x5), x5);
+  var x2 = text(P.M.html(D4, { open: true, key: "2y" })), x1 = text(P.M.html(D4, { open: true, key: "1y" }));
+  t("2 ปี carries the long warning · 1 ปี does not (and still never says QQQ)", /ยิ่งย้อนนาน/.test(x2) && !/ยิ่งย้อนนาน/.test(x1) && !/\bQQQ\b/.test(x1), { x2: x2.slice(0, 200), x1: x1.slice(0, 200) });
+  function yLabels(svg) { var out = [], re = /<text x="(\d+(?:\.\d+)?)" y="(\d+(?:\.\d+)?)"[^>]*text-anchor="end">([^<]*)<\/text>/g, m; while ((m = re.exec(svg))) out.push({ x: +m[1], y: +m[2], s: m[3] }); return out.filter(function (l) { return /%$/.test(l.s); }); }
+  var yl = yLabels(o10), firstX = +((o10.match(/points="(\d+(?:\.\d+)?),/) || [])[1]);
+  t("…the chart's top label +2,050% (the hold line's peak) has a comma and room: it ends ≥ its own width in, the lines start right of it",
+    yl.some(function (l) { return l.s === "+2,050%"; }) && yl.every(function (l) { return l.x >= l.s.length * 6.2 && firstX > l.x; }), { yl: yl, firstX: firstX });
+  var jb = JSON.parse(JSON.stringify(D4)); jb.track.periods[8].bench = "<b>x</b>";
+  var jbh = P.M.html(jb, { open: true, key: "10y" });
+  t("junk in period.bench → the answer's track.bench (QQQM), escaped, no why-line", /QQQM ซื้อแล้วถือ/.test(text(jbh)) && !/<b>x<\/b>/.test(jbh) && !/จึงใช้/.test(text(jbh)), text(jbh).slice(0, 300));
+  t("never ฿ · no NaN in any window", ["2y", "3y", "4y", "5y", "10y"].every(function (k) { var hh = P.M.html(D4, { open: true, key: k }); return !/฿|NaN/.test(hh); }));
 });
 steps.push(function () {
   console.log("== the track record: clicks ==");

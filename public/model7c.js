@@ -16,7 +16,7 @@
   // Never money: no ฿, no weights, no grades. ES5 only.
   // ============================================================
 
-  var VERSION = "m7-3";
+  var VERSION = "m7-4";
   var URL = "/api/ohlc?mode=7c";
   var STALE_MS = 30 * 60 * 1000;   // a tab left open: read again when it comes back after 30 minutes
   var MO = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
@@ -29,7 +29,10 @@
   var GROUPS = [{ key: "buy", title: "ซื้อ", sub: "เรียงตาม ROC63 มาก → น้อย (แรงส่งดีสุดก่อน)" },
     { key: "reduce", title: "ลด 50%", sub: "เรียงตาม ROC63 น้อย → มาก (อ่อนแรงสุดก่อน)" },
     { key: "sell", title: "ขาย", sub: "เรียงตาม ROC63 น้อย → มาก (อ่อนแรงสุดก่อน)" }];
-  var PERIODS = { "1m": "1 เดือน", "3m": "3 เดือน", "6m": "6 เดือน", "1y": "1 ปี", live: "ตั้งแต่" };
+  // m7-4 (2026-12-24 · the user: "ขอผลตอบแทนย้อนหลัง 2,3,4,5.10 ปี ด้วยสิ"): 2 · 3 · 4 · 5 · 10 ปี · each window names its own
+  // index (period.bench — QQQ where QQQM had not begun yet) · a long window warns that today's list flatters it more
+  var PERIODS = { "1m": "1 เดือน", "3m": "3 เดือน", "6m": "6 เดือน", "1y": "1 ปี", "2y": "2 ปี", "3y": "3 ปี", "4y": "4 ปี", "5y": "5 ปี", "10y": "10 ปี", live: "ตั้งแต่" };
+  var LONG = { "2y": 1, "3y": 1, "4y": 1, "5y": 1, "10y": 1 };
   var DEFAULT_PERIOD = "1y";
   // the track record box: open or not, and which period — kept across a redraw (a click or a fresh read)
   var view = { open: false, key: DEFAULT_PERIOD };
@@ -53,10 +56,12 @@
   }
   function tickers(v) { return list(v).filter(function (x) { return typeof x === "string" && x; }); }
   function num(v) { return typeof v === "number" && isFinite(v); }
-  // a number in % → "+12.3%" / "−3.2%" (a real minus sign) / "0.0%"
+  // 1892 → "1,892"
+  function group(s) { return String(s).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+  // a number in % → "+12.3%" / "−3.2%" (a real minus sign) / "0.0%" / "+1,892.6%"
   function signed(v) {
-    var s = Math.abs(v).toFixed(1);
-    return (s === "0.0" ? "" : v > 0 ? "+" : "−") + s + "%";
+    var s = Math.abs(v).toFixed(1), parts = s.split(".");
+    return (s === "0.0" ? "" : v > 0 ? "+" : "−") + group(parts[0]) + "." + parts[1] + "%";
   }
   function ratioPct(v) { return signed(v * 100); }
   function thDateY(d) { return isDay(d) ? thDate(d) + " " + (Number(d.slice(0, 4)) + 543) : ""; }
@@ -101,6 +106,10 @@
   function benchOf(track) {
     return isObj(track) && typeof track.bench === "string" && /^[A-Z][A-Z0-9-]{0,9}$/.test(track.bench) ? track.bench : "QQQ";
   }
+  // the window's own index (p7c-4 on: QQQ where QQQM had not begun at the window's start) — none / junk → the answer's
+  function periodBench(track, p) {
+    return isObj(p) && typeof p.bench === "string" && /^[A-Z][A-Z0-9-]{0,9}$/.test(p.bench) ? p.bench : benchOf(track);
+  }
   // a big return with its deepest fall beside it in brackets — 2026-12-24 (the user): "dd … ทำเป็นวงเล็บข้างๆ ตัวเลข %"
   // (a missing dd → the % alone, never "DD 0.0%")
   function numHtml(v, dd) {
@@ -110,6 +119,10 @@
     var W = 360, H = 170, L = 44, R = 8, T = 10, B = 22, ys = [0], i;
     for (i = 0; i < curve.length; i++) { ys.push(curve[i][1] - 1, curve[i][2] - 1); if (withQ) ys.push(curve[i][3] - 1); }
     var top = Math.max.apply(null, ys), low = Math.min.apply(null, ys), pad = (top - low) * 0.08 || 0.01;
+    // a whole percent with a real minus sign and thousands separators: "+2,050%" · the left margin widens to the longest label
+    // (m7-4: a 10-year line reached +2,050% — "+2,050%" did not fit in the old 44px)
+    function pctTxt(n) { return (n > 0 ? "+" : "−") + group(Math.abs(n)) + "%"; }
+    [top, low].forEach(function (v) { var n = Math.round(v * 100); if (n !== 0) L = Math.max(L, Math.ceil(10 + 6.5 * pctTxt(n).length)); });
     var lo = low - pad, hi = top + pad;
     function x(k) { return L + (W - L - R) * (curve.length > 1 ? k / (curve.length - 1) : 0); }
     function y(v) { return T + (H - T - B) * (1 - (v - lo) / (hi - lo)); }
@@ -125,7 +138,7 @@
     function edge(v) {
       var n = Math.round(v * 100), at = y(v) + 4;
       if (n === 0 || Math.abs(at - (y(0) + 4)) < 13) return "";
-      return '<text x="' + (L - 6) + '" y="' + at.toFixed(1) + '" fill="#8a93ad" font-size="11" text-anchor="end">' + (n > 0 ? "+" : "−") + Math.abs(n) + "%</text>";
+      return '<text x="' + (L - 6) + '" y="' + at.toFixed(1) + '" fill="#8a93ad" font-size="11" text-anchor="end">' + pctTxt(n) + "</text>";
     }
     return '<svg class="m7-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="กราฟผลตอบแทน ทำตามระบบ เทียบถือเฉย ๆ' + (withQ ? " และ " + esc(bench) : "") + '">' +
       '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(0).toFixed(1) + '" y2="' + y(0).toFixed(1) + '" stroke="rgba(255,255,255,.25)" stroke-width="1"/>' +
@@ -148,14 +161,20 @@
     }
     var withQ = p.qqq !== null && p.curve.every(function (c) { return num(c[3]); });
     var held = num(track.held) && num(track.of) ? " · ตอนนี้ระบบถือ " + track.held + " จาก " + track.of + " ตัว" : "";
-    var B = benchOf(track);
+    var B0 = benchOf(track), B = periodBench(track, p);
+    // the window measured on another index than the answer's (QQQ before QQQM began) says why
+    var why = B !== B0 ? "<li>" + esc(B0) + " ยังไม่มีราคาตอนต้นช่วงนี้ จึงใช้ " + esc(B) + (B0 === "QQQM" && B === "QQQ" ? " ซึ่งตามดัชนี Nasdaq-100 ตัวเดียวกัน" : "") + "</li>" : "";
+    // a long window: today's list (the stocks that already won) flatters it more the further back it goes · the stocks not yet
+    // listed at its start are not counted
+    var longNote = LONG[p.key] ? '<p class="m7-note m7-note-warn m7-long">ย้อนหลังยาว: รายชื่อหุ้นคือตัวที่ชนะมาแล้ววันนี้ ยิ่งย้อนนานตัวเลขยิ่งดูดีเกินจริง (โดยเฉพาะเส้นถือเฉย ๆ)' +
+      (num(track.of) && p.n < track.of ? " · นับเฉพาะ " + p.n + " จาก " + track.of + " ตัวที่เข้าตลาดแล้วตอนต้นช่วง" : "") + "</p>" : "";
     return chips +
       '<div class="m7-big"><div class="m7-big-sys"><small>ทำตามระบบ</small>' + numHtml(p.sys, p.ddSys) + "</div>" +
       "<div><small>ถือเฉย ๆ (หุ้นชุดเดียวกัน)</small>" + numHtml(p.hold, p.ddHold) + "</div>" +
       "<div><small>" + esc(B) + " ซื้อแล้วถือ</small>" + (withQ ? numHtml(p.qqq, p.ddQqq) : '<b class="m7-flat m7-na">ไม่มีข้อมูล</b>') + "</div></div>" +
-      chartHtml(p.curve, withQ, B) +
+      longNote + chartHtml(p.curve, withQ, B) +
       '<div class="m7-keyrow"><span><i class="m7-key-sys"></i>ทำตามระบบ</span><span><i class="m7-key-hold"></i>ถือเฉย ๆ</span>' + (withQ ? '<span><i class="m7-key-q"></i>' + esc(B) + "</span>" : "") + "</div>" +
-      '<ul class="m7-facts"><li>ช่วง ' + thDateY(p.from) + " → " + thDateY(p.to) + "</li>" +
+      '<ul class="m7-facts"><li>ช่วง ' + thDateY(p.from) + " → " + thDateY(p.to) + "</li>" + why +
       "<li>DD = ลดลงหนักสุดระหว่างทาง วัดจากจุดสูงสุดก่อนหน้า</li>" +
       "<li>ซื้อขาย <b>" + p.trades + "</b> ไม้" + held + "</li></ul>" + how;
   }
