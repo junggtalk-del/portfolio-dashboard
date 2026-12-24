@@ -11,10 +11,12 @@
   // lightest on day 3 (ซื้อ / เติมกลับ green · ลด 50% orange · ขาย red). Each card shows ROC 63; the server orders each
   // group by it. A button opens the track record the server worked out (equal money in each stock, next close, 0.3% a
   // trade) against the same stocks held still and QQQ bought and held — spec 2026-12-23-model7c-roc-lights-track-design.md.
+  // 2026-12-24 (m7-3 · spec 2026-12-24-model7c-qqqm-dd-design.md): the index is QQQM, named by the answer (track.bench —
+  // an older answer without it measured QQQ and is labelled so) · each big % carries its DD (deepest fall) in brackets.
   // Never money: no ฿, no weights, no grades. ES5 only.
   // ============================================================
 
-  var VERSION = "m7-2";
+  var VERSION = "m7-3";
   var URL = "/api/ohlc?mode=7c";
   var STALE_MS = 30 * 60 * 1000;   // a tab left open: read again when it comes back after 30 minutes
   var MO = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
@@ -94,7 +96,17 @@
   function cls(v) { return v > 0.0005 ? "m7-pos" : v < -0.0005 ? "m7-neg" : "m7-flat"; }
   // the chart's end labels carry the short Buddhist year once the two ends are in different years
   function axisDate(d, first, last) { return first.slice(0, 4) !== last.slice(0, 4) ? thDate(d) + " " + String(Number(d.slice(0, 4)) + 543).slice(2) : thDate(d); }
-  function chartHtml(curve, withQ) {
+  // the index the server bought and held — named by the answer (track.bench, p7c-3 on); an answer from before that has no name
+  // and measured QQQ, so it is labelled QQQ (never QQQM over a QQQ line)
+  function benchOf(track) {
+    return isObj(track) && typeof track.bench === "string" && /^[A-Z][A-Z0-9-]{0,9}$/.test(track.bench) ? track.bench : "QQQ";
+  }
+  // a big return with its deepest fall beside it in brackets — 2026-12-24 (the user): "dd … ทำเป็นวงเล็บข้างๆ ตัวเลข %"
+  // (a missing dd → the % alone, never "DD 0.0%")
+  function numHtml(v, dd) {
+    return '<div class="m7-num"><b class="' + cls(v) + '">' + ratioPct(v) + "</b>" + (num(dd) ? '<span class="m7-dd">(DD ' + ratioPct(dd) + ")</span>" : "") + "</div>";
+  }
+  function chartHtml(curve, withQ, bench) {
     var W = 360, H = 170, L = 44, R = 8, T = 10, B = 22, ys = [0], i;
     for (i = 0; i < curve.length; i++) { ys.push(curve[i][1] - 1, curve[i][2] - 1); if (withQ) ys.push(curve[i][3] - 1); }
     var top = Math.max.apply(null, ys), low = Math.min.apply(null, ys), pad = (top - low) * 0.08 || 0.01;
@@ -115,7 +127,7 @@
       if (n === 0 || Math.abs(at - (y(0) + 4)) < 13) return "";
       return '<text x="' + (L - 6) + '" y="' + at.toFixed(1) + '" fill="#8a93ad" font-size="11" text-anchor="end">' + (n > 0 ? "+" : "−") + Math.abs(n) + "%</text>";
     }
-    return '<svg class="m7-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="กราฟผลตอบแทน ทำตามระบบ เทียบถือเฉย ๆ' + (withQ ? " และ QQQ" : "") + '">' +
+    return '<svg class="m7-chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="กราฟผลตอบแทน ทำตามระบบ เทียบถือเฉย ๆ' + (withQ ? " และ " + esc(bench) : "") + '">' +
       '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(0).toFixed(1) + '" y2="' + y(0).toFixed(1) + '" stroke="rgba(255,255,255,.25)" stroke-width="1"/>' +
       '<text x="' + (L - 6) + '" y="' + (y(0) + 4).toFixed(1) + '" fill="#8a93ad" font-size="11" text-anchor="end">0%</text>' +
       edge(top) + edge(low) +
@@ -136,14 +148,15 @@
     }
     var withQ = p.qqq !== null && p.curve.every(function (c) { return num(c[3]); });
     var held = num(track.held) && num(track.of) ? " · ตอนนี้ระบบถือ " + track.held + " จาก " + track.of + " ตัว" : "";
+    var B = benchOf(track);
     return chips +
-      '<div class="m7-big"><div class="m7-big-sys"><small>ทำตามระบบ</small><b class="' + cls(p.sys) + '">' + ratioPct(p.sys) + "</b></div>" +
-      '<div><small>ถือเฉย ๆ (หุ้นชุดเดียวกัน)</small><b class="' + cls(p.hold) + '">' + ratioPct(p.hold) + "</b></div>" +
-      '<div><small>QQQ ซื้อแล้วถือ</small>' + (withQ ? '<b class="' + cls(p.qqq) + '">' + ratioPct(p.qqq) + "</b>" : '<b class="m7-flat m7-na">ไม่มีข้อมูล</b>') + "</div></div>" +
-      chartHtml(p.curve, withQ) +
-      '<div class="m7-keyrow"><span><i class="m7-key-sys"></i>ทำตามระบบ</span><span><i class="m7-key-hold"></i>ถือเฉย ๆ</span>' + (withQ ? '<span><i class="m7-key-q"></i>QQQ</span>' : "") + "</div>" +
+      '<div class="m7-big"><div class="m7-big-sys"><small>ทำตามระบบ</small>' + numHtml(p.sys, p.ddSys) + "</div>" +
+      "<div><small>ถือเฉย ๆ (หุ้นชุดเดียวกัน)</small>" + numHtml(p.hold, p.ddHold) + "</div>" +
+      "<div><small>" + esc(B) + " ซื้อแล้วถือ</small>" + (withQ ? numHtml(p.qqq, p.ddQqq) : '<b class="m7-flat m7-na">ไม่มีข้อมูล</b>') + "</div></div>" +
+      chartHtml(p.curve, withQ, B) +
+      '<div class="m7-keyrow"><span><i class="m7-key-sys"></i>ทำตามระบบ</span><span><i class="m7-key-hold"></i>ถือเฉย ๆ</span>' + (withQ ? '<span><i class="m7-key-q"></i>' + esc(B) + "</span>" : "") + "</div>" +
       '<ul class="m7-facts"><li>ช่วง ' + thDateY(p.from) + " → " + thDateY(p.to) + "</li>" +
-      "<li>ลดลงหนักสุดระหว่างทาง: ระบบ <b>" + ratioPct(p.ddSys) + "</b> · ถือเฉย ๆ <b>" + ratioPct(p.ddHold) + "</b>" + (withQ && num(p.ddQqq) ? " · QQQ <b>" + ratioPct(p.ddQqq) + "</b>" : "") + "</li>" +
+      "<li>DD = ลดลงหนักสุดระหว่างทาง วัดจากจุดสูงสุดก่อนหน้า</li>" +
       "<li>ซื้อขาย <b>" + p.trades + "</b> ไม้" + held + "</li></ul>" + how;
   }
   function trackHtml(track, v) {

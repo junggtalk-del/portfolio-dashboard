@@ -7,8 +7,9 @@
 //   · three lights per signal, only that day's lit, aria-label วันที่ N จาก 3 — 2026-12-23 (the user): coloured by the
 //     kind, deep on day 1 → lightest on day 3 (ซื้อ / เติมกลับ green · ลด 50% orange · ขาย red)
 //   · each card shows ROC 63 · the server's order (by ROC) is kept · each group says how it is ordered
-//   · a button opens the track record: periods 1 เดือน … ตั้งแต่ 22 ธ.ค. · ทำตามระบบ / ถือเฉย ๆ / QQQ ซื้อแล้วถือ · three
-//     lines · deepest falls · trades · the caveats · the open box and the chosen period survive a redraw
+//   · a button opens the track record: periods 1 เดือน … ตั้งแต่ 22 ธ.ค. · ทำตามระบบ / ถือเฉย ๆ / QQQM ซื้อแล้วถือ · three
+//     lines · each % with its DD (deepest fall) in brackets beside it — 2026-12-24 (the user) · the index named by the answer
+//     (track.bench; an older answer without it measured QQQ) · trades · the caveats · the open box and the period survive a redraw
 //   · a day with no signal says so · stocks with no signal fold away · failed / stale / short are named · never ฿
 "use strict";
 var fs = require("fs"), path = require("path"), vm = require("vm");
@@ -28,8 +29,8 @@ if (!exists("model7c.html") || !exists("model7c.js")) { console.log("\n" + (pass
 var HTML = read("model7c.html");
 t("the page loads model7c.js and model7c.css with a ?v= tag · lang th · phone viewport",
   /<script src="\/model7c\.js\?v=[^"]+"><\/script>/.test(HTML) && /<link rel="stylesheet" href="\/model7c\.css\?v=[^"]+"/.test(HTML) && /<html lang="th">/.test(HTML) && /width=device-width/.test(HTML));
-t("2026-12-23: both carry the new tag 20261223-m7-2 (ROC · lights by kind · track record)",
-  /model7c\.js\?v=20261223-m7-2"/.test(HTML) && /model7c\.css\?v=20261223-m7-2"/.test(HTML), HTML);
+t("2026-12-24: both carry the new tag 20261224-m7-3 (QQQM · DD beside each %)",
+  /model7c\.js\?v=20261224-m7-3"/.test(HTML) && /model7c\.css\?v=20261224-m7-3"/.test(HTML), HTML);
 t("no password, lock or menu: no api-auth.js · privacy.js · app-navigation.js · portfolio-core.js", !/api-auth\.js|privacy\.js|app-navigation\.js|portfolio-core\.js/.test(HTML), HTML);
 var VJ = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8"));
 var rw = VJ.rewrites.map(function (r) { return r.source; });
@@ -56,13 +57,13 @@ function ok(body) { return { ok: true, status: 200, json: function () { return P
 function period(key, from, to, sys, hold, qqq, dd, trades, curve) {
   return { key: key, from: from, to: to, n: 22, sys: sys, hold: hold, qqq: qqq, ddSys: dd[0], ddHold: dd[1], ddQqq: dd[2], trades: trades, curve: curve };
 }
-var TRACK = { fee: 0.003, live: "2026-12-22", held: 10, of: 22, periods: [
+var TRACK = { bench: "QQQM", fee: 0.003, live: "2026-12-22", held: 10, of: 22, periods: [
   period("1m", "2026-11-18", "2026-12-18", 0.044, 0.198, 0.051, [-0.013, -0.065, -0.02], 19, [["2026-11-18", 1, 1, 1], ["2026-12-01", 1.02, 1.1, 1.03], ["2026-12-18", 1.044, 1.198, 1.051]]),
   period("3m", "2026-09-18", "2026-12-18", -0.082, -0.08, 0.02, [-0.137, -0.246, -0.09], 76, [["2026-09-18", 1, 1, 1], ["2026-11-01", 0.9, 0.85, 0.95], ["2026-12-18", 0.918, 0.92, 1.02]]),
   period("6m", "2026-06-18", "2026-12-18", -0.098, 0.033, 0.06, [-0.143, -0.237, -0.1], 128, [["2026-06-18", 1, 1, 1], ["2026-12-18", 0.902, 1.033, 1.06]]),
   period("1y", "2025-12-18", "2026-12-18", 0.128, 0.204, 0.15, [-0.185, -0.305, -0.12], 204, [["2025-12-18", 1, 1, 1], ["2026-06-01", 1.3, 1.4, 1.1], ["2026-12-18", 1.128, 1.204, 1.15]]),
   period("live", "2026-12-22", "2026-12-22", 0, 0, 0, [0, 0, 0], 0, [["2026-12-22", 1, 1, 1]])] };
-var DATA = { ok: true, v: 1, version: "p7c-2", computedAt: "2026-12-19T03:02:00.000Z", asOf: "2026-12-18", count: 22,
+var DATA = { ok: true, v: 1, version: "p7c-3", computedAt: "2026-12-19T03:02:00.000Z", asOf: "2026-12-18", count: 22,
   signals: [{ ticker: "CRWD", kind: "BUY", date: "2026-12-18", day: 1, close: 412.3, roc: 12.3 }, { ticker: "AVGO", kind: "TOPUP", date: "2026-12-17", day: 2, close: 1234.5, roc: 4.5 },
     { ticker: "LLY", kind: "REDUCE", date: "2026-12-18", day: 1, close: 801, roc: -3.21 }, { ticker: "AMD", kind: "SELL", date: "2026-12-16", day: 3, close: 98.765, roc: null }],
   quiet: ["AAPL", "META", "MSFT"], stale: ["OLDX"], short: ["NEWX"], failed: ["BADX"], track: TRACK };
@@ -139,9 +140,11 @@ steps.push(function () {
   t("five period buttons: 1 เดือน · 3 เดือน · 6 เดือน · 1 ปี · ตั้งแต่ 22 ธ.ค. · 1 ปี pressed",
     chips.length === 5 && /1 เดือน/.test(chips[0]) && /3 เดือน/.test(chips[1]) && /6 เดือน/.test(chips[2]) && /1 ปี/.test(chips[3]) && /ตั้งแต่ 22 ธ\.ค\./.test(chips[4]) &&
     /aria-pressed="true"/.test(chips[3]) && chips.filter(function (c) { return /aria-pressed="true"/.test(c); }).length === 1, chips);
-  t("1 ปี: ทำตามระบบ +12.8% · ถือเฉย ๆ (หุ้นชุดเดียวกัน) +20.4% · QQQ ซื้อแล้วถือ +15.0%",
-    /ทำตามระบบ \+12\.8%/.test(ox) && /ถือเฉย ๆ \(หุ้นชุดเดียวกัน\) \+20\.4%/.test(ox) && /QQQ ซื้อแล้วถือ \+15\.0%/.test(ox), ox);
-  t("…three lines in the chart (system · hold · QQQ) with a key for each", (open.match(/<polyline/g) || []).length === 3 && /ทำตามระบบ[\s\S]*ถือเฉย ๆ[\s\S]*QQQ/.test(ox));
+  // 2026-12-24 (the user): "ให้มีส่วนของ dd ให้เห็นคู่กันด้วย ทำเป็นวงเล็บข้างๆ ตัวเลข %" · the index is QQQM ("QQQM ก็เหมือนกัน คือ ซื้อแล้วถือ")
+  t("1 ปี: each % with its DD beside it — ทำตามระบบ +12.8% (DD −18.5%) · ถือเฉย ๆ (หุ้นชุดเดียวกัน) +20.4% (DD −30.5%) · QQQM ซื้อแล้วถือ +15.0% (DD −12.0%)",
+    /ทำตามระบบ \+12\.8% \(DD −18\.5%\)/.test(ox) && /ถือเฉย ๆ \(หุ้นชุดเดียวกัน\) \+20\.4% \(DD −30\.5%\)/.test(ox) && /QQQM ซื้อแล้วถือ \+15\.0% \(DD −12\.0%\)/.test(ox), ox);
+  t("…three lines in the chart (system · hold · QQQM) with a key for each · the chart's aria-label names QQQM", (open.match(/<polyline/g) || []).length === 3 && /ทำตามระบบ[\s\S]*ถือเฉย ๆ[\s\S]*QQQM/.test(ox) &&
+    /aria-label="กราฟผลตอบแทน ทำตามระบบ เทียบถือเฉย ๆ และ QQQM"/.test(open) && !/\bQQQ\b/.test(ox));
   // 2026-12-23 (real page at 390px): "−21.0%" did not fit left of the chart and lost its minus sign → whole-number labels, a wider margin
   function yLabels(svg) { var out = [], re = /<text x="(\d+(?:\.\d+)?)" y="(\d+(?:\.\d+)?)"[^>]*text-anchor="end">([^<]*)<\/text>/g, m; while ((m = re.exec(svg))) out.push({ x: +m[1], y: +m[2], s: m[3] }); return out.filter(function (l) { return /%$/.test(l.s); }); }
   var yl = yLabels(P.M.html(DATA, { open: true, key: "3m" }));
@@ -163,7 +166,12 @@ steps.push(function () {
   var nl = yLabels(P.M.html(near, { open: true, key: "1m" }));
   t("…labels are judged where their text sits (baselines ≥ 13 apart) — a +3% top just over 0% is dropped, never drawn on top of it",
     apart(yl) && apart(fl) && apart(nl) && apart(l1) && nl.map(function (l) { return l.s; }).join(" ") === "0% −50%", nl);
-  t("…deepest fall: ระบบ −18.5% · ถือเฉย ๆ −30.5% · QQQ −12.0%", /ลดลงหนักสุดระหว่างทาง: ระบบ −18\.5% · ถือเฉย ๆ −30\.5% · QQQ −12\.0%/.test(ox), ox);
+  t("…the separate deepest-fall line is gone (each DD sits by its %) · one line says what DD is: ลดลงหนักสุดระหว่างทาง วัดจากจุดสูงสุดก่อนหน้า",
+    !/ลดลงหนักสุดระหว่างทาง: ระบบ/.test(ox) && /DD = ลดลงหนักสุดระหว่างทาง วัดจากจุดสูงสุดก่อนหน้า/.test(ox), ox);
+  var css7 = read("model7c.css");
+  t("…the number and its DD sit in one row that may wrap (a narrow phone puts the DD under the %) · the DD smaller and quieter",
+    /<div class="m7-num"><b class="m7-(?:pos|neg|flat)">[^<]+<\/b><span class="m7-dd">\(DD [^<]+\)<\/span><\/div>/.test(open) &&
+    /\.m7-num\s*\{[^}]*display:\s*flex[^}]*flex-wrap:\s*wrap/.test(css7) && /\.m7-dd\s*\{[^}]*font-size:\s*1[2-4](?:\.\d+)?px/.test(css7), open.slice(open.indexOf("m7-big"), open.indexOf("m7-big") + 700));
   t("…ช่วง 18 ธ.ค. 2568 → 18 ธ.ค. 2569 · ซื้อขาย 204 ไม้ · ตอนนี้ระบบถือ 10 จาก 22 ตัว",
     /ช่วง 18 ธ\.ค\. 2568 → 18 ธ\.ค\. 2569/.test(ox) && /ซื้อขาย 204 ไม้/.test(ox) && /ตอนนี้ระบบถือ 10 จาก 22 ตัว/.test(ox), ox);
   t("…how it is counted (equal money · next close · 0.3% a trade) and the caveats (today's list · past ≠ future)",
@@ -176,7 +184,19 @@ steps.push(function () {
   var noQ = JSON.parse(JSON.stringify(DATA));
   noQ.track.periods.forEach(function (p) { p.qqq = null; p.ddQqq = null; p.curve.forEach(function (c) { c[3] = null; }); });
   var nq = P.M.html(noQ, { open: true, key: "1y" });
-  t("no QQQ closes → two lines · QQQ ซื้อแล้วถือ ไม่มีข้อมูล (never 0%)", (nq.match(/<polyline/g) || []).length === 2 && /QQQ ซื้อแล้วถือ ไม่มีข้อมูล/.test(text(nq)) && !/QQQ ซื้อแล้วถือ \+?0\.0%/.test(text(nq)), text(nq));
+  t("no QQQM closes → two lines · QQQM ซื้อแล้วถือ ไม่มีข้อมูล (never 0%) · no DD for it", (nq.match(/<polyline/g) || []).length === 2 && /QQQM ซื้อแล้วถือ ไม่มีข้อมูล/.test(text(nq)) &&
+    !/QQQM ซื้อแล้วถือ \+?0\.0%/.test(text(nq)) && (nq.match(/m7-dd/g) || []).length === 2, text(nq));
+  // a return with no DD beside it (ddQqq null) → the % alone — a missing DD is never drawn as "DD 0.0%"
+  var noDd = JSON.parse(JSON.stringify(DATA)); noDd.track.periods.forEach(function (p) { p.ddQqq = null; });
+  var nd = text(P.M.html(noDd, { open: true, key: "1y" }));
+  t("the index's % with no DD in the answer → QQQM ซื้อแล้วถือ +15.0% and no bracket after it (never DD 0.0%)",
+    /QQQM ซื้อแล้วถือ \+15\.0%/.test(nd) && !/QQQM ซื้อแล้วถือ \+15\.0% \(DD/.test(nd) && !/DD 0\.0%/.test(nd), nd.slice(nd.indexOf("QQQM ซื้อแล้วถือ"), nd.indexOf("QQQM ซื้อแล้วถือ") + 60));
+  // an answer from before p7c-3 (cached for up to a day) has no track.bench and measured QQQ — say QQQ, never QQQM over it
+  var oldA = JSON.parse(JSON.stringify(DATA)); delete oldA.track.bench; oldA.version = "p7c-2";
+  var junkB = JSON.parse(JSON.stringify(DATA)); junkB.track.bench = "<b>x</b>";
+  var ot = text(P.M.html(oldA, { open: true, key: "1y" })), jt = P.M.html(junkB, { open: true, key: "1y" });
+  t("an older answer without track.bench → its line is labelled QQQ (what it measured) · junk in bench → QQQ too, escaped, never drawn as HTML",
+    /QQQ ซื้อแล้วถือ \+15\.0%/.test(ot) && !/QQQM/.test(ot) && /QQQ ซื้อแล้วถือ/.test(text(jt)) && !/<b>x<\/b>/.test(jt), ot.slice(ot.indexOf("ทำตามระบบ"), ot.indexOf("ทำตามระบบ") + 300));
   var unknown = P.M.html(DATA, { open: true, key: "9y" });
   t("an unknown period falls back to 1 ปี", /aria-pressed="true"[^>]*>1 ปี/.test(unknown) || /data-m7="p:1y"[^>]*aria-pressed="true"/.test(unknown), unknown.slice(unknown.indexOf("m7-chips"), unknown.indexOf("m7-chips") + 600));
   var bad = [null, "x", { periods: "x" }, { periods: [{ key: "1y", sys: "a", curve: [] }] }];

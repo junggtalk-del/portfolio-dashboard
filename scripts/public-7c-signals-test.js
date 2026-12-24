@@ -29,7 +29,8 @@ var NOW = Date.parse("2026-12-19T03:00:00Z");   // Friday's close is final
 
 console.log("== the module ==");
 // p7c-2 (2026-12-23): signals carry ROC 63 and are ordered by it · the answer carries the track record (+ QQQ)
-t("lib/public-7c-signals.js loads · VERSION p7c-2 · ALERT_DAYS 3", L.VERSION === "p7c-2" && L.ALERT_DAYS === 3);
+// p7c-3 (2026-12-24): the comparison line is QQQM (the user: "QQQM ก็เหมือนกัน คือ ซื้อแล้วถือ") and the answer names it (track.bench)
+t("lib/public-7c-signals.js loads · VERSION p7c-3 · ALERT_DAYS 3 · BENCHMARK QQQM", L.VERSION === "p7c-3" && L.ALERT_DAYS === 3 && L.BENCHMARK === "QQQM");
 
 // (final review 1) a signal's day = trading days in the stock's own closes from its date to the page's close, both counted —
 // the full page's runBars — never weekdays: a market holiday has no bar and must not use up a day
@@ -175,6 +176,18 @@ var PX = L.trackRecord({ series: { AAA: TX }, qqq: null, asOf: LAST }).periods[0
 t("a ขาย inside the month (bar 318) fills at the next close (140) paying 0.3% → system = 140 × 0.997 / start close − 1 · one trade",
   PX.sys === r4(140 * 0.997 / at(TX, "2026-11-18")[1] - 1) && PX.trades === 1, { sys: PX.sys, want: r4(140 * 0.997 / at(TX, "2026-11-18")[1] - 1), trades: PX.trades });
 t("no QQQ closes → the QQQ numbers are null (never 0) and the curve's third value is null", PX.qqq === null && PX.ddQqq === null && PX.curve.every(function (c) { return c[3] === null; }), PX);
+// p7c-3 final review: the index's closes stop before the stocks' (its newest row missing, or ended before the window) — it was measured
+// to an earlier day, or not at all (0.0%, DD 0.0%) under the window's "→ 18 ธ.ค." · the index line needs a close on the window's last day
+var TQlate = TQ.slice(0, -1);                                   // QQQM's 18 Dec row missing — the stocks have it
+var PQ1 = L.trackRecord({ series: { AAA: TA, BBB: TB }, qqq: TQlate, asOf: LAST }).periods;
+t("the index has no close on the window's last day (its newest row missing) → its numbers are null in every window (ไม่มีข้อมูล, never measured to an earlier day)",
+  PQ1.length === 5 && PQ1.every(function (p) { return p.qqq === null && p.ddQqq === null && p.curve.every(function (c) { return c[3] === null; }); }), PQ1.map(function (p) { return [p.key, p.qqq, p.ddQqq]; }));
+var TQold = TQ.filter(function (p) { return p[0] < "2026-11-10"; });   // the index ended before the 1-month window (18 Nov)
+var PQ2 = L.trackRecord({ series: { AAA: TA, BBB: TB }, qqq: TQold, asOf: LAST }).periods[0];
+t("…the index ended before the window started → null (never 0.0% · DD 0.0%)", PQ2.qqq === null && PQ2.ddQqq === null, { qqq: PQ2.qqq, ddQqq: PQ2.ddQqq });
+t("…the stocks' numbers do not move when the index is missing (same as with it)", PQ1[0].sys === P1two.sys && PQ1[0].hold === P1two.hold && PQ1[0].ddHold === P1two.ddHold, { sys: PQ1[0].sys, want: P1two.sys });
+t("…a window with no close after its start yet (live, one point) keeps the index at 0 when the index has the start close (nothing has moved)",
+  L.trackRecord({ series: { AAA: TA, BBB: TB }, qqq: TQ, asOf: LAST }).periods[4].qqq === 0);
 t("no stock with a closes series → no track (null)", L.trackRecord({ series: {}, qqq: TQ, asOf: LAST }) === null && L.trackRecord(null) === null);
 // final review ruling: a stock with no 7C zone yet (fewer than 200 closes, shown as ข้อมูลยังไม่ถึง 200 วัน) is left out of BOTH lines —
 // the system cannot trade it, so counting it would add idle cash to the system line and its price moves to the hold line only
@@ -184,8 +197,8 @@ t("a stock with fewer than 200 closes counts in neither line: same numbers as wi
   same(PS.periods[0], P1two) && PS.of === 2 && PS.periods[0].n === 2, { with: PS.periods[0].hold, without: P1two.hold, of: PS.of });
 var CT = L.compute({ tickers: ["AAA", "BBB"], now: NOW, data: { AAA: { bars: bars(D2, TA.map(function (p) { return p[1]; })), fetchedAt: new Date(NOW).toISOString() },
   BBB: { bars: bars(D2, TB.map(function (p) { return p[1]; })), fetchedAt: new Date(NOW).toISOString() } }, benchmark: { bars: bars(D2, TQ.map(function (p) { return p[1]; })), fetchedAt: new Date(NOW).toISOString() } });
-t("compute hands back the track record for the stocks it worked out, with QQQ as the benchmark (fee 0.003 · live 22 Dec)",
-  !!CT.track && CT.track.fee === 0.003 && CT.track.live === "2026-12-22" && CT.track.periods[0].sys === P1two.sys && CT.track.periods[0].qqq === P1two.qqq, CT.track && CT.track.periods[0]);
+t("compute hands back the track record for the stocks it worked out, with QQQM as the benchmark, named (bench QQQM · fee 0.003 · live 22 Dec)",
+  !!CT.track && CT.track.bench === "QQQM" && CT.track.fee === 0.003 && CT.track.live === "2026-12-22" && CT.track.periods[0].sys === P1two.sys && CT.track.periods[0].qqq === P1two.qqq, CT.track && CT.track.periods[0]);
 
 console.log("== final review 1: a market holiday does not use up a day ==");
 // Fri 25 Dec 2026 is a US market holiday: no bar. A ขาย on Wed 23 Dec, the page's close Mon 28 Dec = bars 23 · 24 · 28 → day 3
@@ -223,7 +236,7 @@ var DOC = { v: 1, updatedAt: "2026-12-18T10:00:00.000Z", config: { savedAt: 1, g
   tickers: ["AAA", "BBB"], holdings: ["ZZHELD"], weights: { AAA: 12.5, ZZHELD: 7 }, source: "pm" } };
 var asked = [];
 var deps = { readDoc: function () { return Promise.resolve(DOC); },
-  getBars: function (tk) { asked.push(tk); return Promise.resolve(tk === "AAA" ? data(crash) : tk === "BBB" ? data(rise) : tk === "QQQ" ? data(rise) : { bars: [], error: "x" }); },
+  getBars: function (tk) { asked.push(tk); return Promise.resolve(tk === "AAA" ? data(crash) : tk === "BBB" ? data(rise) : tk === "QQQM" ? data(rise) : { bars: [], error: "x" }); },
   now: function () { return NOW; } };
 var steps = [];
 steps.push(function () {
@@ -232,10 +245,10 @@ steps.push(function () {
     var body = JSON.parse(res.body);
     t("200 with no password · ok · asOf 18 Dec · AAA ขาย day 1 (ROC −49.49%) · BBB quiet", res.statusCode === 200 && body.ok === true && body.asOf === LAST &&
       same(body.signals, [{ ticker: "AAA", kind: "SELL", date: LAST, day: 1, close: 150, roc: -49.49 }]) && same(body.quiet, ["BBB"]), body);
-    t("fetched the watchlist tickers (AAA, BBB) + QQQ for the comparison line — not the held one", same(asked.slice().sort(), ["AAA", "BBB", "QQQ"]), asked);
+    t("fetched the watchlist tickers (AAA, BBB) + QQQM for the comparison line — not the held one", same(asked.slice().sort(), ["AAA", "BBB", "QQQM"]), asked);
     // these closes begin 19 Dec 2025, after the 1-year start (18 Dec 2025): no stock has a close there, so 1y is left out
-    t("the answer carries the track record: 1m · 3m · 6m · live (no 1y: no close on its start) · QQQ numbers present · version p7c-2",
-      !!body.track && same(body.track.periods.map(function (p) { return p.key; }), ["1m", "3m", "6m", "live"]) && typeof body.track.periods[0].qqq === "number" && body.version === "p7c-2",
+    t("the answer carries the track record: 1m · 3m · 6m · live (no 1y: no close on its start) · QQQM numbers present, named · version p7c-3",
+      !!body.track && same(body.track.periods.map(function (p) { return p.key; }), ["1m", "3m", "6m", "live"]) && typeof body.track.periods[0].qqq === "number" && body.track.bench === "QQQM" && body.version === "p7c-3",
       body.track && body.track.periods.map(function (p) { return p.key; }));
     t("the answer never carries holdings, weights, grades or the held ticker", !/ZZHELD|weights|holdings|gradeOf|grades|12\.5/.test(res.body), res.body);
     t("cache: s-maxage=900, stale-while-revalidate=86400 · JSON", res.headers["cache-control"] === "s-maxage=900, stale-while-revalidate=86400" && /application\/json/.test(res.headers["content-type"]), res.headers);
@@ -267,9 +280,9 @@ steps.push(function () {
 });
 steps.push(function () {
   var res = fakeRes();
-  return H.sevenC({ url: "/api/ohlc?mode=7c" }, res, { readDoc: deps.readDoc, getBars: function (tk) { return tk === "QQQ" ? Promise.reject(new Error("429")) : deps.getBars(tk); }, now: deps.now }).then(function () {
+  return H.sevenC({ url: "/api/ohlc?mode=7c" }, res, { readDoc: deps.readDoc, getBars: function (tk) { return tk === "QQQM" ? Promise.reject(new Error("429")) : deps.getBars(tk); }, now: deps.now }).then(function () {
     var body = JSON.parse(res.body);
-    t("QQQ cannot be fetched → the signals and the track record still come · QQQ numbers null (never 0) · a short cache (60 s)",
+    t("QQQM cannot be fetched → the signals and the track record still come · QQQM numbers null (never 0) · a short cache (60 s)",
       res.statusCode === 200 && same(body.failed, []) && !!body.track && body.track.periods[0].qqq === null && res.headers["cache-control"] === "s-maxage=60",
       { status: res.statusCode, q: body.track && body.track.periods[0].qqq, h: res.headers });
   });
@@ -304,7 +317,7 @@ steps.push(function () {
     clock = NOW + 4 * 60e3;
     return h({ url: "/api/ohlc?mode=7c", method: "GET" }, r2);
   }).then(function () {
-    t("final review 3: a warm instance answers again within 5 minutes from memory (2 stocks + QQQ fetched once) · the same body", n === 3 && r2.statusCode === 200 && r2.body === r1.body, { n: n });
+    t("final review 3: a warm instance answers again within 5 minutes from memory (2 stocks + QQQM fetched once) · the same body", n === 3 && r2.statusCode === 200 && r2.body === r1.body, { n: n });
     clock = NOW + 6 * 60e3;
     return h({ url: "/api/ohlc?mode=7c", method: "GET" }, r3);
   }).then(function () {

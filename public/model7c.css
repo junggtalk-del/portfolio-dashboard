@@ -86,6 +86,10 @@ html, body { margin: 0; min-height: 100%; }
 .m7-big b { display: block; font-size: 22px; font-weight: 900; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .m7-big .m7-big-sys b { font-size: 32px; }
 .m7-big .m7-na { font-size: 15px; font-weight: 700; color: #8a93ad; padding-top: 6px; }
+/* 2026-12-24: the % and its DD in one row — a narrow phone wraps the DD under the % */
+.m7-num { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+.m7-dd { font-size: 13px; font-weight: 600; color: #8a93ad; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.m7-big .m7-big-sys .m7-dd { font-size: 14px; }
 .m7-pos { color: #6ee7b7; }
 .m7-neg { color: #ff8fa3; }
 .m7-flat { color: #f5f5fa; }
