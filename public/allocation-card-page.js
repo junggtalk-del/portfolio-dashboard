@@ -406,7 +406,10 @@
   // แท่งหนึ่ง → { html, room: { d, m } } · room = กองป้ายลอยสูงพ้นกราฟกี่ px (chartHtml เผื่อที่ด้านบนให้)
   function barHtml(c, axisMax) {
     // ใต้แท่ง: % ของทั้งแท่ง (ลงทุนแล้ว + รอซื้อ) เทียบความมั่งคั่งรวม — ฐานเดียวกับบล็อก "สัดส่วนพอร์ตตอนนี้"
-    var head = "<b>" + esc(c.label) + "</b>" + esc(fmtPct(c.wealthPct) + " ของความมั่งคั่ง");
+    //   + ยอดเงินของทั้งแท่ง (ผู้ใช้สั่ง 2026-12-25) จาก c.total ของเอนจิน — โหนดข้อความเดียวให้ privacy.js ปิดได้ทั้งก้อน
+    //   ก้อนว่าง total = 0 → ฿0.0 ล้าน
+    var head = "<b>" + esc(c.label) + "</b>" + '<span class="ac-lbl-amt">' + esc(fmtM(c.total)) + "</span>" +
+      esc(fmtPct(c.wealthPct) + " ของความมั่งคั่ง");
     if (c.empty) return { html: '<div class="ac-bar is-empty" data-ac-bar="' + esc(c.key) + '">—<div class="ac-lbl">' + head + "</div></div>", room: { d: 0, m: 0 } };
     var barPct = c.total / axisMax * 100;
     var of = " ของ " + c.label;

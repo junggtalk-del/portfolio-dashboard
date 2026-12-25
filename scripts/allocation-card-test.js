@@ -331,27 +331,32 @@ function oneLabelPerWidth(bh) {
     return (!!i.d) !== (!!f.d) && (!!i.m) !== (!!f.m);
   });
 }
-// ป้ายใต้แท่ง: "<b>ชื่อ</b>N% ของความมั่งคั่ง" → N (ตัวเลข) · ไม่มี → null
-function underPct(bh) { var m = /<div class="ac-lbl"><b>[^<]*<\/b>([0-9]+)% ของความมั่งคั่ง<\/div>/.exec(bh); return m ? Number(m[1]) : null; }
+// ป้ายใต้แท่ง: "<b>ชื่อ</b><span class="ac-lbl-amt">฿N.N ล้าน</span>N% ของความมั่งคั่ง" → N (ตัวเลข) · ไม่มี → null
+function underPct(bh) { var m = /<div class="ac-lbl"><b>[^<]*<\/b><span class="ac-lbl-amt">[^<]*<\/span>([0-9]+)% ของความมั่งคั่ง<\/div>/.exec(bh); return m ? Number(m[1]) : null; }
+// ยอดเงินใต้แท่ง (ผู้ใช้สั่ง 2026-12-25): ทั้งแท่ง (ลงทุนแล้ว + รอซื้อ) เป็นโหนดข้อความเดียวใน .ac-lbl-amt → "฿N.N ล้าน" · ไม่มี → null
+function underAmt(bh) { var m = /<div class="ac-lbl"><b>[^<]*<\/b><span class="ac-lbl-amt">([^<]*)<\/span>/.exec(bh); return m ? m[1] : null; }
+// ตัวปิดเงินของ privacy.js (pure) — ยอดใต้แท่งต้องถูกปิดเป็น ฿XXX ทั้งก้อน
+var PRIV = require(path.join(PUB, "privacy.js"));
 
 (async function main() {
   // ---------- เทสต์ตามแผน (คำต่อคำ) ----------
   // pm-foreign-sleeve Task 3: bump หน้า position (pp-14) + หน้าการ์ด (ac-2) · เอนจินการ์ด ไม่ได้แก้ คงเดิม
   //   final fix wave: หน้า position pp-15 (บรรทัดที่มาของผลตอบแทน) · CSS pp-14 (.pp-src)
   //   editor-follows-pm Task 1: หน้า position pp-16 (ผลตอบแทนจากเอกสารที่แปลงแล้ว · เอาหมายเหตุที่มาออก)
-  t("portfolio.html: acRoot sits between ppRoot and aaRoot · scripts engine→page after position-page · page pp-17 / card page ac-4 (engine ac-1) · css pp-15 (glass cards)", HTML.indexOf('id="acRoot"') > HTML.indexOf('id="ppRoot"') && HTML.indexOf('id="acRoot"') < HTML.indexOf('id="aaRoot"') && /allocation-card-engine\.js\?v=20261107-ac-1"[\s\S]*allocation-card-page\.js\?v=20261125-ac-4"/.test(HTML) && HTML.indexOf("portfolio-position-page.js") < HTML.indexOf("allocation-card-engine.js") && /portfolio-position\.css\?v=20261122-pp-15"/.test(HTML) && /portfolio-position-page\.js\?v=20261122-pp-17"/.test(HTML));
+  //   ยอดเงินใต้แท่ง (2026-12-25): หน้าการ์ด ac-5 · CSS pp-16 (.ac-lbl-amt + ขอบล่างกราฟเพิ่มหนึ่งบรรทัด)
+  t("portfolio.html: acRoot sits between ppRoot and aaRoot · scripts engine→page after position-page · page pp-17 / card page ac-5 (engine ac-1) · css pp-16 (under-bar amount)", HTML.indexOf('id="acRoot"') > HTML.indexOf('id="ppRoot"') && HTML.indexOf('id="acRoot"') < HTML.indexOf('id="aaRoot"') && /allocation-card-engine\.js\?v=20261107-ac-1"[\s\S]*allocation-card-page\.js\?v=20261225-ac-5"/.test(HTML) && HTML.indexOf("portfolio-position-page.js") < HTML.indexOf("allocation-card-engine.js") && /portfolio-position\.css\?v=20261225-pp-16"/.test(HTML) && /portfolio-position-page\.js\?v=20261122-pp-17"/.test(HTML));
   await flush(80);
   t("position page exposes last {R,data} and dispatched portfolio-position-rendered", !!W.PortfolioPositionPage.last && W.PortfolioPositionPage.last.R.available === true && dispatched.some(function (e) { return e.type === "portfolio-position-rendered"; }));
   t("card rendered from the same R: title + wealth equals the hero's ความมั่งคั่งรวม", /<h2 class="ac-title">Asset allocation<\/h2>/.test(html()) && /ความมั่งคั่งรวม ฿25\.0 ล้าน · 2026-Q3/.test(html()) && ppHtml().indexOf("25,000,000") >= 0);
   t("kpi invested: ฿19.8 ล้าน · 79% · others line", /data-ac-kpi="invested"[\s\S]*?฿19\.8 ล้าน[\s\S]*?79% ของความมั่งคั่ง[\s\S]*?รวมอื่น ๆ ที่ไม่มีแท่ง ฿0\.5 ล้าน/.test(html()));
   // fix wave [1]: บรรทัดแจกแจงต้องรวมได้ยอดในช่อง (ยังไม่จัดสรร + รอซื้อรวม = รวม ฿5.2 ล้าน) · "เงินสด" เฉย ๆ ไม่ใช้กับเงินสดใน Editor แล้ว
   t("kpi cash: ฿5.2 ล้าน · 21% · breakdown only for classes with wait · no bar inside", /data-ac-kpi="cash"[\s\S]*?เงินสดทั้งหมด = ยังไม่จัดสรร \+ รอซื้อทุกก้อน[\s\S]*?฿5\.2 ล้าน[\s\S]*?21% ของความมั่งคั่ง[\s\S]*?ยังไม่จัดสรร ฿2\.1 ล้าน · รอซื้อ Bitcoin ฿2\.2 ล้าน · หุ้นต่างประเทศ ฿0\.4 ล้าน · หุ้นไทย ฿0\.5 ล้าน \(รอซื้อรวม ฿3\.1 ล้าน\) = รวม ฿5\.2 ล้าน</.test(html()) && !/data-ac-kpi="cash"[\s\S]*?<i style/.test(kpi("cash")) && kpi("cash").indexOf("RMF") < 0 && kpi("cash").indexOf("เงินสด ฿") < 0);
-  t("5 bars in fixed order with heights from the numbers (bitcoin 100%, foreign 40%, pvd 10% labelled กองทุนหุ้น)", bars().join() === "bitcoin,foreign,pvd,rmf,thai" && /data-ac-bar="bitcoin" style="height:100%"/.test(html()) && /data-ac-bar="foreign" style="height:40%"/.test(html()) && /data-ac-bar="pvd" style="height:10%"/.test(html()) && /<b>กองทุนหุ้น<\/b>4% ของความมั่งคั่ง/.test(barOf("pvd")) && html().indexOf("เงินสำรองเลี้ยงชีพ") < 0);
+  t("5 bars in fixed order with heights from the numbers (bitcoin 100%, foreign 40%, pvd 10% labelled กองทุนหุ้น)", bars().join() === "bitcoin,foreign,pvd,rmf,thai" && /data-ac-bar="bitcoin" style="height:100%"/.test(html()) && /data-ac-bar="foreign" style="height:40%"/.test(html()) && /data-ac-bar="pvd" style="height:10%"/.test(html()) && /<b>กองทุนหุ้น<\/b><span class="ac-lbl-amt">฿1\.0 ล้าน<\/span>4% ของความมั่งคั่ง/.test(barOf("pvd")) && html().indexOf("เงินสำรองเลี้ยงชีพ") < 0);
   // fix wave [2]: ยอด (.ac-seg-amt) + % (.ac-seg-pct) + คำต่อท้าย (.ac-seg-of) แยกชิ้น — จอ ≤600px CSS ซ่อนเฉพาะคำต่อท้าย
   // v2: ป้ายอยู่ใน .ac-in (ในส่วน) · คำ "รอซื้อ " แยกใน .ac-seg-w (จอ ≤600px ตัดเป็นบรรทัดของตัวเอง) แต่ "฿2.2 ล้าน" ยังเป็นโหนดข้อความเดียว
   //   ใต้แท่ง % = ทั้งแท่ง (ลงทุน + รอซื้อ) ÷ ความมั่งคั่ง → Bitcoin 10 / 25 = 40% (เดิม 7.8 / 25 = 31%)
   t("bitcoin bar: held ฿7.8 ล้าน 78% ของ Bitcoin · wait รอซื้อ ฿2.2 ล้าน 22% (money one text node) · label 40% ของความมั่งคั่ง",
-    /data-ac-bar="bitcoin"[\s\S]*?ac-wait" style="height:22%"><div class="ac-in show-d" data-ac-lbl="wait"><span class="ac-seg-amt"><span class="ac-seg-w">รอซื้อ <\/span>฿2\.2 ล้าน<\/span><small class="ac-seg-pct">22%<span class="ac-seg-of"> ของ Bitcoin<\/span><\/small><\/div><\/div>[\s\S]*?ac-held" style="height:78%"><div class="ac-in show-d show-m" data-ac-lbl="held"><span class="ac-seg-amt">฿7\.8 ล้าน<\/span><small class="ac-seg-pct">78%<span class="ac-seg-of"> ของ Bitcoin<\/span><\/small><\/div><\/div>[\s\S]*?<b>Bitcoin<\/b>40% ของความมั่งคั่ง/.test(html()), barOf("bitcoin").slice(0, 600));
+    /data-ac-bar="bitcoin"[\s\S]*?ac-wait" style="height:22%"><div class="ac-in show-d" data-ac-lbl="wait"><span class="ac-seg-amt"><span class="ac-seg-w">รอซื้อ <\/span>฿2\.2 ล้าน<\/span><small class="ac-seg-pct">22%<span class="ac-seg-of"> ของ Bitcoin<\/span><\/small><\/div><\/div>[\s\S]*?ac-held" style="height:78%"><div class="ac-in show-d show-m" data-ac-lbl="held"><span class="ac-seg-amt">฿7\.8 ล้าน<\/span><small class="ac-seg-pct">78%<span class="ac-seg-of"> ของ Bitcoin<\/span><\/small><\/div><\/div>[\s\S]*?<b>Bitcoin<\/b><span class="ac-lbl-amt">฿10\.0 ล้าน<\/span>40% ของความมั่งคั่ง/.test(html()), barOf("bitcoin").slice(0, 600));
   t("RMF bar has no wait segment and reads 100%", !/data-ac-bar="rmf"[\s\S]*?ac-wait/.test(barOf("rmf")) && /<span class="ac-seg-amt">฿2\.9 ล้าน<\/span><small class="ac-seg-pct">100%<span class="ac-seg-of"> ของ กองทุน RMF<\/span><\/small>/.test(barOf("rmf")));
   t("axis ticks 0 · 2.5 · 5 · 7.5 · 10 ล้าน", ticks().join() === "0,2.5,5,7.5,10");
   t("cash band: within · 1–3 · now marker at 2.1/4 = 52.5%", /data-ac-cash="within"/.test(html()) && /ยังไม่จัดสรร ฿2\.1 ล้าน \(เงินสดใน Quarterly Editor\) · ในกรอบ/.test(html()) && /กรอบที่ตั้งไว้ 1–3 ล้าน/.test(html()) && /data-ac-now="52\.5" style="left:52\.5%"/.test(html()));
@@ -459,6 +464,21 @@ function underPct(bh) { var m = /<div class="ac-lbl"><b>[^<]*<\/b>([0-9]+)% ข�
   t("under-bar % = whole bar of wealth: Bitcoin 40 · หุ้นต่างประเทศ 16 · กองทุนหุ้น 4 · กองทุน RMF 12 · หุ้นไทย 18 · equals the สัดส่วนพอร์ตตอนนี้ strip (rounded)",
     KEYS.map(function (k) { return underPct(barOf(k)); }).join() === "40,16,4,12,18" && stripPct("Bitcoin") === 40 && stripRounded.join() === "40,16,4,12,18",
     [KEYS.map(function (k) { return underPct(barOf(k)); }), stripRounded]);
+  // ผู้ใช้สั่ง 2026-12-25: ใต้แท่งมียอดเงินของทั้งแท่งด้วย (เดิมมีแต่ %) — c.total ของเอนจินตัวเดียวกับ % (ลงทุนแล้ว + รอซื้อ)
+  //   FIX: Bitcoin 10.0 · หุ้นต่างประเทศ 4.0 · กองทุนหุ้น 1.0 · กองทุน RMF 1.5 + 1.4 = 2.9 · หุ้นไทย 4.5 ล้าน
+  //   ลำดับ ชื่อ → ยอด → % · ยอดเป็นโหนดข้อความเดียว (privacy.js ปิดเป็น ฿XXX ล้าน ทั้งก้อน) · ไม่มี ฿ ใน title / aria-label
+  t("under-bar amount = whole bar (held + wait): ฿10.0 · ฿4.0 · ฿1.0 · ฿2.9 · ฿4.5 ล้าน · one text node that privacy.js masks to ฿XXX ล้าน",
+    KEYS.map(function (k) { return underAmt(barOf(k)); }).join() === "฿10.0 ล้าน,฿4.0 ล้าน,฿1.0 ล้าน,฿2.9 ล้าน,฿4.5 ล้าน" &&
+    KEYS.every(function (k) { return PRIV.maskText(underAmt(barOf(k)) || "") === "฿XXX ล้าน"; }) &&
+    !/(title|aria-label)="[^"]*฿/.test(html()),
+    KEYS.map(function (k) { return underAmt(barOf(k)); }));
+  // ป้ายใต้แท่งยาวขึ้นหนึ่งบรรทัด → ขอบล่างของกราฟเพิ่มตาม ทุกจอ (ไม่งั้นป้ายทับแถบเงินสดข้างล่าง)
+  //   จอกว้าง 56 → 72 · ≤600px 70 → 84 · ≤380px 84 → 98 · ยอดขึ้นบรรทัดของตัวเอง (display: block)
+  t("CSS: .ac-lbl-amt is its own line · chart bottom margin grows one line at every width (72 · 84 · 98px)",
+    /\.ac-lbl-amt \{ display: block;/.test(css) &&
+    /\.ac-chart \{ position: relative; height: 260px; margin: 16px 0 72px 66px;/.test(css) &&
+    /@media \(max-width: 600px\)[\s\S]*?\.ac-chart \{ height: 200px; margin: 14px 0 84px 50px; \}/.test(css) &&
+    /@media \(max-width: 380px\) \{[\s\S]*?\.ac-chart \{ margin-bottom: 98px; \}/.test(css));
   // ที่ด้านบนของกราฟ: กองป้ายลอยพ้นยอดกราฟ → class + ตัวแปร px (CSS เพิ่ม margin-top)
   //   FIX: จอกว้างไม่มี · ≤600px Bitcoin รอซื้อลอยบนแท่ง 100% → 199 + FLOAT_OFF 4 + PILL 64 − 199 = 68px
   //   แบบที่ผู้ใช้เห็นจริง (Bitcoin รอซื้อ 10% = ฿1.0 ล้าน): จอกว้าง 25.9px < 56 ลอย → 5 + 56 = 61px · ≤600px 68px
@@ -622,7 +642,8 @@ function underPct(bh) { var m = /<div class="ac-lbl"><b>[^<]*<\/b>([0-9]+)% ข�
     (/<div class="ac-kpis">[\s\S]*?data-ac-chart/.exec(RD.html()) || [""])[0].slice(0, 400));
   // ก้อนว่าง (ROUND ไม่มี provident-fund) = 0% ของความมั่งคั่ง ไม่ใช่ "— ของความมั่งคั่ง"
   var rdPvd = sliceFrom(RD.html(), 'data-ac-bar="pvd"', ['data-ac-bar="', "data-ac-cash"]);
-  t("empty class label reads 0% ของความมั่งคั่ง (not —)", /ac-bar is-empty/.test(rdPvd) && /<b>กองทุนหุ้น<\/b>0% ของความมั่งคั่ง/.test(rdPvd) && rdPvd.indexOf("— ของความมั่งคั่ง") < 0, rdPvd.slice(0, 300));
+  //   ยอดใต้แท่ง (2026-12-25): ก้อนว่าง = ฿0.0 ล้าน (ศูนย์จริง ไม่ใช่ "—")
+  t("empty class label reads ฿0.0 ล้าน · 0% ของความมั่งคั่ง (not —)", /ac-bar is-empty/.test(rdPvd) && /<b>กองทุนหุ้น<\/b><span class="ac-lbl-amt">฿0\.0 ล้าน<\/span>0% ของความมั่งคั่ง/.test(rdPvd) && rdPvd.indexOf("— ของความมั่งคั่ง") < 0, rdPvd.slice(0, 300));
   // [5] หน้า position คำนวณไม่ได้ด้วยเหตุอื่น (reason "error") ≠ ไม่มีข้อมูล → บอกว่าโหลดไม่สำเร็จ ไม่ใช่ "ยังไม่มีข้อมูล"
   var ER = boot(); await flush(80);
   ER.win.dispatchEvent(new CustomEvent("portfolio-position-rendered", { detail: { R: { available: false, reason: "error" }, data: null } }));

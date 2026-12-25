@@ -251,7 +251,7 @@
    height 260px − ขอบล่าง 1px = 259 = CHART_PX.d ใน allocation-card-page.js (แก้ที่นี่ต้องแก้ที่นั่น)
    ขอบบนเผื่อป้ายแกนขีดบนสุด · ขอบล่างเผื่อป้ายใต้แท่ง (ป้ายเป็น absolute) · ซ้ายเผื่อป้ายแกน
    has-float-top-d = กองป้ายลอยของแท่งสูง ๆ พ้นยอดกราฟ → เพิ่มที่ด้านบน --ac-room-d px (JS คิดให้) ไม่ให้ทับช่องภาพรวม */
-.ac-chart { position: relative; height: 260px; margin: 16px 0 56px 66px; border-left: 1px solid var(--pp-track); border-bottom: 1px solid var(--pp-track); display: flex; align-items: flex-end; justify-content: space-around; }
+.ac-chart { position: relative; height: 260px; margin: 16px 0 72px 66px; border-left: 1px solid var(--pp-track); border-bottom: 1px solid var(--pp-track); display: flex; align-items: flex-end; justify-content: space-around; }
 .ac-chart.has-float-top-d { margin-top: calc(16px + var(--ac-room-d, 0px)); }
 .ac-grid { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed var(--mc-border); z-index: 0; }
 .ac-grid span { position: absolute; right: calc(100% + 8px); top: -8px; font-size: 11px; line-height: 16px; color: var(--mc-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -283,9 +283,11 @@
 .ac-pill.is-wait .ac-seg-pct { color: var(--mc-text-2); }
 .ac-pill.is-held { border: 1px solid var(--ac-held-bd); padding: 4px 10px; background: var(--ac-held-bg); color: var(--ac-held-tx); }
 .ac-pill.is-held .ac-seg-pct { color: var(--ac-held-sub); }
-/* ป้ายใต้แท่ง: ชื่อก้อน + % ของทั้งแท่ง (ลงทุนแล้ว + รอซื้อ) เทียบความมั่งคั่งรวม */
+/* ป้ายใต้แท่ง: ชื่อก้อน + ยอดเงินของทั้งแท่ง (บรรทัดของตัวเอง · 2026-12-25) + % ของทั้งแท่ง (ลงทุนแล้ว + รอซื้อ) เทียบความมั่งคั่งรวม
+   ยอดเพิ่มหนึ่งบรรทัด → ขอบล่าง .ac-chart เพิ่มทุกจอ (56 → 72 · ≤600px 70 → 84 · ≤380px 84 → 98) */
 .ac-lbl { position: absolute; top: calc(100% + 7px); left: -10%; right: -10%; text-align: center; font-size: 11.5px; line-height: 1.3; color: var(--mc-text-2); font-variant-numeric: tabular-nums; }
 .ac-lbl b { display: block; font-size: 12.5px; color: var(--mc-text); }
+.ac-lbl-amt { display: block; font-weight: 600; color: var(--mc-text); }
 /* ก้อนว่าง: ไม่มีแท่ง แสดง — */
 .ac-bar.is-empty { height: 24px; align-items: center; justify-content: center; border-bottom: 2px dashed var(--mc-border); color: var(--mc-muted); font-size: 14px; }
 /* จอ ≤1239px: กราฟแคบ — เมนูข้าง 260px โผล่ที่จอ ≥861px (กราฟ = จอ − 435) · จอ 601–860px ไม่มีเมนู (กราฟ = จอ − 175) → กราฟ 426–804px
@@ -354,7 +356,7 @@
   .ac-kpis { grid-template-columns: 1fr; }
   .ac-kpi-v { font-size: 18px; }
   /* กราฟ 200px − ขอบล่าง 1px = 199 = CHART_PX.m · has-float-top-m = กองป้ายลอยพ้นยอดกราฟที่จอนี้ (--ac-room-m) · ของจอกว้างไม่ใช้ที่นี่ */
-  .ac-chart { height: 200px; margin: 14px 0 70px 50px; }
+  .ac-chart { height: 200px; margin: 14px 0 84px 50px; }
   .ac-chart.has-float-top-d { margin-top: 14px; }
   .ac-chart.has-float-top-m { margin-top: calc(14px + var(--ac-room-m, 0px)); }
   .ac-grid span { right: calc(100% + 5px); font-size: 10px; }
@@ -394,9 +396,10 @@
   .ac-form-btns .ac-btn { flex: 1; }
 }
 /* จอ 360px: ช่องเหลือที่ข้อความ ~86px — placeholder 11px ยาว ~96px ยังล้น → 10px (~88px) + padding ข้าง 7px (ที่ข้อความ ~90px)
-   ป้ายใต้แท่งกว้าง ~44px ตัดเป็น 5 บรรทัด (สูง ~69px + ห่างแท่ง 7) → เผื่อที่ใต้กราฟ 84px (70px ทับกล่องเงินสด 5px — วัดใน Chrome) */
+   ป้ายใต้แท่งกว้าง ~44px ตัดเป็น 5 บรรทัด (สูง ~69px + ห่างแท่ง 7) → เผื่อที่ใต้กราฟ 84px (70px ทับกล่องเงินสด 5px — วัดใน Chrome)
+   + บรรทัดยอดเงิน (2026-12-25) → 98px · วัดใน Edge (ฟอนต์จริง): 320px ตอนล็อก "฿XXX ล้าน" ตัดสองบรรทัด ป้ายสูงสุด 83px ยังห่างกล่องเงินสด 34px */
 @media (max-width: 380px) {
-  .ac-chart { margin-bottom: 84px; }
+  .ac-chart { margin-bottom: 98px; }
   .ac-form-f input { padding-left: 7px; padding-right: 7px; }
   .ac-form-f input::placeholder { font-size: 10px; }
   .ac-form-f input::-webkit-input-placeholder { font-size: 10px; }
