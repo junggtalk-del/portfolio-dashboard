@@ -695,7 +695,7 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
       "/system-trading-engine.js?v=20261224-r14-sdt-7", "/system-trading-store.js?v=20261224-r14-sdt-7",
       "/decision-journal-engine.js?v=20261218-dj-11",
       "/decision-journal-page.js?v=20261218-dj-13", "/big-cache.js?v=20261110-bc-2",
-      "/app-navigation.js?v=20261224-nav-52"].join("|");
+      "/app-navigation.js?v=20261225-nav-53"].join("|");
   })(), dj.slice(dj.indexOf("<body")).match(/<script src="[^"]+"/g));
   t("lang th + viewport", /<html lang="th">/.test(dj) && /name="viewport"[^>]*width=device-width/.test(dj));
 
@@ -852,11 +852,13 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     // nav-51 (2026-12-24): ตัด Action Center · Thai Catalyst Hunter · AI Cycle Intelligence · Market Scanner · Accumulation Center
     //   ออกจากเมนู (ลบหน้าแล้ว) — html ที่โหลดเมนู / privacy.js เหลือ 16 ไฟล์
     // nav-52 (2026-12-24): Load Latest Data ตัวสำรองดึงบริษัทใน Thesis แทนหุ้นที่เคยเพิ่มใน Action Center (ไม่เรียก /api/ai-universe แล้ว)
-    t("every HTML that references app-navigation.js uses 20261224-nav-52",
-      navRefs.length >= 16 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261224-nav-52"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261224-nav-52")/.test(readPub(f)); }),
-      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261224-nav-52"/.test(readPub(f)); }));
+    // nav-53 (2026-12-25): เมนูตัด Compare · Backtest Lab · Magic Formula · Data Snapshot · Settings + กล่อง AI Investment Assistant ·
+    //   ลบหน้า Backtest Lab — html ที่โหลดเมนู / privacy.js เหลือ 15 ไฟล์
+    t("every HTML that references app-navigation.js uses 20261225-nav-53",
+      navRefs.length >= 15 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261225-nav-53"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261225-nav-53")/.test(readPub(f)); }),
+      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261225-nav-53"/.test(readPub(f)); }));
     t("every HTML that references privacy.js uses 20261025-pv-2",
-      pvRefs.length >= 16 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
+      pvRefs.length >= 15 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
       pvRefs.filter(function (f) { return !/privacy\.js\?v=20261025-pv-2"/.test(readPub(f)); }));
   });
 });

@@ -3,7 +3,8 @@
 
   // ============================================================
   // Mission Control — 3-question homepage:
-  //   1) วันนี้ต้องทำอะไร (regime action + per-asset queue, reconciled)
+  //   1) วันนี้ต้องทำอะไร — the Model 7C card of home-sdt-card.js (mounts itself first in #mcRoot · 2026-12-25 the user:
+  //      "ให้ดูข้อมูลจาก System Daily Trading เป็นหลักเลย") — this file no longer draws a regime plan + scoring.js list
   //   2) พอร์ตเป็นไง (Quarterly Editor holdings)
   //   3) ตลาดเป็นไง (regime gauge + trend + history + BTC chip)
   //   + collapsed "เจาะลึกตลาด" accordion (Money Flow · Lead-Lag · Regime components)
@@ -105,58 +106,6 @@
     rows.forEach((r) => { if (r.type === "cash") cashSum += r.gross; else { investedSum += r.gross * r.invested / 100; cashSum += r.gross * (1 - r.invested / 100); } });
     return { key, rows, byType, total, count, cashSum, investedSum, foreignFromPM };
   }
-  function categorize(h) {
-    // portfolioBucket (ผู้ใช้ตั้งเอง) ชนะ regex เสมอ — นิยามเดียวกับหน้าอื่นทั้งแอป
-    const pb = String(h.portfolioBucket || "");
-    if (pb === "bitcoin") return "Bitcoin";
-    if (pb === "gold") return "Gold";
-    if (pb === "cash") return "Cash";
-    if (pb === "foreign-stock") return "US Tech";
-    if (pb === "thai-stock") return "Defensive";
-    const s = String(h.canonicalSymbol || h.symbol || "").toUpperCase();
-    const n = String(h.assetName || h.name || "").toUpperCase();
-    const t = String(h.assetType || "").toUpperCase();
-    const blob = s + " " + n + " " + t;
-    if (/BTC|BITCOIN|CRYPTO|ETH|DIGITAL ASSET/.test(blob)) return "Bitcoin";
-    if (/GLD|IAU|\bGOLD\b|ทอง|XAU|GC=F/.test(blob)) return "Gold";
-    if (/CASH|เงินสด|MONEY MARKET|T-?BILL|TREASURY BILL|กองทุนตลาดเงิน/.test(blob)) return "Cash";
-    if (/AI|ARTIFICIAL|SEMICONDUCT|ROBOT|NVDA|NVIDIA|CHIP|GTECH|GENOMIC|AMD|AVGO|TSM|PLTR|ASML/.test(blob)) return "AI";
-    if (/NASDAQ|NDQ|QQ|XLK|USXNDQ|TECH|SOFTWARE|\^IXIC|\^NDX|GOOGL?|MSFT|META|AMZN|AAPL|HOOD/.test(blob)) return "US Tech";
-    if (/HEALTH|XLV|PHARMA|BIOTECH|MEDICAL|สุขภาพ/.test(blob)) return "Healthcare";
-    if (/UTILIT|XLU|สาธารณูปโภค|INFRA/.test(blob)) return "Utilities";
-    if (/BOND|พันธบัตร|FIXED INCOME|DEFENS|VALUE|DIVIDEND/.test(blob)) return "Defensive";
-    return "Other";
-  }
-  function readHoldings() {
-    const snap = snapshot();
-    const ph = snap && snap.portfolioHoldings;
-    let arr = (ph && Array.isArray(ph.data) && ph.data) || (Array.isArray(ph) ? ph : null);
-    if (!arr || !arr.length) return null;
-    arr = arr.filter((h) => h && (h.isHolding == null || h.isHolding) && (fin(h.marketValue) || fin(h.targetWeight)));
-    if (!arr.length) return null;
-    const useMv = arr.some((h) => fin(h.marketValue));
-    const total = arr.reduce((s, h) => s + (useMv ? (fin(h.marketValue) || 0) : (fin(h.targetWeight) || 0)), 0) || 1;
-    const buckets = {};
-    arr.forEach((h) => {
-      const cat = categorize(h);
-      const w = (useMv ? (fin(h.marketValue) || 0) : (fin(h.targetWeight) || 0)) / total * 100;
-      buckets[cat] = (buckets[cat] || 0) + w;
-    });
-    const top = arr.map((h) => (useMv ? (fin(h.marketValue) || 0) : (fin(h.targetWeight) || 0)) / total * 100).sort((a, b) => b - a)[0] || 0;
-    return { buckets, count: arr.length, top };
-  }
-  // current portfolio collapsed into the engine's 5 suggested buckets
-  function currentBuckets(H) {
-    if (!H) return null;
-    return {
-      cash: H.buckets.Cash || 0,
-      usTech: (H.buckets["US Tech"] || 0) + (H.buckets.AI || 0),
-      bitcoin: H.buckets.Bitcoin || 0,
-      gold: H.buckets.Gold || 0,
-      defensive: (H.buckets.Healthcare || 0) + (H.buckets.Utilities || 0) + (H.buckets.Defensive || 0) + (H.buckets.Other || 0)
-    };
-  }
-
   // ---------------------------------------------------------------- gauge + bits
   function gauge(score, color, size) {
     size = size || 220;
@@ -173,9 +122,7 @@
 
   // ---------------------------------------------------------------- glass cards (glass-cards.css)
   // สีการ์ด = สถานะที่หน้านี้คำนวณอยู่แล้ว (ไม่ประดิษฐ์สถานะใหม่) · ไม่มีสถานะ = gc-neutral
-  //   แนวทางหลัก (R.action.tone ของ MarketRegime): เพิ่มเสี่ยง / ถือ+ทยอยเพิ่ม = ดี · ถือคงน้ำหนัก = ปกติ · ลดเสี่ยง = ระวัง · ลดเสี่ยง/รอ = แย่
   //   ตลาด (R.band — สีเดียวกับเกจ / ชิป Regime บนหัวหน้า): เขียว/เขียวอ่อน = ดี · เหลือง = ปกติ · ส้ม = ระวัง · แดง = แย่
-  var GC_ACTION_TONE = { bull: "gc-calm", "watch-bull": "gc-calm", neutral: "gc-normal", warn: "gc-warning", bear: "gc-danger" };
   var GC_BAND_TONE = { green: "gc-calm", lightgreen: "gc-calm", yellow: "gc-normal", orange: "gc-warning", red: "gc-danger" };
   function gcTone(map, key) { return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : "gc-neutral"; }
   // คำอธิบายสีของแท่ง: จุดสีเดิม (ความหมายเดิม) + ข้อความหมึกของการ์ด — ข้อความสีแดง/เหลืองบนแก้วอ่านไม่ออก
@@ -288,87 +235,6 @@
     </section>`;
   }
 
-  // ---- Action Queue data (reads existing snapshot.scoring + watchlist; no new calc) ----
-  const MACRO_RE = /^\^|^DX-Y|^GLD$|^IAU$|^SPY$|^QQQM$|^XLK$/;
-  // Accumulation Score (เดียวกับหน้า AI Portfolio Manager → Accumulation Opportunities)
-  // Thesis 40 / Business Growth 25 / Timing 20 / Valuation 15 · null ถ้าไม่ covered
-  function accumScore(sym, snap) {
-    const PM = window.PMEngine, TE = window.ThesisEngine;
-    if (!PM || !TE || typeof PM.accumulationScore !== "function") return null;
-    if (sym === "GOOGL") sym = "GOOG"; // KB ใช้ GOOG (dual-class) — map ให้ Alphabet ได้ Acc score
-    try {
-      const o = TE.compute(sym, snap || {}, {});
-      if (!o || !o.available) return null;
-      const tr = PM.techOf(snap || {}, sym);
-      const histories = (PM.GROWTH_WINDOWS || [2, 3, 4, 5]).map((y) => { try { return TE.computeHistory(sym, snap || {}, { years: y }); } catch (_e) { return null; } });
-      const acc = PM.accumulationScore(o, tr, PM.growthSummary(histories));
-      return acc ? acc.score : null;
-    } catch (_e) { return null; }
-  }
-  function buildActionQueue(R, defensive) {
-    const snap = snapshot();
-    const items = [], seen = {};
-    const trig = (snap && snap.watchlist && snap.watchlist.triggeredToday) || [];
-    trig.forEach((t) => {
-      const sym = t.displaySymbol || t.canonicalSymbol; if (!sym || seen[sym]) return; seen[sym] = 1;
-      items.push({ verb: "WATCH", sym, reason: (t.ev && t.ev.thaiReason) || "เข้าเงื่อนไข watchlist", score: t.ev && t.ev.timingScore, prio: 85, tone: "watch-bull" });
-    });
-    const sc = (snap && snap.scoring && snap.scoring.bySymbol) || {};
-    Object.keys(sc).forEach((k) => {
-      if (MACRO_RE.test(k) || seen[k]) return;
-      const e = sc[k] || {};
-      let verb = null, tone = "neutral", reason = null;
-      // Thesis reconcile — ให้ทั้งเว็บล้อ thesis เดียวกัน (ไม่โชว์ "ขายหมด" ดิบสวนพื้นฐาน
-      // เหมือน Action Center / Asset 360). ใช้เฉพาะหุ้นที่ถือ + covered ใน thesis KB
-      let rec = null;
-      if (window.ThesisReconcile && e.isHolding && e.actionKey) {
-        rec = window.ThesisReconcile.forAsset(k, snap, { key: e.actionKey, action: e.action, thaiAction: e.thaiAction, thaiReason: e.thaiReason || e.thaiAction }, true);
-        if (!rec || !rec.thesis) rec = null; // ไม่ covered → ใช้เทคนิคดิบ
-      }
-      if (rec && rec.action && rec.action.key && rec.action.key !== e.actionKey) {
-        const rk = rec.action.key; // reconcile เปลี่ยนคำสั่ง — map เป็น verb ตรง ๆ (ไม่ผ่าน regex tag)
-        if (/BUY_DIP|BUY_MORE|HOLD_ADD/.test(rk)) { verb = "ADD"; tone = "bull"; }
-        else if (/HOLD_CORE|HOLD_LIMIT/.test(rk)) { verb = "HOLD"; tone = "watch-bull"; }
-        else if (/REVIEW/.test(rk)) { verb = "REVIEW"; tone = "bear"; }
-        else { verb = "TRIM"; tone = "bear"; } // SELL_FIRST (ลดบางส่วน)
-        reason = rec.action.thaiAction || rec.action.thaiReason;
-      } else if (rec && rec.action) {
-        // key ไม่เปลี่ยน แต่ reconcile ปรับ "เหตุผล" (เช่นแนบบริบท thesis) — ใช้เหตุผลนั้น
-        // ให้ตรงกับ Action Center ที่ apply res.reason เสมอ · verb ยัง map จาก tag ปกติ
-        const tag = String(e.actionCategory || "") + " " + String(e.action || "") + " " + String(e.thaiAction || "");
-        if (/BUY|ADD|ACCUMULAT|ซื้อ|สะสม|เพิ่ม/i.test(tag)) { verb = e.isHolding ? "ADD" : "BUY"; tone = "bull"; }
-        else if (/SELL|TRIM|REDUCE|EXIT|ขาย|ลด/i.test(tag)) { verb = "TRIM"; tone = "bear"; }
-        else if (/WATCH|จับตา|เฝ้า|HOLD|ถือ/i.test(tag)) { verb = "WATCH"; tone = "watch-bull"; }
-        reason = rec.action.thaiReason || rec.action.thaiAction || e.thaiReason || e.thaiAction;
-      } else {
-        const tag = String(e.actionCategory || "") + " " + String(e.action || "") + " " + String(e.thaiAction || "");
-        if (/BUY|ADD|ACCUMULAT|ซื้อ|สะสม|เพิ่ม/i.test(tag)) { verb = e.isHolding ? "ADD" : "BUY"; tone = "bull"; }
-        else if (/SELL|TRIM|REDUCE|EXIT|ขาย|ลด/i.test(tag)) { verb = "TRIM"; tone = "bear"; }
-        else if (/WATCH|จับตา|เฝ้า/i.test(tag)) { verb = "WATCH"; tone = "watch-bull"; }
-        reason = e.thaiAction || e.action;
-      }
-      if (!verb) return; seen[k] = 1;
-      const ts = fin(e.timingScore);
-      items.push({ verb, sym: k, reason: reason || (ts != null ? "Timing Score " + ts : "สัญญาณรายตัว"), score: ts, prio: (fin(e.actionPriority) || 0) * 10 + (ts != null ? ts / 10 : 0), tone });
-    });
-    const H = readHoldings();
-    if (H && R) {
-      const sug = {}; R.suggestedAllocation.forEach((a) => sug[a.key] = a.pct);
-      const cur = currentBuckets(H); const names = { usTech: "US Tech/AI", bitcoin: "Bitcoin", gold: "Gold" };
-      ["usTech", "bitcoin", "gold"].forEach((k) => {
-        const over = (cur[k] || 0) - (sug[k] || 0); const key = "b:" + k;
-        if (over > 10 && R.score < 55 && !seen[key]) { seen[key] = 1; items.push({ verb: "TRIM", sym: names[k], reason: "พอร์ตเกินน้ำหนัก +" + over.toFixed(0) + "% · regime อ่อนลง", score: null, prio: 75, tone: "warn" }); }
-      });
-    }
-    items.sort((a, b) => (b.prio || 0) - (a.prio || 0));
-    // defensive regime: bring TRIM/WATCH to the front BEFORE truncating to top-5 (else a TRIM can be dropped)
-    if (defensive) items.sort((x, y) => { const w = (v) => (v === "TRIM" || v === "REVIEW") ? 0 : (v === "WATCH" || v === "HOLD") ? 1 : 2; return w(x.verb) - w(y.verb) || (y.prio || 0) - (x.prio || 0); });
-    const top = items.slice(0, 5);
-    // Score ที่แสดง = Accumulation Score (เดียวกับหน้า AI Portfolio Manager) สำหรับหุ้นที่ covered
-    // ตัวไม่ covered (กองทุนไทย/บั๊กเก็ต macro) → คง timingScore เดิม
-    top.forEach((it) => { const a = accumScore(it.sym, snap); if (a != null) { it.score = a; it.scoreKind = "acc"; } });
-    return top;
-  }
   // ---- Regime trend strip (Today / Yesterday / Last Week / Last Month) ----
   let histRange = "1Y";
   function regimeTrendStrip(R, hist) {
@@ -404,44 +270,9 @@
 
   // ============================================================ 3-QUESTION LAYOUT
   // The home answers exactly three questions, one card each, no duplication:
-  //   1) ต้อง action อะไร  2) พอร์ตเป็นไง  3) ตลาดเป็นไง
+  //   1) วันนี้ต้องทำอะไร (home-sdt-card.js · Model 7C)  2) พอร์ตเป็นไง  3) ตลาดเป็นไง
   // Market deep-dive (money flow, lead-lag, regime components) lives in a collapsed
   // "เจาะลึกตลาด" accordion. Allocation/Impact/Health were removed per user request.
-
-  // ---- 1 · 🎯 วันนี้ต้องทำอะไร (merged Today's Decision + Action Queue) ----
-  function actionSection(R) {
-    if (!R) return "";
-    const a = R.action, conf = R.confidence;
-    const reasons = (R.reasons.length ? R.reasons : ["ยังไม่มีสัญญาณเด่นพอ"]).slice(0, 3);
-    const defensive = a.tone === "bear" || a.tone === "warn"; // แนวทางหลัก = ลดเสี่ยง/ระวัง
-    const q = buildActionQueue(R, defensive); // defensive → TRIM/WATCH ranked before the top-5 cut
-    const verbCls = { BUY: "bull", ADD: "bull", TRIM: "bear", REVIEW: "bear", HOLD: "warn", WATCH: "warn" };
-    const hasCounterBuy = defensive && q.some((it) => it.verb === "BUY" || it.verb === "ADD");
-    const qBody = q.length ? q.map((it) => {
-      const counter = defensive && (it.verb === "BUY" || it.verb === "ADD");
-      return `<div class="mcx-q-item${counter ? " mcx-q-counterrow" : ""}">
-      <span class="mcx-q-verb mcx-q-${verbCls[it.verb] || "muted"}">${esc(it.verb)}</span>
-      <span class="mcx-q-sym">${esc(it.sym)}</span>
-      <span class="mcx-q-reason">${counter ? '<b class="mcx-q-counter">⚠ สวนแนวทางหลัก — ถ้าซื้อให้ไม้เล็ก</b> ' : ""}${esc(it.reason)}</span>
-      ${it.score != null ? `<span class="mcx-q-score" title="${it.scoreKind === "acc" ? "Accumulation Score (Thesis 40 / Business Growth 25 / Timing 20 / Valuation 15) — เดียวกับหน้า AI Portfolio Manager" : "Timing Score (เทคนิคล้วน) — คนละสูตรกับ Acc เทียบข้ามแถวไม่ได้"}">${it.scoreKind === "acc" ? "Acc" : "Tech"} ${Math.round(it.score)}</span>` : '<span class="mcx-q-score"></span>'}
-    </div>`;
-    }).join("") : `<div class="mcx-q-none">ไม่มีรายการเร่งด่วนรายตัววันนี้ — ทำตามแนวทางหลักด้านบนพอ</div>`;
-    const note = hasCounterBuy ? `<div class="mcx-q-note gc-callout gc-callout-dashed">💡 แนวทางหลักมาจาก "ภาพรวมตลาด" (macro) แต่รายการด้านล่างมาจาก "สัญญาณรายตัว" (timing) — สองมุมนี้ขัดกันได้ เมื่อตลาดโหมดลดเสี่ยง รายการ BUY = หุ้นที่แข็งกว่าตลาด ควรรอจังหวะ/ใช้ไม้เล็กเท่านั้น</div>` : "";
-    return `<section class="mcx-decision mcx-acc-${a.tone} gc-card ${gcTone(GC_ACTION_TONE, a.tone)} mc-fade">
-      <p class="mc-eyebrow">1 · วันนี้ต้องทำอะไร</p>
-      <div class="mcx-decision-top">
-        <div class="mcx-decision-action">
-          <small>แนวทางหลักวันนี้ (จากภาพรวมตลาด)</small>
-          <strong>${esc(a.thai)}</strong>
-          <span>${esc(a.label)} · Confidence <b class="mcx-conf-${conf.key}">${esc(conf.label)}</b></span>
-        </div>
-        <div class="mcx-reason-chips mcx-act-reasons">${reasons.map((r) => `<span class="mcx-reason-chip">✓ ${esc(r)}</span>`).join("")}</div>
-      </div>
-      <div class="mcx-act-qhead">สัญญาณรายตัว (สูงสุด 5${defensive ? " · โหมดลดเสี่ยง: เรียง TRIM/WATCH ก่อน" : " · เรียงตามความเร่งด่วน"}) · <b>Acc</b> = Accumulation Score (หน้า AI Portfolio Manager) · <b>Tech</b> = Timing Score เทคนิค (คนละสูตร เทียบข้ามกันไม่ได้)</div>
-      <div class="mcx-queue">${qBody}</div>
-      ${note}
-    </section>`;
-  }
 
   // ---- 2 · 💼 พอร์ตเป็นไง (quarterly holdings, single portfolio card) ----
   function portfolioSection() {
@@ -614,8 +445,8 @@
     const R = regime();
     if (!R || R.snapshotMissing) { root.innerHTML = thesisReloadStrip() + emptyState(); wire(); return; }
     root.innerHTML =
+      // 1 · วันนี้ต้องทำอะไร = การ์ด Model 7C ของ home-sdt-card.js (วางตัวเองบนสุดของ #mcRoot ทุกครั้งที่หน้านี้วาดใหม่)
       thesisReloadStrip() +   // 🧾 เตือนโหลด thesis ใหม่ (อิงวันประกาศงบ) — "" ถ้าไม่มี
-      actionSection(R) +      // 1 · 🎯 วันนี้ต้องทำอะไร (decision + action queue)
       portfolioSection() +    // 2 · 💼 พอร์ตเป็นไง (quarterly holdings)
       marketSection(R) +      // 3 · 🌍 ตลาดเป็นไง (regime + trend + history + BTC)
       moreAccordion(R);       // 🔬 รายละเอียดเพิ่มเติม (collapsed)

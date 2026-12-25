@@ -76,13 +76,14 @@
       "source": "/thai-stock-scanner",
       "destination": "/home",
       "permanent": false
+    },
+    {
+      "source": "/backtest",
+      "destination": "/home",
+      "permanent": false
     }
   ],
   "rewrites": [
-    {
-      "source": "/backtest",
-      "destination": "/backtest.html"
-    },
     {
       "source": "/market-risk",
       "destination": "/market-risk.html"

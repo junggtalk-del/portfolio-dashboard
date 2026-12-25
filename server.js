@@ -9,7 +9,6 @@ const { isValidSdtSettingsDoc, SDT_STATE_ID } = require("./lib/sdt-settings-vali
 const { isValidSdtPortDoc, SDT_PORT_STATE_ID } = require("./lib/sdt-port-validation");
 const { fetchWithTimeout, yahooChartJson } = require("./lib/http");
 const marketDataApiHandler = require("./api/price-history");
-const backtestApiHandler = require("./api/backtest");
 const marketRiskApiHandler = require("./api/market-risk");
 const globalLiquidityApiHandler = require("./api/global-liquidity");
 const portfolioHoldingsApiHandler = require("./api/portfolio-holdings");
@@ -999,10 +998,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (requestUrl.pathname === "/api/backtest") {
-    invokeApiHandler(backtestApiHandler, req, res, requestUrl);
-    return;
-  }
 
   if (requestUrl.pathname === "/api/global-liquidity") {
     invokeApiHandler(globalLiquidityApiHandler, req, res, requestUrl);
@@ -1056,7 +1051,8 @@ const server = http.createServer((req, res) => {
 
   // ผู้ใช้สั่ง 2026-12-24: ตัด Action Center · Thai Catalyst Hunter · AI Cycle Intelligence · Market Scanner ·
   // Accumulation Center ออก — URL เก่า (รวมชื่อที่เคย redirect เข้าสองหน้านั้น) พาไป /home ไม่ตกไปหน้า Quarterly Editor
-  if (["/action-center", "/catalyst-hunter", "/ai-cycle", "/scanner", "/accumulation-center", "/ai-boom-universe", "/watchlist", "/technical-signals", "/signal-hot", "/thai-stock-scanner"].includes(requestUrl.pathname)) {
+  // ผู้ใช้สั่ง 2026-12-25: ตัด Backtest Lab (/backtest) ด้วย
+  if (["/action-center", "/catalyst-hunter", "/ai-cycle", "/scanner", "/accumulation-center", "/ai-boom-universe", "/watchlist", "/technical-signals", "/signal-hot", "/thai-stock-scanner", "/backtest"].includes(requestUrl.pathname)) {
     res.writeHead(302, { Location: "/home" });
     res.end();
     return;

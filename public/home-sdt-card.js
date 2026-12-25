@@ -14,6 +14,9 @@
   // rewrites #mcRoot on every draw — a MutationObserver puts this card back first, above anything mounted there.
   // Redraws on "sdt-alerts-changed" / "storage" (another tab) and by itself at the next 00:00 UTC or when the next alert
   // ends, whichever is first. window.HomeSdtCard. ES5.
+  // 2026-12-25 — the user: "หน้า home ส่วน card วันนี้ต้องทำอะไร ให้ดูข้อมูลจาก System Daily Trading เป็นหลักเลย" (chose
+  // "7C อย่างเดียว รวมเป็นการ์ดเดียว"): this card IS card 1 "วันนี้ต้องทำอะไร" — mission-control-page.js no longer draws
+  // its regime plan + scoring.js list, so the eyebrow lives here.
   // ============================================================
   var MOUNT_ID = "hsRoot";
   var DAY_MS = 864e5, BKK_MS = 7 * 3600e3;   // Thai time = UTC+7 all year
@@ -81,7 +84,8 @@
         '<p class="hs-foot">' + (!info.scanned ? "หุ้นยังไม่เคยสแกนในเบราว์เซอร์นี้ · " : when ? "จากผลสแกน " + esc(when) + " · " : "") +
         (coinWhen ? "คริปโต " + esc(coinWhen) + " · " : "") + "ราคาปิดของแท่งที่ปิดตลาดแล้ว · ไม่ใช่คำแนะนำการลงทุน</p>";
     }
-    return '<section class="hs-card gc-card ' + tone + ' mc-fade" aria-labelledby="hsTitle">' + head + body + "</section>";
+    return '<section class="hs-card gc-card ' + tone + ' mc-fade" aria-labelledby="hsTitle">' +
+      '<p class="mc-eyebrow hs-eyebrow">1 · วันนี้ต้องทำอะไร</p>' + head + body + "</section>";
   }
 
   // ---------------------------------------------------------------- the DOM

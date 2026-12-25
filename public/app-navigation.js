@@ -728,19 +728,10 @@
     ] },
     // ผู้ใช้สั่ง 2026-12-24: ตัด Thai Catalyst Hunter · AI Cycle Intelligence · Accumulation Center · Action Center ·
     // Market Scanner ออก (ตรวจแล้วไม่มีหน้าพอร์ตใช้ข้อมูลของหน้าเหล่านี้) — กลุ่ม Strategic Intelligence / Signals หายทั้งกลุ่ม
+    // ผู้ใช้สั่ง 2026-12-25: ตัด Compare · Backtest Lab (ลบหน้าด้วย) · Magic Formula · Data Snapshot · Settings ออก —
+    // กลุ่ม Research / Lab / System หายทั้งกลุ่ม · Thai Market เป็นกลุ่มสุดท้าย
     { label: "Thai Market", items: [
       { p: "/thai-dr-monitor", i: "🌏", t: "Thai DR Monitor" }
-    ] },
-    { label: "Research", items: [
-      { p: "#", i: "⚖️", t: "Compare", soon: true }
-    ] },
-    { label: "Lab", items: [
-      { p: "/backtest", i: "🧪", t: "Backtest Lab" },
-      { p: "#", i: "🪄", t: "Magic Formula", soon: true }
-    ] },
-    { label: "System", items: [
-      { p: "#", i: "🗂️", t: "Data Snapshot", soon: true },
-      { p: "#", i: "⚙️", t: "Settings", soon: true }
     ] }
   ];
 
@@ -749,7 +740,6 @@
     "/portfolio": { category: "Portfolio", title: "📊 Portfolio Position", subtitle: "มูลค่าและสัดส่วนพอร์ตตอนนี้ · แบ่งเป็น 3 ระยะ (สั้น · กลาง · ยาว) · ผลตอบแทนจริงหักเงินเติม/ถอน เทียบกับที่คาดหวัง · แผนเกษียณ" },
     "/market-risk": { category: "Risk Monitor", title: "Market Risk", subtitle: "VIX / VVIX / VIXEQ และระดับความเสี่ยงของตลาด" },
     "/wave3": { category: "Opportunity Radar", title: "🌊 Wave 3 Setup", subtitle: "สินทรัพย์ที่ใกล้เข้าสู่ Major Wave 3 — Portfolio · AI Boom · ไทย · Crypto (Readiness / Quality / Confidence)" },
-    "/backtest": { category: "Strategy Research", title: "Backtest Lab", subtitle: "ทดสอบกลยุทธ์ย้อนหลังด้วยข้อมูลราคาในอดีต" },
     "/smart-dca": { category: "Bitcoin", title: "🪙 Smart DCA", subtitle: "DCA บิทคอยน์ตามโซน MVRV — ซื้อมากตอนถูก ซื้อน้อยตอนแพง พร้อม backtest เทียบ DCA ปกติ" },
     "/nasdaq-trend": { category: "Mission Control", title: "📈 Nasdaq Trend", subtitle: "NDX กับเส้น 50 / 200 วัน และตัววัดความกลัว เป็นเส้นย้อนหลัง · กดกราฟความกลัวเพื่อเทียบกับ NDX · ข้อมูลอย่างเดียว ไม่มีคำแนะนำ" },
     "/system-daily-trading": { category: "Portfolio", title: "🚦 System Daily Trading", subtitle: "Model 7C · สแกนสัญญาณรายวันจากราคาปิด (EOD) ของหุ้นที่ติดตาม — EMA 12/26 · SMA 200 · ROC · Scale Out 50% · จัดน้ำหนักตามเกรด A → B → C" },
@@ -771,18 +761,13 @@
       }).join("");
       return `<div class="mc-nav-group-label">${escapeHtml(group.label)}</div>${items}`;
     }).join("");
+    // ผู้ใช้สั่ง 2026-12-25: กล่องผู้ช่วย AI ท้ายเมนูออกทั้งกล่อง (ไม่ได้ใช้ · รก) — เมนูจบที่รายการหน้า
     return `
       <div class="mc-logo">
         <div class="mc-logo-mark">Λ</div>
         <div class="mc-logo-text"><strong>AI Investment</strong><span>Mission Control</span></div>
       </div>
-      <nav class="mc-nav">${groups}</nav>
-      <div class="mc-assistant">
-        <div class="mc-assistant-badge">AI</div>
-        <strong>AI Investment Assistant</strong>
-        <p>Your intelligent co-pilot for smarter investment decisions</p>
-        <button type="button" onclick="window.location.href='/portfolio-manager'">Ask AI Assistant</button>
-      </div>`;
+      <nav class="mc-nav">${groups}</nav>`;
   }
 
   // ---------------- ย่อ/ขยายเมนู ----------------

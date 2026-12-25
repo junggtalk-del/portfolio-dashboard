@@ -192,7 +192,7 @@ t("การ์ดพอร์ต (Home): title มีแต่ชื่อ + % 
 console.log("== ซอร์ส ==");
 t("โค้ดที่เพิ่มไม่มีคำแนะนำซื้อขาย (รวมคอมเมนต์ในฟังก์ชันที่แก้)",
   !ADVISORY.test(grab(MC_SRC, fnRe("quarterlyPortfolio"), "q") + grab(MC_SRC, fnRe("portfolioSection"), "p")));
-t("home.html โหลด mission-control-page.js?v=20261122-mc2-21 (mc2-21: การ์ดแก้ว glass-cards.css)",
-  /\/mission-control-page\.js\?v=20261122-mc2-21"/.test(read("home.html")));
+t("home.html โหลด mission-control-page.js?v=20261225-mc2-22 (mc2-22: การ์ด 1 = Model 7C ของ home-sdt-card.js)",
+  /\/mission-control-page\.js\?v=20261225-mc2-22"/.test(read("home.html")));
 
 finish();

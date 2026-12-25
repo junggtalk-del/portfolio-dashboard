@@ -7,7 +7,8 @@
 // แล้วล็อก:
 //   · ทุกการ์ดระดับบนใน #mcRoot ใส่ gc-card + tone เดียว · tone มาจากสถานะที่หน้าคำนวณอยู่แล้วตามตาราง:
 //       🧾 thesis reload strip   reload (overdue/stale) → gc-danger · ใกล้ออกงบอย่างเดียว → gc-warning
-//       1 · วันนี้ต้องทำอะไร      R.action.tone  bull / watch-bull → calm · neutral → normal · warn → warning · bear → danger
+//       (1 · วันนี้ต้องทำอะไร = การ์ด Model 7C ของ home-sdt-card.js ตั้งแต่ 2026-12-25 — เทสต์อยู่ที่ home-sdt-card-test.js ·
+//        หน้านี้ไม่วาดการ์ดแนวทางจาก regime + รายการ Acc/Tech ของ scoring.js แล้ว)
 //       2 · พอร์ตเป็นไง           ⚠ กระจุกตัว (แถว Editor > 40%) → gc-warning · ไม่มี → gc-neutral · ไม่มีข้อมูล → gc-neutral
 //       3 · ตลาดเป็นไง            R.band  green / lightgreen → calm · yellow → normal · orange → warning · red → danger
 //       🔬 เจาะลึกตลาด / hero     ไม่มีสถานะ → gc-neutral
@@ -179,18 +180,23 @@ var MONEY_NUM = /\d{1,3}(?:,\d{3})+/;
 console.log("== 1 · การ์ด → สถานะต้นทาง → tone ==");
 var MK = {
   reload: "Investment Thesis · ความสดของข้อมูล curated",
-  decision: "1 · วันนี้ต้องทำอะไร",
   pf: "2 · พอร์ตเป็นไง",
   mkt: "3 · ตลาดเป็นไง",
   more: "เจาะลึกตลาด"
 };
-// decision card follows R.action.tone (band held at yellow)
-var ACTION_CASES = [["bull", "gc-calm"], ["watch-bull", "gc-calm"], ["neutral", "gc-normal"], ["warn", "gc-warning"], ["bear", "gc-danger"]];
-ACTION_CASES.forEach(function (c) {
-  var P = boot({ R: mkR(50, c[0], "yellow"), snap: mkSnap(DOC_SPREAD) });
-  var card = cardBy(P.html(), MK.decision);
-  t("1 · วันนี้ต้องทำอะไร: R.action.tone " + c[0] + " → " + c[1], toneOf(card) === c[1], toneOf(card));
+// 2026-12-25 — the user: "หน้า home ส่วน card วันนี้ต้องทำอะไร ให้ดูข้อมูลจาก System Daily Trading เป็นหลักเลย" + chose
+//   "7C อย่างเดียว รวมเป็นการ์ดเดียว": mission-control-page.js no longer draws card 1 (regime plan + the scoring.js
+//   Acc/Tech list) under any regime tone — card 1 is home-sdt-card.js (Model 7C), mounted first in #mcRoot by itself
+["bull", "watch-bull", "neutral", "warn", "bear"].forEach(function (tone) {
+  var h = boot({ R: mkR(50, tone, "yellow"), snap: mkSnap(DOC_SPREAD) }).html();
+  var left = ["วันนี้ต้องทำอะไร", "mcx-decision", "mcx-queue", "mcx-q-item", "mcx-act-qhead", "แนวทางหลักวันนี้", "สัญญาณรายตัว"].filter(function (k) { return h.indexOf(k) >= 0; });
+  t("R.action.tone " + tone + ": no card 1 from the regime / scoring.js (no วันนี้ต้องทำอะไร · mcx-decision · mcx-queue · แนวทางหลักวันนี้ · สัญญาณรายตัว)", left.length === 0, left);
 });
+(function () {
+  var src = read("mission-control-page.js");
+  var dead = ["function actionSection", "function buildActionQueue", "const MACRO_RE", "function readHoldings", "function currentBuckets", "GC_ACTION_TONE", "ThesisReconcile"].filter(function (k) { return src.indexOf(k) >= 0; });
+  t("mission-control-page.js: the old card's code is gone (actionSection · buildActionQueue · MACRO_RE · readHoldings · currentBuckets · GC_ACTION_TONE · ThesisReconcile)", dead.length === 0, dead);
+})();
 // market card follows R.band (action held at neutral)
 var BAND_CASES = [["green", 85, "gc-calm"], ["lightgreen", 66, "gc-calm"], ["yellow", 50, "gc-normal"], ["orange", 27, "gc-warning"], ["red", 8, "gc-danger"]];
 BAND_CASES.forEach(function (c) {
@@ -198,12 +204,10 @@ BAND_CASES.forEach(function (c) {
   var card = cardBy(P.html(), MK.mkt);
   t("3 · ตลาดเป็นไง: R.band " + c[0] + " (score " + c[1] + ") → " + c[2], toneOf(card) === c[2], toneOf(card));
 });
-// the two cards read their OWN status: same page, action bear + band green → decision danger · market calm
+// the market card reads its OWN status (band), not the regime's action tone: action bear + band green → market calm
 (function () {
   var P = boot({ R: mkR(82, "bear", "green"), snap: mkSnap(DOC_SPREAD) });
-  t("each card reads its own status: action bear + band green → decision gc-danger · market gc-calm",
-    toneOf(cardBy(P.html(), MK.decision)) === "gc-danger" && toneOf(cardBy(P.html(), MK.mkt)) === "gc-calm",
-    [toneOf(cardBy(P.html(), MK.decision)), toneOf(cardBy(P.html(), MK.mkt))]);
+  t("market card reads its own status: action bear + band green → market gc-calm", toneOf(cardBy(P.html(), MK.mkt)) === "gc-calm", toneOf(cardBy(P.html(), MK.mkt)));
 })();
 // portfolio: concentration flag → warning · otherwise / empty → neutral
 (function () {
@@ -257,13 +261,13 @@ BAND_CASES.forEach(function (c) {
   var list = topLevel(P.html());
   var bad = list.filter(function (c) { return c.cls.indexOf("gc-card") < 0 || tonesOf(c.cls).length !== 1; }).map(function (c) { return c.open.slice(0, 90); });
   var nested = list.filter(function (c) { return gcCount(c.inner) > 0; }).map(function (c) { return c.open.slice(0, 90); });
-  t("ทุกการ์ดระดับบนใน #mcRoot (" + list.length + " ใบ) ใส่ gc-card + tone เดียว", list.length === 5 && bad.length === 0, bad);
+  t("ทุกการ์ดระดับบนใน #mcRoot (" + list.length + " ใบ) ใส่ gc-card + tone เดียว", list.length === 4 && bad.length === 0, bad);
   t("ไม่มีการ์ดแก้วซ้อนในการ์ดแก้ว", nested.length === 0, nested);
-  t("คงคลาสเดิมของการ์ด (mcx-reload · mcx-decision mcx-acc-warn · mc-card mc-panel mcx-pf · mc-card mc-panel · mc-card mc-panel mcx-more)",
-    list[0].cls.indexOf("mcx-reload") >= 0 && list[1].cls.indexOf("mcx-decision") >= 0 && list[1].cls.indexOf("mcx-acc-warn") >= 0 &&
-    ["mc-card", "mc-panel", "mcx-pf"].every(function (k) { return list[2].cls.indexOf(k) >= 0; }) &&
-    ["mc-card", "mc-panel"].every(function (k) { return list[3].cls.indexOf(k) >= 0; }) &&
-    ["mc-card", "mc-panel", "mcx-more"].every(function (k) { return list[4].cls.indexOf(k) >= 0; }), list.map(function (c) { return c.cls.join(" "); }));
+  t("คงคลาสเดิมของการ์ด (mcx-reload · mc-card mc-panel mcx-pf · mc-card mc-panel · mc-card mc-panel mcx-more)",
+    list[0].cls.indexOf("mcx-reload") >= 0 &&
+    ["mc-card", "mc-panel", "mcx-pf"].every(function (k) { return list[1].cls.indexOf(k) >= 0; }) &&
+    ["mc-card", "mc-panel"].every(function (k) { return list[2].cls.indexOf(k) >= 0; }) &&
+    ["mc-card", "mc-panel", "mcx-more"].every(function (k) { return list[3].cls.indexOf(k) >= 0; }), list.map(function (c) { return c.cls.join(" "); }));
 })();
 
 // ================================================================ 2 · on the glass
@@ -275,7 +279,7 @@ console.log("== 2 · บนแก้ว: ตัวเลข · ปุ่ม · �
   t("(ตัวตรวจ inline colour จับได้จริง)", /style="(?:[^"]*[;\s])?(?:color|border-left-color)\s*:[^"]*"/.test('<b style="color:#f00">') &&
     /style="(?:[^"]*[;\s])?(?:color|border-left-color)\s*:[^"]*"/.test('<i style="width:3%; color:#f00">') && !/style="(?:[^"]*[;\s])?(?:color|border-left-color)\s*:[^"]*"/.test('<i style="width:3%;background:#f00">'));
   t("ไม่มีข้อความที่ระบายสีด้วย inline style (สีอยู่ที่ tone ของการ์ด · ความหมายเดิมคงไว้เป็นจุดสี/แท่ง)", inlineColour.length === 0, inlineColour.slice(0, 5));
-  var dec = cardBy(h, MK.decision), pf = cardBy(h, MK.pf), mkt = cardBy(h, MK.mkt);
+  var pf = cardBy(h, MK.pf), mkt = cardBy(h, MK.mkt);
   t("พอร์ต: ตัวเลขหลัก 3 ช่องเป็น gc-num (มูลค่ารวม · สินทรัพย์ · ลงทุน/เงินสด)",
     (pf.outer.match(/<strong class="gc-num[^"]*">/g) || []).length === 3, (pf.outer.match(/<strong[^>]*>/g) || []));
   t("พอร์ต: ป้ายกระจุกตัวเป็นชิปสัญญาณเสี่ยง (gc-chip gc-chip-risk) คงคลาส mcx-pf-warn", /class="mcx-pf-warn gc-chip gc-chip-risk"/.test(pf.outer));
@@ -297,7 +301,6 @@ console.log("== 2 · บนแก้ว: ตัวเลข · ปุ่ม · �
       kids.length === 1 && kids[0].tag === "span" && kids[0].cls.indexOf("mcx-mkt-btc-txt") >= 0 && stray === "" &&
       /₿ Bitcoin: <b>Accumulation<\/b> · คาดการณ์ 90D <b class="mcx-pos">เอนขึ้น \(median \+12%\)<\/b> →/.test(kids[0].inner), inner);
   })();
-  t("วันนี้ต้องทำอะไร: หมายเหตุสวนแนวทาง = gc-callout gc-callout-dashed", /<div class="mcx-q-note gc-callout gc-callout-dashed">/.test(dec.outer) || dec.outer.indexOf("mcx-q-note") < 0);
   var more = cardBy(h, MK.more);
   t("เจาะลึก · Market Regime: ป้าย band = จุดสีเดิม + ข้อความหมึก", /<div class="mcx-hero-band"><i class="mcx-band-dot" style="background:#f97316"><\/i>Risk-Off<\/div>/.test(more.inner), (/mcx-hero-band[^]*?<\/div>/.exec(more.inner) || [""])[0]);
   t("ไม่มีคำแนะนำซื้อขาย / NaN / undefined", !ADVISORY.test(h) && !/NaN|undefined|\[object /.test(h));
@@ -310,14 +313,14 @@ console.log("== 3 · วาดใหม่แล้วยังเป็นแ�
   P.clickRange("3M");
   var h1 = P.html();
   t("สลับช่วงกราฟ 3M (render ใหม่ทั้ง #mcRoot): ทุกการ์ดยังเป็นแก้ว tone เดิม · ปุ่ม 3M เป็นช่วงที่เลือก",
-    toneOf(cardBy(h1, MK.reload)) === "gc-warning" && toneOf(cardBy(h1, MK.decision)) === "gc-calm" && toneOf(cardBy(h1, MK.pf)) === "gc-warning" &&
+    toneOf(cardBy(h1, MK.reload)) === "gc-warning" && toneOf(cardBy(h1, MK.pf)) === "gc-warning" &&
     toneOf(cardBy(h1, MK.mkt)) === "gc-calm" && toneOf(cardBy(h1, MK.more)) === "gc-neutral" && /class="gc-btn is-active" data-r="3M"/.test(h1),
     topLevel(h1).map(function (c) { return toneOf(c); }));
   P.st.R = mkR(12, "bear", "red"); P.st.snap = mkSnap(DOC_SPREAD);
   P.snapshotEvent();
   var h2 = P.html();
-  t("snapshot event (Load Latest Data เสร็จ) → วาดใหม่ตามสถานะใหม่: decision gc-danger · market gc-danger · พอร์ต gc-neutral",
-    toneOf(cardBy(h2, MK.decision)) === "gc-danger" && toneOf(cardBy(h2, MK.mkt)) === "gc-danger" && toneOf(cardBy(h2, MK.pf)) === "gc-neutral",
+  t("snapshot event (Load Latest Data เสร็จ) → วาดใหม่ตามสถานะใหม่: market gc-danger · พอร์ต gc-neutral",
+    toneOf(cardBy(h2, MK.mkt)) === "gc-danger" && toneOf(cardBy(h2, MK.pf)) === "gc-neutral",
     topLevel(h2).map(function (c) { return toneOf(c); }));
 })();
 
@@ -371,7 +374,7 @@ function lumHex(h) { var m = /^#([0-9a-f]{6})$/i.exec(h || ""); if (!m) return -
   t("--mc-bg บนแก้ว = สีเข้ม (ตัวอักษรบนเม็ดสีอ่อน เช่น ป้าย 'ตอนนี้' / เลขขั้น Lead–Lag อ่านได้ทั้งสองธีม)", lumHex(declIn(remap, "--mc-bg")) >= 0 && lumHex(declIn(remap, "--mc-bg")) < 0.02, declIn(remap, "--mc-bg"));
   // old card skins that the glass replaces are gone
   var VISUAL = /(?:^|;)\s*(?:background(?:-color|-image)?|border(?:-left)?|border-radius|box-shadow)\s*:/;
-  ["mcx-decision", "mcx-reload"].forEach(function (k) {
+  ["mcx-reload"].forEach(function (k) {
     var rs = rulesFor(function (s) { return s === "." + k; });
     t("." + k + ": ไม่มีพื้น/ขอบ/เงาของการ์ดเก่าแล้ว (glass-cards.css ทำแทน)", rs.length > 0 && rs.every(function (r) { return !VISUAL.test(r.body); }), rs.map(function (r) { return r.body.trim().slice(0, 120); }));
   });
@@ -424,7 +427,7 @@ function lumHex(h) { var m = /^#([0-9a-f]{6})$/i.exec(h || ""); if (!m) return -
   var v2 = ver(HOME, "/mission-control-v2.css");
   t("mission-control-v2.css bump → 20261122-mcx-12 ทั้ง home / wave3 และเวอร์ชันที่ app-navigation ฉีด (ai-cycle ถูกตัด 2026-12-24)", v2 === "20261122-mcx-12" &&
     ver(W3, "/mission-control-v2.css") === v2 && NAV.indexOf('ensureStylesheet("/mission-control-v2.css?v=' + v2 + '")') >= 0, [v2, ver(W3, "/mission-control-v2.css")]);
-  t("mission-control-page.js → 20261122-mc2-21 · home.html loads no home-action-* (box removed 2026-12-18)", ver(HOME, "/mission-control-page.js") === "20261122-mc2-21" && HOME.indexOf("home-action-") < 0,
+  t("mission-control-page.js → 20261225-mc2-22 (card 1 = Model 7C) · home.html loads no home-action-* (box removed 2026-12-18)", ver(HOME, "/mission-control-page.js") === "20261225-mc2-22" && HOME.indexOf("home-action-") < 0,
     [ver(HOME, "/mission-control-page.js"), HOME.indexOf("home-action-")]);
   var iG = HOME.indexOf("/glass-cards.css?v="), iM = HOME.indexOf("/mission-control.css?v="), iV = HOME.indexOf("/mission-control-v2.css?v=");
   t("home.html: mission-control.css → glass-cards.css → mission-control-v2.css", iM > 0 && iG > iM && iV > iG, [iM, iG, iV]);

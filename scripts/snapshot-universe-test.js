@@ -208,7 +208,8 @@ function calls(r, prefix) { return r.log.filter(function (c) { return c.url.inde
     var m = /\/data-snapshot\.js\?v=([^"]+)"/.exec(read(f));
     if (m) tags[m[1]] = (tags[m[1]] || 0) + 1;
   });
-  t("ทุกหน้าที่โหลด data-snapshot.js ใช้แท็กใหม่ 20261224-snapshot-18", JSON.stringify(tags) === JSON.stringify({ "20261224-snapshot-18": 14 }), tags);
+  // 2026-12-25: backtest.html ถูกตัด → เหลือ 13 หน้า
+  t("ทุกหน้าที่โหลด data-snapshot.js ใช้แท็กใหม่ 20261224-snapshot-18", JSON.stringify(tags) === JSON.stringify({ "20261224-snapshot-18": 13 }), tags);
 
   console.log("");
   console.log(pass + fail + " checks · " + pass + " passed · " + fail + " failed");

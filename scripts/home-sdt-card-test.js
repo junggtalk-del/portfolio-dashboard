@@ -124,6 +124,12 @@ var quiet = A.C.html({ items: [], from: D("2026-12-16T00:12:00Z"), scanned: true
 t("scanned, no live signal → calm neutral line + the scan's time", /gc-neutral/.test(quiet) && /ไม่มีสัญญาณใหม่ใน 3 วันทำการ/.test(quiet) && /16 ธ\.ค\./.test(quiet) && quiet.indexOf("<li") < 0, quiet);
 var buys = A.C.html({ items: [alert({ ticker: "PLTR", kind: "BUY" })], from: NOW - 1000, scanned: true }, NOW);
 t("only buys → the calm green card (gc-calm)", /class="hs-card gc-card gc-calm/.test(buys), buys.slice(0, 200));
+// 2026-12-25 — the user: "หน้า home ส่วน card วันนี้ต้องทำอะไร ให้ดูข้อมูลจาก System Daily Trading เป็นหลักเลย" + chose
+//   "7C อย่างเดียว รวมเป็นการ์ดเดียว": this card IS card 1 of /home — its eyebrow says so, in every state, above the heading
+var EYEBROW = '<p class="mc-eyebrow hs-eyebrow">1 · วันนี้ต้องทำอะไร</p><div class="hs-head">';
+t("card 1 of /home: eyebrow \"1 · วันนี้ต้องทำอะไร\" right above the heading — with signals, scanned-quiet, never scanned",
+  [h, quiet, none].every(function (x) { return x.indexOf('aria-labelledby="hsTitle">' + EYEBROW) >= 0 && (x.match(/วันนี้ต้องทำอะไร/g) || []).length === 1; }),
+  [h, quiet, none].map(function (x) { return x.slice(0, 220); }));
 var evil = A.C.html({ items: [alert({ ticker: "<img src=x>", kind: "SELL", grade: "<b>", since: "<s>" })], from: NOW, scanned: true }, NOW);
 t("what comes out of localStorage is escaped", evil.indexOf("<img") < 0 && evil.indexOf("&lt;img") >= 0 && evil.indexOf("<b>") < 0, evil);
 
@@ -206,6 +212,13 @@ var css = "";
 try { css = read("home-sdt-card.css"); } catch (e) { css = ""; }
 t("stylesheet: kinds take the page's colours (SELL red · REDUCE orange · BUY green · เติมกลับ blue with a green ring)",
   /\.hs-k-sell \.hs-badge\s*\{[^}]*#ff5c7a/.test(css) && /\.hs-k-reduce \.hs-badge\s*\{[^}]*#fb923c/.test(css) && /\.hs-k-buy \.hs-badge\s*\{[^}]*#34d399/.test(css) && /\.hs-k-topup \.hs-badge\s*\{[^}]*#60a5fa[^}]*#34d399/.test(css));
+// 2026-12-25: .mc-eyebrow has no style of its own outside the old card — the eyebrow takes that card's look (cyan, small,
+//   spaced capitals, no paragraph margin) so card 1 still reads "1 · วันนี้ต้องทำอะไร" like before
+var eyeRule = (/\.hs-eyebrow\s*\{([^}]*)\}/.exec(css) || [])[1] || "";
+t("stylesheet: .hs-eyebrow = the old card 1 eyebrow (margin 0 · 12px · 700 · letter-spacing .16em · uppercase · var(--mc-cyan))",
+  /margin:\s*0[;\s]/.test(eyeRule) && /font-size:\s*12px/.test(eyeRule) && /font-weight:\s*700/.test(eyeRule) &&
+  /letter-spacing:\s*0?\.16em/.test(eyeRule) && /text-transform:\s*uppercase/.test(eyeRule) && /color:\s*var\(--mc-cyan\)/.test(eyeRule), eyeRule);
+t("home.html links the card's stylesheet at 20261225-hs-2 (eyebrow rule)", home.indexOf('/home-sdt-card.css?v=20261225-hs-2"') >= 0);
 
 console.log((pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);
