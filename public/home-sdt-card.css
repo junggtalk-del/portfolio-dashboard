@@ -24,10 +24,15 @@
 .hs-k-reduce { --hs-k: #fb923c; }
 .hs-k-buy { --hs-k: #34d399; }
 .hs-k-topup { --hs-k: #34d399; }
+.hs-k-dip { --hs-k: #34d399; }
+.hs-k-dipsell { --hs-k: #ff5c7a; }
 .hs-k-sell .hs-badge { background: #ff5c7a; color: #2a0510; }
 .hs-k-reduce .hs-badge { background: #fb923c; color: #2b1203; }
 .hs-k-buy .hs-badge { background: #34d399; color: #04271b; }
 .hs-k-topup .hs-badge { background: #60a5fa; color: #04162e; box-shadow: inset 0 0 0 2px #34d399; }
+/* 2026-12-26 · the Dip rule: the buy / sell colours with a dashed edge (the page's .sdt-b-dip) */
+.hs-k-dip .hs-badge { background: #34d399; color: #04271b; outline: 1px dashed #04271b; outline-offset: -3px; }
+.hs-k-dipsell .hs-badge { background: #ff5c7a; color: #2a0510; outline: 1px dashed #2a0510; outline-offset: -3px; }
 .hs-tk { font-size: 17px; font-weight: 800; color: var(--gc-ink); font-variant-numeric: tabular-nums; }
 .hs-grade { font-size: 12px; font-weight: 700; padding: 1px 7px; border-radius: 6px; background: rgba(255, 255, 255, 0.12); color: var(--gc-ink-2); }
 .hs-days { margin-left: auto; font-size: 14px; letter-spacing: 2px; color: var(--hs-k, var(--gc-ink)); }

@@ -49,7 +49,7 @@ t("rateOn: the rate on the day, or the last earlier one (a weekend / ECB holiday
 t("rateOn: nothing on or before the day → null · 0 and \"abc\" are not rates", P.rateOn(RATES, "2026-12-16") === null && P.rateOn(null, D) === null);
 var CS = { AAA: [["2026-12-15", 10], ["2026-12-16", "abc"], ["2026-12-17", 12]] };
 t("closeOn: the close on the day or the last earlier one · a bad close is skipped", P.closeOn(CS, "AAA", "2026-12-17") === 12 && P.closeOn(CS, "AAA", "2026-12-16") === 10 && P.closeOn(CS, "AAA", "2026-12-14") === null && P.closeOn(CS, "ZZZ", D) === null);
-t("COST = 0.003 (the user: fees + slippage 0.3% a trade) · version sdtp-2 (2026-12-24: + benchOf)", P.COST === 0.003 && P.VERSION === "sdtp-2");
+t("COST = 0.003 (the user: fees + slippage 0.3% a trade) · version sdtp-3 (2026-12-26: + the Dip rule)", P.COST === 0.003 && P.VERSION === "sdtp-3");
 
 console.log("== startRun: both portfolios from what PM holds ==");
 var SLEEVE = { holdings: [
@@ -502,6 +502,92 @@ t("no run on the server yet → the local doc · no local doc → the server's",
 var SUM = P.summaryOf(VRUN, VV, VD[3]);
 t("summaryOf: the past entry a restart keeps — id, d0, end, both pct + thb, the number of book trades",
   SUM.id === "v" && SUM.d0 === VD[0] && SUM.end === VD[3] && near(SUM.system.pct, VV.system.pct) && SUM.real.thb === 10000 && SUM.trades === 1, SUM);
+
+
+// ============================================================
+// 2026-12-26 · the Dip rule in the system's own portfolio (spec 2026-12-26-model7c-dip-design.md · sdtp-3): the tranches come
+//   from the book's own trades (why DIP opens / adds · DIPSELL or a sell to 0 closes, the exit kept for the reset) · the
+//   engine gets them in money (tranche shares × close × rate ÷ value) · DIP / DIPSELL orders · a main SELL keeps an
+//   unarmed tranche (keep) · fills as today (next close · 0.3%)
+// ============================================================
+console.log("== Dip ==");
+t("VERSION sdtp-3", P.VERSION === "sdtp-3", P.VERSION);
+var DROPS = function (last) { return ser(chain(500, [[287, -0.5], [1, -70]]), last); };   // −40.5% from its 1-year high today · under SMA 200 all along
+var ARMED = function (last) { return ser(chain(100, [[287, 1], [1, -125]]), last); };   // above SMA 200 for months, under it today
+function dst(shares, cash, dip, exits, orders) { return { shares: shares, cash: cash, flat: {}, orders: orders || [], lastDate: "2026-12-17", dip: dip || {}, dipExits: exits || {} }; }
+function ordersOf(res, why) { return res.orders.filter(function (o) { return o.why === why; }); }
+var DS1 = P.stepSystem(dst({}, 1000000), { date: D, series: { AAA: DROPS() }, rates: { "2026-12-18": 35 }, watchlist: W1, flowThb: 0 });
+var DE1 = rowOf(ST.scan({ series: { AAA: DROPS() }, holdings: [], weights: {}, outside: 0, capital: 1000000, fx: 35, now: Date.parse(D + "T00:00:00Z") + 864e5, watchlist: W1 }), "AAA");
+t("not held, grade A, −40.5% from its high → one order: buy (why DIP) the engine's dip shares (4% of the value) — no BUY",
+  DS1.orders.length === 1 && DS1.orders[0].side === "buy" && DS1.orders[0].why === "DIP" && DE1.dip.action === "DIP" && near(DS1.orders[0].shares, DE1.dip.deltaShares) &&
+    near(DS1.orders[0].shares, Math.round(40000 / (286.5 * 35) * 100) / 100), { o: DS1.orders, e: DE1.dip });
+// under the −35% line since its drop on 1 Nov (−31% before it) — a tranche closed on 12-10 has seen no close back above the line since
+var DIPLONG = function (last) { return ser(chain(500, [[450, -0.5], [1, -100], [47, -0.1]]), last); };   // 498 bars: a full 252-bar window before the drop (the reset reads closes with one)
+function dipOrders(exits) { return P.stepSystem(dst({}, 1000000, {}, exits), { date: D, series: { AAA: DIPLONG() }, rates: { "2026-12-18": 35 }, watchlist: W1, flowThb: 0 }).orders; }
+t("…the reset: a tranche of AAA closed on 12-10 (dipExits) with no close back above the −35% line since → no new dip · no exit → a dip · an exit before the drop (the closes after it were above the line) → a dip",
+  dipOrders({ AAA: "2026-12-10" }).length === 0 && dipOrders({}).length === 1 && dipOrders({}).every(function (o) { return o.why === "DIP"; }) &&
+    dipOrders({ AAA: "2026-10-01" }).length === 1, [dipOrders({ AAA: "2026-12-10" }), dipOrders({}), dipOrders({ AAA: "2026-10-01" })]);
+var DS3 = P.stepSystem(dst({}, 1000000, {}, {}, [{ ticker: "AAA", side: "buy", shares: 3.99, why: "DIP" }]), { date: D, series: { AAA: flat(300, 3) }, rates: { "2026-12-18": 35 }, watchlist: [], flowThb: 0 });
+t("the DIP order carried out at today's close (0.3% as every trade) · the tranche opens: { shares 3.99, since today }",
+  DS3.trades.length === 1 && DS3.trades[0].why === "DIP" && DS3.trades[0].side === "buy" && DS3.trades[0].shares === 3.99 && DS3.trades[0].costThb === Math.round(3.99 * 300 * 35 * 0.003 * 100) / 100 &&
+    same(DS3.dip, { AAA: { shares: 3.99, since: D } }) && same(DS3.dipExits, {}), DS3);
+var DS4 = P.stepSystem(dst({ AAA: 10 }, 5000, { AAA: { shares: 10, since: "2026-11-02" } }), { date: D, series: { AAA: ARMED() }, rates: { "2026-12-18": 35 }, watchlist: W1, flowThb: 0 });
+t("held 10, all of it a dip bought 2 พ.ย. (armed: closed above SMA 200 since), under SMA 200 today → one order: sell 10 (why DIPSELL) — no SELL",
+  DS4.orders.length === 1 && DS4.orders[0].side === "sell" && DS4.orders[0].why === "DIPSELL" && DS4.orders[0].shares === 10, DS4.orders);
+var DS5 = P.stepSystem(dst({ AAA: 30 }, 5000, { AAA: { shares: 10, since: "2026-12-10" } }), { date: D, series: { AAA: DROPS() }, rates: { "2026-12-18": 35 }, watchlist: W1, flowThb: 0 });
+t("held 30 with a 10-share dip not armed yet, under SMA 200 → SELL the 20 that are not the dip (keep 10) · no DIPSELL",
+  DS5.orders.length === 1 && DS5.orders[0].why === "SELL" && DS5.orders[0].shares === 20 && DS5.orders[0].keep === 10, DS5.orders);
+var DS6 = P.stepSystem(dst({ AAA: 30 }, 5000, { AAA: { shares: 10, since: "2026-11-02" } }), { date: D, series: { AAA: ARMED() }, rates: { "2026-12-18": 35 }, watchlist: W1, flowThb: 0 });
+t("held 30 with an armed 10-share dip, under SMA 200 → ONE SELL of all 30 (the dip with it — one trade, one signal) · no keep · no DIPSELL",
+  DS6.orders.length === 1 && DS6.orders[0].why === "SELL" && DS6.orders[0].shares === 30 && !("keep" in DS6.orders[0]), DS6.orders);
+var DS7 = P.stepSystem(dst({ AAA: 30 }, 0, { AAA: { shares: 10, since: "2026-12-10" } }, {}, [{ ticker: "AAA", side: "sell", shares: 20, why: "SELL", keep: 10 }]),
+  { date: D, series: { AAA: flat(50, 3) }, rates: { "2026-12-18": 35 }, watchlist: [], flowThb: 0 });
+t("a SELL order with keep 10 carried out on 30 held → sells 20 · the tranche stays (10)", DS7.trades.length === 1 && DS7.trades[0].shares === 20 && DS7.shares.AAA === 10 && same(DS7.dip, { AAA: { shares: 10, since: "2026-12-10" } }), DS7);
+var DS8 = P.stepSystem(dst({ AAA: 30 }, 0, { AAA: { shares: 10, since: "2026-12-10" } }, {}, [{ ticker: "AAA", side: "sell", shares: 30, why: "SELL" }]),
+  { date: D, series: { AAA: flat(50, 3) }, rates: { "2026-12-18": 35 }, watchlist: [], flowThb: 0 });
+t("a SELL order with no keep (the armed case, or a book written before the Dip rule) sells all · the tranche closes, its exit today",
+  DS8.trades[0].shares === 30 && !("AAA" in DS8.shares) && same(DS8.dip, {}) && same(DS8.dipExits, { AAA: D }), DS8);
+var DS9 = P.stepSystem(dst({ AAA: 6 }, 0, { AAA: { shares: 10, since: "2026-11-02" } }, {}, [{ ticker: "AAA", side: "sell", shares: 10, why: "DIPSELL" }]),
+  { date: D, series: { AAA: flat(50, 3) }, rates: { "2026-12-18": 35 }, watchlist: [], flowThb: 0 });
+t("a DIPSELL order sells min(its shares, what is held) — 6 · the tranche closes, its exit today", DS9.trades[0].shares === 6 && DS9.trades[0].why === "DIPSELL" && same(DS9.dip, {}) && same(DS9.dipExits, { AAA: D }), DS9);
+var DS10 = P.stepSystem(dst({ AAA: 30 }, 0, { AAA: { shares: 10, since: "2026-12-10" } }, {}, [{ ticker: "AAA", side: "sell", shares: 25, why: "REDUCE" }]),
+  { date: D, series: { AAA: flat(50, 3) }, rates: { "2026-12-18": 35 }, watchlist: [], flowThb: 0 });
+t("a sell that is not the dip's, past the main part (REDUCE 25 of 30 with a 10-share dip) → the tranche is cut to what is left: 5, since unchanged",
+  !!DS10.dip && same(DS10.dip, { AAA: { shares: 5, since: "2026-12-10" } }) && DS10.shares.AAA === 5, DS10);
+var DS11 = P.stepSystem(dst({ AAA: 30 }, 0, { AAA: { shares: 10, since: "2026-12-10" } }, {}, [{ ticker: "AAA", side: "sell", shares: 20, why: "SELL", keep: 10 }]),
+  { date: D, series: { AAA: flat(50, 3, "2026-12-17") }, rates: { "2026-12-18": 35 }, watchlist: [], flowThb: 0 });
+t("a SELL with keep that cannot be carried out today (no close) waits — still with its keep", DS11.orders.length === 1 && DS11.orders[0].keep === 10 && DS11.orders[0].note === "เลื่อน", DS11.orders);
+var DS12 = P.stepSystem(dst({ AAA: 10 }, 0, { AAA: { shares: 10, since: "2026-11-02" } }), { date: D, series: { AAA: flat(100, 3) }, rates: { "2026-12-18": 10 }, watchlist: W1, flowThb: -5000 });
+t("money out beyond the cash sells part of the holding — the tranche shrinks with it (never more dip than shares)",
+  DS12.trades.length === 1 && DS12.trades[0].why === "เงินออก" && !!DS12.dip && !!DS12.dip.AAA && DS12.dip.AAA.shares === DS12.shares.AAA && DS12.shares.AAA < 10, DS12);
+t("stepSystem does not change the dip state it is given", (function () { var x = dst({ AAA: 30 }, 0, { AAA: { shares: 10, since: "2026-12-10" } }, { BBB: "2026-12-01" }, [{ ticker: "AAA", side: "sell", shares: 30, why: "SELL" }]), c = JSON.stringify(x);
+  P.stepSystem(x, { date: D, series: { AAA: flat(50, 3) }, rates: { "2026-12-18": 35 }, watchlist: [], flowThb: 0 }); return JSON.stringify(x) === c; })());
+
+// the book → the tranches (systemState)
+var RUND = JSON.parse(JSON.stringify(R));
+RUND.book = [
+  { date: D, settingsId: "s1", writtenAt: "x", closes: {}, system: { value: 1, cashThb: 1, trades: [], orders: [] }, real: null },
+  { date: "2026-12-21", settingsId: "s1", writtenAt: "x", closes: {}, system: { value: 1, cashThb: 1, trades: [
+    { ticker: "BBB", side: "buy", shares: 4, price: 10, rate: 35, thb: 1400, costThb: 4.2, why: "DIP", orderDate: D },
+    { ticker: "CCC", side: "buy", shares: 2, price: 10, rate: 35, thb: 700, costThb: 2.1, why: "DIP", orderDate: D }], orders: [] }, real: null },
+  { date: "2026-12-22", settingsId: "s1", writtenAt: "x", closes: {}, system: { value: 1, cashThb: 1, trades: [
+    { ticker: "BBB", side: "buy", shares: 6, price: 10, rate: 35, thb: 2100, costThb: 6.3, why: "BUY", orderDate: "2026-12-21" },
+    { ticker: "CCC", side: "sell", shares: 2, price: 10, rate: 35, thb: 700, costThb: 2.1, why: "DIPSELL", orderDate: "2026-12-21" }], orders: [] }, real: null }];
+var SSD = P.systemState(RUND);
+t("systemState: a DIP buy opens the tranche (since its day) · a BUY after it adds to the holding, not the tranche · a DIPSELL closes it, its exit kept",
+  same(SSD.dip, { BBB: { shares: 4, since: "2026-12-21" } }) && same(SSD.dipExits, { CCC: "2026-12-22" }) && SSD.shares.BBB === 10, SSD);
+t("…systemState(run, upTo) stops there too (CCC's tranche still open on 12-21)", same(P.systemState(RUND, "2026-12-21").dip, { BBB: { shares: 4, since: "2026-12-21" }, CCC: { shares: 2, since: "2026-12-21" } }), P.systemState(RUND, "2026-12-21").dip);
+t("…a run with no book: no tranche, no exit", same(P.systemState(R).dip, {}) && same(P.systemState(R).dipExits, {}));
+
+// advance: the tranche carried from day to day inside one write (without it, day 2 sees a plain holding under SMA 200 → SELL)
+var DROPF = ser(chain(500, [[283, -0.5], [1, -70], [6, -0.5]]), "2026-12-22");   // the −40% drop on D0 (12-16), still falling after
+var AD = P.advance(START, { series: { AAA: DROPF }, scanAt: finalAfter("2026-12-22"), rates: RATE, settings: SET1, failed: [], pm: PM0, writtenAt: finalAfter("2026-12-22") });
+var ADB = AD.run.book;
+t("advance over a dip: D0 orders the DIP · day 1 buys it (why DIP) · no day after sells AAA (an unarmed dip under SMA 200 is kept) · no second dip",
+  ADB.length >= 3 && ADB[0].system.orders.length === 1 && ADB[0].system.orders[0].why === "DIP" &&
+    ADB[1].system.trades.length === 1 && ADB[1].system.trades[0].why === "DIP" &&
+    ADB.slice(1).every(function (d) { return d.system.orders.every(function (o) { return o.ticker !== "AAA"; }); }), ADB.map(function (d) { return [d.date, d.system.trades.map(function (x) { return x.why; }), d.system.orders.map(function (o) { return o.why + ":" + o.shares; })]; }));
+t("…the book read back: AAA's tranche open since day 1", !!(P.systemState(AD.run).dip || {}).AAA && P.systemState(AD.run).dip.AAA.since === ADB[1].date, P.systemState(AD.run).dip);
 
 console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);

@@ -78,11 +78,38 @@
   //     keptPct = what stays of it after SELL / REDUCE (the base the remaining cash is counted from) · when keptPct +
   //     outsidePct is above 100% the totals say by how much (overPct) and nothing is bought or topped up
   //
+  // Dip (2026-12-26 · sdt-8 · spec docs/superpowers/specs/2026-12-26-model7c-dip-design.md) — the user: "ซื้อหุ้น Dip ซึ่งจะ
+  //   ซื้อเฉพาะหุ้นเกรด A และ B เท่านั้น (ห้ามซื้อเกรด C) เมื่อราคาลดลง >= 35% จากจุดสูงสุด 1 ปี และยังไม่มีไม้ Dip ค้างในหุ้นตัวนั้น
+  //   ขนาดไม้เริ่มต้น 4% ของ NAV ต่อไม้ เมื่อซื้อแล้ว ติดธง armed เมื่อราคาปิด > SMA 200; ขายออก 100% ของไม้ Dip เมื่อเคย armed แล้ว
+  //   และราคากลับมา <= SMA 200" — and then chose: the dip counts INSIDE the grade target · a new dip only after a close back
+  //   above the −35% line on or after the last dip exit (reset) · dips take the cash last.
+  //   high252 = the highest close of the last 252 bars (closes only — my call) · drawPct = close ÷ high252 − 1 (in %)
+  //   input dips = { TICKER: { weight: what its dip tranche weighs now (% of the portfolio), since: its buy date } } (a held
+  //         stock only — measured in money by the caller: AI Portfolio Manager's share counts are never kept up to date)
+  //         dipExits = { TICKER: the date its last dip tranche closed } (the reset)
+  //   held, w = the whole weight, d = min(w, the dip weight): band / top-up / BUY on w as before · SELL zone: the main part goes,
+  //     the dip part stays unless DIPSELL (armed: a close above SMA 200 dated AFTER `since`) — a holding that is all dip has
+  //     no main SELL: HOLD, note "dip" · REDUCE: down to max(d, min(w, cap ÷ 2)) — never below the dip part
+  //   not held at all (no main part, no dip — the user: "ยังไม่ซื้อ Dip จนกว่าส่วนหลักหมด"), grade A / B, drawPct <= −35, reset met → DIP: min(4%, cap − its target after the main rule, the cash left
+  //     after every main buy) · short of cash: grade order, deepest drawPct first, then the watchlist order · nothing to give
+  //     → WAIT (reason "cash" | "room") · less than 4% → partial
+  //   final review (2026-12-26): the tranche (shares × close × rate, or its share of the stock's shares) and the stock's weight
+  //     are measured apart, and the joint rounding can hand the stock the odd basis point — so the main part is judged on the
+  //     stock's OWN weight, and one of at most DIP_SLACK_BP, or DIP_SLACK of what the stock weighs, is no main part (all dip)
+  //   input soldOut = { TICKER: the date its holding was last sold off } — a DIP's run counts from then (the main part sold
+  //     while the close was already under the line: the alert comes on days 1–3 like any signal)
+  //   row.dip = null | { open: true, boughtOn, weight, armed, action: "DIPSELL" | "HOLD", since, runBars, delta… } |
+  //     { open: false, action: "DIP" | "WAIT", reason, partial, unconfirmed, since, runBars, delta… } — row weight / delta are
+  //     still the whole position (main + dip) · row.dip.delta… is the dip part · alertsOf adds kinds DIP / DIPSELL.
+  //
   // EMA / SMA come from AITechnicalIndicators (technical-indicators.js — the site's single implementation).
   // Pure: no DOM, no network, no storage. Browser: window.SystemTrading · Node: module.exports. ES5 only.
   // ============================================================
 
-  var VERSION = "sdt-7";
+  var VERSION = "sdt-8";
+  var DIP = { DRAW: 35, SIZE: 4, GRADES: ["A", "B"], HIGH_BARS: 252 };   // the user, 2026-12-26
+  // not a rule: how far two measures of one holding may differ (final review C1) — 0.25 point, or a tenth of the stock
+  var DIP_SLACK_BP = 25, DIP_SLACK = 0.1;
   var ALERT_DAYS = 3;               // an alert lasts the first 3 trading days of its signal (the user, round six)
   // cap = the target weight · min–max = the OK band (the user, 2026-12-16: A 10–15 · B 7–10 · C 3–6)
   var DEFAULT_GRADES = [{ name: "A", cap: 15, min: 10, max: 15 }, { name: "B", cap: 8, min: 7, max: 10 }, { name: "C", cap: 5, min: 3, max: 6 }];
@@ -166,6 +193,44 @@
     };
   }
 
+  // ---- Dip (2026-12-26): what the closes say about a dip — series = cleanSeries output, oldest first
+  //   open = { since } (a dip tranche held, bought on `since`) | null · exit = the date the last dip closed | null ·
+  //   soldOut = the date the stock's holding was last sold off | null — the trigger's run starts no earlier than that day
+  //   → { high252, drawPct, armed, sell: { since, bars } | null, trigger: { since, bars } | null }
+  //   armed: the latest close above SMA 200 is dated after `since` · sell: armed and the latest close at or under SMA 200,
+  //   its run = the closes after that last one above · trigger (no dip open): the run of closes at or under the −35% line
+  //   ending at the latest, when the reset is met — no exit, or a close on or after the exit day, before the run, above it
+  function dipFacts(series, open, exit, soldOut) {
+    var out = { high252: null, drawPct: null, armed: false, sell: null, trigger: null };
+    if (!Array.isArray(series) || !series.length) return out;
+    var closes = series.map(function (p) { return p[1]; }), n = closes.length, H = DIP.HIGH_BARS;
+    var draw = new Array(n);
+    for (var i = 0; i < n; i++) {
+      if (i < H - 1) { draw[i] = null; continue; }
+      var hi = 0;
+      for (var k = i - H + 1; k <= i; k++) if (closes[k] > hi) hi = closes[k];
+      draw[i] = (closes[i] / hi - 1) * 100;
+      if (i === n - 1) out.high252 = hi;
+    }
+    out.drawPct = draw[n - 1];
+    if (open) {
+      var s200 = indicators().calculateSMA(closes, 200), lastAbove = -1;
+      for (var j = n - 1; j >= 0; j--) { var s = s200[j]; if (typeof s === "number" && isFinite(s) && closes[j] > s) { lastAbove = j; break; } }
+      out.armed = lastAbove >= 0 && series[lastAbove][0] > open.since;
+      var sl = s200[n - 1];
+      if (out.armed && typeof sl === "number" && isFinite(sl) && closes[n - 1] <= sl) out.sell = { since: series[lastAbove + 1][0], bars: n - 1 - lastAbove };
+      return out;
+    }
+    var count = 0;
+    for (var m = n - 1; m >= 0 && draw[m] != null && draw[m] <= -DIP.DRAW && !(soldOut && series[m][0] < soldOut); m--) count++;
+    if (!count) return out;
+    var start = n - count, ready = !exit;
+    for (var q = start - 1; !ready && q >= 0 && series[q][0] >= exit; q--) if (draw[q] != null && draw[q] > -DIP.DRAW) ready = true;
+    if (ready) out.trigger = { since: series[start][0], bars: count };
+    return out;
+  }
+  function isDate(v) { return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && isFinite(Date.parse(v + "T00:00:00Z")); }
+
   // ---- trading days, as weekdays (round six). Dates are "YYYY-MM-DD", read as UTC days. Market holidays are not known
   //      here: a holiday inside an alert's three days ends it one day early (said in the design doc).
   function dayMs(d) { return Date.parse(d + "T00:00:00Z"); }
@@ -215,6 +280,16 @@
     var held = Object.create(null), entered = Object.create(null);
     (Array.isArray(input.holdings) ? input.holdings : []).forEach(function (h) { var k = key(h); if (k) held[k] = true; });
     if (isObj(input.weights)) Object.keys(input.weights).forEach(function (k) { entered[key(k)] = heldWeightOf(input.weights[k]); });
+    // Dip (2026-12-26): the dip tranches held (a weight above 0 and up to 100 — more than the stock weighs counts as all of it —
+    // and a buy date) · the last
+    // dip exit of each stock. Anything else is not one: never a 0, never a guess.
+    var dipIn = Object.create(null), exitsIn = Object.create(null), soldIn = Object.create(null);
+    if (isObj(input.dips)) Object.keys(input.dips).forEach(function (k) {
+      var v = input.dips[k], wt = isObj(v) ? heldWeightOf(v.weight) : null;
+      if (wt != null && isDate(v.since)) dipIn[key(k)] = { weight: wt, since: v.since };
+    });
+    if (isObj(input.dipExits)) Object.keys(input.dipExits).forEach(function (k) { if (isDate(input.dipExits[k])) exitsIn[key(k)] = input.dipExits[k]; });
+    if (isObj(input.soldOut)) Object.keys(input.soldOut).forEach(function (k) { if (isDate(input.soldOut[k])) soldIn[key(k)] = input.soldOut[k]; });
 
     // priority: the grades in the order they first appear in the watchlist · highest momentum first (no score = last) ·
     // then the watchlist order
@@ -232,13 +307,18 @@
 
     var asOf = null;
     var rows = list.map(function (w, i) {
-      var ind = indicatorsOf(cleanSeries(series[w.ticker], now));
+      var cs = cleanSeries(series[w.ticker], now), ind = indicatorsOf(cs);
       var isHeld = held[w.ticker] === true;
       var r = { ticker: w.ticker, grade: w.grade, cap: w.cap, min: bandMinOf(w), max: bandMaxOf(w), band: null, held: isHeld, heldWeight: isHeld && entered[w.ticker] != null ? entered[w.ticker] : null, currentWeight: 0, action: "WATCH",
         close: null, date: null, bars: 0, ema12: null, ema26: null, emaBull: null, sma200: null, vsSma200Pct: null,
         roc63: null, roc126: null, momentum: null, checks: { ema: null, sma: null, roc: null }, qualifies: false,
-        weight: 0, allocation: null, shares: null, deltaWeight: 0, deltaAllocation: null, deltaShares: null, since: null, runBars: null, notes: [], _i: i };
+        weight: 0, allocation: null, shares: null, deltaWeight: 0, deltaAllocation: null, deltaShares: null, since: null, runBars: null, notes: [],
+        high252: null, drawPct: null, dip: null, _i: i };
+      // Dip (2026-12-26): a tranche counts only on a stock held · what the closes say about it, or about a new one
+      r._dipIn = isHeld && dipIn[w.ticker] ? dipIn[w.ticker] : null;
       if (!ind) { r.notes.push("no-data"); return r; }
+      r._facts = dipFacts(cs, r._dipIn ? { since: r._dipIn.since } : null, exitsIn[w.ticker] || null, soldIn[w.ticker] || null);
+      r.high252 = r._facts.high252; r.drawPct = r._facts.drawPct;
       r.close = ind.close; r.date = ind.date; r.bars = ind.bars; r._runs = ind.runs;
       r.ema12 = ind.ema12; r.ema26 = ind.ema26; r.sma200 = ind.sma200;
       r.roc63 = ind.roc63; r.roc126 = ind.roc126; r.momentum = ind.momentum;
@@ -268,11 +348,20 @@
       if (!r.held) return;
       heldBp += r._cur;
       r.band = r._own < bpOf(r.min) ? "below" : r._own > bpOf(r.max) ? "above" : "in";
+      // Dip (2026-12-26): the part of what it weighs that is its dip tranche — the main rule never sells it
+      //   judged on its own weight: a main part within the slack is the same holding measured two ways — all of it is dip
+      var dipOwn = r._dipIn ? bpOf(r._dipIn.weight) : 0;
+      r._dipBp = !r._dipIn ? 0 : r._own - dipOwn <= Math.max(DIP_SLACK_BP, Math.round(r._own * DIP_SLACK)) ? r._cur : Math.min(r._cur, dipOwn);
+      var dipSell = !!(r._dipIn && r._facts && r._facts.sell);
       if (r.checks.sma == null) { r.action = "HOLD"; r._bp = r._cur; r.notes.push("unjudged"); }   // signals not complete: left as it is
-      else if (r.checks.sma === false) { r.action = "SELL"; r._bp = 0; }                             // Close <= SMA 200
+      else if (r.checks.sma === false) {                                                            // Close <= SMA 200
+        // the main part goes · the dip part stays unless it is armed (DIPSELL) · all dip = nothing for the main rule to sell
+        if (!r._dipIn || r._cur - r._dipBp > 0) r.action = "SELL"; else { r.action = "HOLD"; r.notes.push("dip"); }
+        r._bp = r._dipIn && !dipSell ? r._dipBp : 0;
+      }
       else if (r.emaBull === false) {                                                               // EMA 12 <= EMA 26, above SMA 200
         r.action = "REDUCE";
-        r._bp = Math.min(r._cur, bpOf(r.cap / 2));
+        r._bp = Math.max(r._dipBp, Math.min(r._cur, bpOf(r.cap / 2)));                              // never below the dip part
         if (r._bp === r._cur) r.notes.push("reduced");                                              // already at or below half: nothing more to sell
       } else { r.action = "HOLD"; r._bp = r._cur; }
       holdBp += r._bp;
@@ -301,6 +390,7 @@
     // what if the stocks with no data had loaded and qualified? Each would come first in its grade, in its own turn — a
     // held one below its band among the top-ups, a not-held one among the entries. A BUY or top-up that would then get
     // less (or nothing) is "unconfirmed" — the missing stock itself stays as it is (WATCH / HOLD, no-data).
+    var wouldLeft = null;   // the cash that would be left had the stocks with no data loaded and qualified (the dips use it)
     var missing = rows.filter(function (r) { return r.close == null && roomOf(r) > 0; });
     if (missing.length) {
       var left = afterHolds, would = Object.create(null);
@@ -315,9 +405,30 @@
       });
       // _add is unset for a stock that got nothing — it has nothing to lose, and the comparison is false
       queue.forEach(function (r) { if (would[r.ticker] < r._add) r.notes.push("unconfirmed"); });
+      wouldLeft = left;
     }
 
-    var counts = { SELL: 0, REDUCE: 0, BUY: 0, HOLD: 0, WAIT: 0, WATCH: 0 };
+    // 5) Dip (2026-12-26 — the user: dips take the cash last): a stock not held at all, grade A or B, at or under the −35%
+    //    line with the reset met → min(4%, room up to its grade target after the main rule, the cash left) · grade order,
+    //    the deepest first, then the watchlist order. With a stock that failed to load, the cash those stocks would have
+    //    taken first is played out too: a dip that would then get less is "unconfirmed".
+    rows.filter(function (r) { return !r.held && r._facts && r._facts.trigger && DIP.GRADES.indexOf(r.grade) >= 0; })
+      .sort(function (a, b) { return rank[a.grade] - rank[b.grade] || a.drawPct - b.drawPct || a._i - b._i; })
+      .forEach(function (r) {
+        var want = Math.min(bpOf(DIP.SIZE), Math.max(0, bpOf(r.cap) - (r._bp || 0)));
+        var d = r._dip = { action: "WAIT", reason: null, partial: false, unconfirmed: false, add: 0 };
+        if (wouldLeft != null) { var w = wouldLeft > CASH_GATE_BP ? Math.min(want, wouldLeft) : 0; wouldLeft -= w; d._would = w; }
+        if (want <= 0) { d.reason = "room"; return; }
+        if (!(remaining > CASH_GATE_BP)) { d.reason = "cash"; return; }
+        d.add = Math.min(want, remaining);
+        d.action = "DIP";
+        d.partial = d.add < bpOf(DIP.SIZE);
+        if (d._would != null && d._would < d.add) d.unconfirmed = true;
+        r._bp = (r._bp || 0) + d.add;
+        remaining -= d.add;
+      });
+
+    var counts = { SELL: 0, REDUCE: 0, BUY: 0, HOLD: 0, WAIT: 0, WATCH: 0, DIP: 0, DIPSELL: 0 };
     rows.forEach(function (r) {
       var bp = r._bp || 0;
       r.currentWeight = (r._cur || 0) / 100;
@@ -325,10 +436,25 @@
       r.allocation = capital != null ? round2(capital * bp / 10000) : null;
       r.shares = r.allocation != null && r.close != null && fx != null ? round2(r.allocation / (r.close * fx)) : null;
       // from what is held to the target: + to buy · − to sell (rounded as a magnitude, so a buy and a sell of the same size agree)
-      var d = bp - (r._cur || 0), sign = d < 0 ? -1 : 1, amt = capital != null ? round2(capital * Math.abs(d) / 10000) : null;
+      function money(dBp) { return capital != null ? (dBp < 0 ? -1 : 1) * round2(capital * Math.abs(dBp) / 10000) : null; }
+      function sharesFor(m) { return m != null && r.close != null && fx != null ? (m < 0 ? -1 : 1) * round2(Math.abs(m) / (r.close * fx)) : null; }
+      var d = bp - (r._cur || 0), amt = money(d);
       r.deltaWeight = d / 100;
-      r.deltaAllocation = amt != null ? sign * amt : null;
-      r.deltaShares = amt != null && r.close != null && fx != null ? sign * round2(amt / (r.close * fx)) : null;
+      r.deltaAllocation = amt;
+      r.deltaShares = sharesFor(amt);
+      // Dip (2026-12-26): the dip part of today's trade, on its own
+      var f = r._facts;
+      if (r._dipIn) {
+        var sell = !!(f && f.sell), dd = sell ? -(r._dipBp || 0) : 0, dm = money(dd);
+        r.dip = { open: true, boughtOn: r._dipIn.since, weight: (r._dipBp || 0) / 100, armed: !!(f && f.armed), action: sell ? "DIPSELL" : "HOLD",
+          since: sell ? f.sell.since : null, runBars: sell ? f.sell.bars : null, deltaWeight: dd / 100, deltaAllocation: dm, deltaShares: sharesFor(dm) };
+      } else if (r._dip) {
+        var am = money(r._dip.add);
+        r.dip = { open: false, action: r._dip.action, reason: r._dip.reason, partial: r._dip.partial, unconfirmed: r._dip.unconfirmed,
+          since: f.trigger.since, runBars: f.trigger.bars, deltaWeight: r._dip.add / 100, deltaAllocation: am, deltaShares: sharesFor(am) };
+      }
+      var dk = dipKindOf(r);
+      if (dk) counts[dk] += 1;
       // the run behind the action (round six): SELL → sell · REDUCE → reduce · meets all three → entry · else none
       var run = !r._runs ? null : r.action === "SELL" ? r._runs.sell : r.action === "REDUCE" ? r._runs.reduce : r.qualifies ? r._runs.entry : null;
       r.since = run ? run.since : null;
@@ -336,7 +462,7 @@
       counts[r.action] += 1;
     });
     rows.sort(function (a, b) { return ACTION_ORDER[a.action] - ACTION_ORDER[b.action] || byPriority(a, b); });
-    rows.forEach(function (r) { delete r._i; delete r._bp; delete r._cur; delete r._own; delete r._add; delete r._runs; });
+    rows.forEach(function (r) { delete r._i; delete r._bp; delete r._cur; delete r._own; delete r._add; delete r._runs; delete r._dipIn; delete r._dipBp; delete r._facts; delete r._dip; });
 
     var invested = holdBp + (afterHolds - remaining);
     return {
@@ -377,7 +503,22 @@
       out.push({ ticker: r.ticker, kind: kind, grade: r.grade, since: r.since, last: r.date, bars: k,
         expiresAt: dayMs(nextWeekday(third)) + DAY_MS, unconfirmed: Array.isArray(r.notes) && r.notes.indexOf("unconfirmed") >= 0 });
     });
+    // Dip (2026-12-26): DIP / DIPSELL, counted the same way on the dip's own run — a stock can carry a main alert too
+    (isObj(res) && Array.isArray(res.rows) ? res.rows : []).forEach(function (r) {
+      var kind = isObj(r) ? dipKindOf(r) : null, k = kind ? r.dip.runBars : null;
+      if (!kind || typeof k !== "number" || k < 1 || k > ALERT_DAYS || !isDate(r.date)) return;
+      out.push({ ticker: r.ticker, kind: kind, grade: r.grade, since: r.dip.since, last: r.date, bars: k,
+        expiresAt: dayMs(nextWeekday(addWeekdays(r.date, ALERT_DAYS - k))) + DAY_MS, unconfirmed: r.dip.unconfirmed === true });
+    });
     return out;
+  }
+  // the dip trade a row asks for today: "DIP" · "DIPSELL" · null (none, a dip waiting for cash or room, a dip kept)
+  // a DIPSELL on a row whose main action is SELL is that SELL: it sells everything, the tranche with it (the dip's own rule
+  // says the same that day) — one trade, one signal, never the tranche twice
+  function dipKindOf(r) {
+    var d = isObj(r) && isObj(r.dip) ? r.dip : null;
+    if (!d || (d.action !== "DIP" && d.action !== "DIPSELL")) return null;
+    return d.action === "DIPSELL" && r.action === "SELL" ? null : d.action;
   }
   // which of its ALERT_DAYS days an alert is on at `now` (ms): its own day at the scan, plus every later weekday whose
   // close is final by now · null once it is over (or for anything that is not an alert)
@@ -397,8 +538,8 @@
     return day;
   }
 
-  var SystemTrading = { VERSION: VERSION, WATCHLIST: WATCHLIST, CAPS: CAPS, DEFAULT_GRADES: DEFAULT_GRADES, ACTIONS: ACTIONS, ALERT_DAYS: ALERT_DAYS,
-    cleanSeries: cleanSeries, indicatorsOf: indicatorsOf, scan: scan, alertsOf: alertsOf, alertDayOf: alertDayOf };
+  var SystemTrading = { VERSION: VERSION, WATCHLIST: WATCHLIST, CAPS: CAPS, DEFAULT_GRADES: DEFAULT_GRADES, ACTIONS: ACTIONS, ALERT_DAYS: ALERT_DAYS, DIP: DIP,
+    cleanSeries: cleanSeries, indicatorsOf: indicatorsOf, scan: scan, alertsOf: alertsOf, alertDayOf: alertDayOf, dipKindOf: dipKindOf, dipFacts: dipFacts };
   if (typeof window !== "undefined") window.SystemTrading = SystemTrading;
   if (typeof module !== "undefined" && module.exports) module.exports = SystemTrading;
 })(typeof window !== "undefined" ? window : this);

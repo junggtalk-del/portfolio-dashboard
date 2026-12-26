@@ -218,7 +218,29 @@ var eyeRule = (/\.hs-eyebrow\s*\{([^}]*)\}/.exec(css) || [])[1] || "";
 t("stylesheet: .hs-eyebrow = the old card 1 eyebrow (margin 0 · 12px · 700 · letter-spacing .16em · uppercase · var(--mc-cyan))",
   /margin:\s*0[;\s]/.test(eyeRule) && /font-size:\s*12px/.test(eyeRule) && /font-weight:\s*700/.test(eyeRule) &&
   /letter-spacing:\s*0?\.16em/.test(eyeRule) && /text-transform:\s*uppercase/.test(eyeRule) && /color:\s*var\(--mc-cyan\)/.test(eyeRule), eyeRule);
-t("home.html links the card's stylesheet at 20261225-hs-2 (eyebrow rule)", home.indexOf('/home-sdt-card.css?v=20261225-hs-2"') >= 0);
+t("home.html links the card's stylesheet at 20261226-hs-3 (eyebrow rule · 2026-12-26: + the Dip kinds)", home.indexOf('/home-sdt-card.css?v=20261226-hs-3"') >= 0);
+
+// ---- 2026-12-26: the Dip rule (ซื้อ Dip · ขาย Dip) — the same list, in the page's words and colours ----
+var DH = A.C.html({ items: [
+  alert({ ticker: "DDOG", kind: "DIP", grade: "B", since: "2026-12-16", last: "2026-12-16", bars: 1, expiresAt: NOW + 5 * 864e5 }),
+  alert({ ticker: "PLTR", kind: "BUY", grade: "A", since: "2026-12-16", last: "2026-12-16", bars: 1, expiresAt: NOW + 5 * 864e5 }),
+  alert({ ticker: "SHOP", kind: "TOPUP", grade: "A", since: "2026-12-15", last: "2026-12-15", bars: 1 }),
+  alert({ ticker: "META", kind: "DIPSELL", grade: "A", since: "2026-12-15", last: "2026-12-15", bars: 1 }),
+  alert({ ticker: "MSFT", kind: "REDUCE", grade: "B", since: "2026-12-11", last: "2026-12-14", bars: 2 })
+], from: D("2026-12-16T00:12:00Z"), scanned: true }, NOW);
+t("the Dip signals are listed: ซื้อ Dip (DDOG) · ขาย Dip (META) — each with its grade and its day N of 3",
+  /hs-k-dip"><span class="hs-badge">ซื้อ Dip</.test(rowOf(DH, "DDOG")) && /hs-k-dipsell"><span class="hs-badge">ขาย Dip</.test(rowOf(DH, "META")) &&
+    /DDOG<\/b>\s*<span class="hs-grade">B</.test(DH) && /วันที่ \d\/3/.test(rowOf(DH, "DDOG")) && /วันที่ \d\/3/.test(rowOf(DH, "META")), DH);
+t("…in order: ขาย Dip with the sells (after REDUCE 50%, before BUY) · ซื้อ Dip last (after เติมกลับ: the dip takes the cash last)",
+  pos(DH, ">MSFT<") < pos(DH, ">META<") && pos(DH, ">META<") < pos(DH, ">PLTR<") && pos(DH, ">PLTR<") < pos(DH, ">SHOP<") && pos(DH, ">SHOP<") < pos(DH, ">DDOG<"), DH);
+t("…5 สัญญาณ in the heading", /5 สัญญาณ/.test(DH));
+t("a ขาย Dip alone is a sell: the card is red (gc-danger) · a ซื้อ Dip alone is calm (gc-calm)",
+  /gc-danger/.test(A.C.html({ items: [alert({ ticker: "META", kind: "DIPSELL", grade: "A" })], from: NOW - 1000, scanned: true }, NOW)) &&
+    /gc-calm/.test(A.C.html({ items: [alert({ ticker: "DDOG", kind: "DIP", grade: "B" })], from: NOW - 1000, scanned: true }, NOW)));
+t("the line under the heading names the Dip signals too", /ซื้อ \/ ขาย \/ REDUCE 50% \/ เติมกลับ \/ ซื้อ-ขาย Dip/.test(DH), (/<p class="hs-sub">[^<]*/.exec(DH) || [""])[0]);
+t("stylesheet: ซื้อ Dip = BUY's green, ขาย Dip = SELL's red — each with a dashed edge (the page's Dip look)",
+  /\.hs-k-dip \.hs-badge\s*\{[^}]*#34d399[^}]*dashed/.test(css) && /\.hs-k-dipsell \.hs-badge\s*\{[^}]*#ff5c7a[^}]*dashed/.test(css) &&
+    /\.hs-k-dip\s*\{[^}]*--hs-k:\s*#34d399/.test(css) && /\.hs-k-dipsell\s*\{[^}]*--hs-k:\s*#ff5c7a/.test(css));
 
 console.log((pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);

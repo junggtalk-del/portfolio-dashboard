@@ -105,7 +105,7 @@ function env(o) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  ["technical-indicators.js", "system-trading-engine.js"].concat(o.noCrypto ? [] : ["system-trading-crypto.js"]).concat(["foreign-sleeve.js", "system-trading-pm.js", "system-trading-store.js"]).forEach(function (f) { vm.runInContext(read(f), ctx, { filename: f }); });
+  ["technical-indicators.js", "system-trading-engine.js"].concat(o.noCrypto ? [] : ["system-trading-crypto.js"]).concat(o.ledger ? ["system-trading-ledger.js"] : []).concat(["foreign-sleeve.js", "system-trading-pm.js", "system-trading-store.js"]).forEach(function (f) { vm.runInContext(read(f), ctx, { filename: f }); });
   // fire(type) → what each window listener of that type returned (the store's are promises)
   function fire(type) { return (listeners[type] || []).map(function (fn) { return fn({ type: type }); }); }
   return { ctx: ctx, S: ctx.SystemTradingStore, ST: ctx.SystemTrading, C: ctx.SystemTradingCrypto, store: store, big: big, events: events, calls: calls, jrCalls: jrCalls, pmCalls: pmCalls, pmOpts: pmOpts, fxCalls: fxCalls, fxOpts: fxOpts, clock: clock, fire: fire, listeners: listeners };
@@ -115,7 +115,7 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
 (async function () {
   var E = env(), S = E.S;
   console.log("== the module ==");
-  t("window.SystemTradingStore · version sdts-3 · its keys", !!S && S.VERSION === "sdts-3" && S.KEYS.config === "sdtConfig_v2" && S.KEYS.remote === "sdtRemoteConfig_v1" && S.KEYS.alerts === "sdtAlerts_v1" && S.KEYS.scan === "sdt_scan_v1" && S.KEYS.pm === "sdt_pm_v1" && S.KEYS.fx === "sdtFx_v1" && S.MAX_TICKERS === 40);
+  t("window.SystemTradingStore · version sdts-4 (2026-12-26: Dip) · its keys", !!S && S.VERSION === "sdts-4" && S.KEYS.config === "sdtConfig_v2" && S.KEYS.remote === "sdtRemoteConfig_v1" && S.KEYS.alerts === "sdtAlerts_v1" && S.KEYS.scan === "sdt_scan_v1" && S.KEYS.pm === "sdt_pm_v1" && S.KEYS.fx === "sdtFx_v1" && S.MAX_TICKERS === 40);
 
   console.log("== the tickers watched ==");
   var C0 = S.cleanConfig(null);
@@ -175,7 +175,8 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   var pending = Ef.S.fetchSeries(ALL);
   var inFlight = Ef.calls.length;
   var rec = await pending;
-  t("19 requests + BTC-USD and ETH-USD last (21), 5 in flight at once · /api/ohlc?symbol=…&days=420", inFlight === 5 && Ef.calls.length === 21 && Ef.calls[0] === "/api/ohlc?symbol=SPCX&days=420" && Ef.calls[19] === "/api/ohlc?symbol=BTC-USD&days=420" && Ef.calls[20] === "/api/ohlc?symbol=ETH-USD&days=420", [inFlight, Ef.calls[0], Ef.calls.length]);
+  t("19 requests + BTC-USD and ETH-USD last (21), 5 in flight at once · stocks /api/ohlc?symbol=…&days=760 (Dip 2026-12-26: a 1-year high needs 252 bars behind the newest) · the coins stay at 420",
+    inFlight === 5 && Ef.calls.length === 21 && Ef.calls[0] === "/api/ohlc?symbol=SPCX&days=760" && Ef.calls[18] === "/api/ohlc?symbol=CBRS&days=760" && Ef.calls[19] === "/api/ohlc?symbol=BTC-USD&days=420" && Ef.calls[20] === "/api/ohlc?symbol=ETH-USD&days=420", [inFlight, Ef.calls[0], Ef.calls[18], Ef.calls.length]);
   t("the record: series cleaned on arrival · failed = CBRS · scanAt = when the server fetched · ok", rec.ok === true && JSON.stringify(rec.failed) === JSON.stringify(["CBRS"]) && rec.series.SHOP.length === 287 && rec.series.SHOP[286][0] === FRI && rec.scanAt === Date.parse(SAT_ISO) && rec.cached === false && rec.v === 1 && JSON.stringify(rec.tickers) === JSON.stringify(ALL), { failed: rec.failed, scanAt: rec.scanAt });
   t("…scannedAt = this computer's clock at the end", rec.scannedAt === Date.parse(SAT_ISO));
   var Eg = env({ series: function () { return undefined; } });
@@ -235,7 +236,8 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   t("AI Portfolio Manager unreadable → its last good read is used (META still held → SELL) and kept as it was", JSON.stringify(alertsIn(Es).items.map(function (a) { return a.ticker; }).sort()) === JSON.stringify(["META", "SHOP"]) && Es.big.sdt_pm_v1.at === got.at, alertsIn(Es));
   var Et = env({ local: { sdtConfig_v2: { source: "manual", holdings: [], tickers: ["SHOP", "META"] } } });
   await Et.S.backgroundScan();
-  t("typed by hand → AI Portfolio Manager is not asked · only the tickers watched are fetched (2 + BTC + ETH)", Et.pmCalls.length === 0 && Et.calls.length === 4 && JSON.stringify(alertsIn(Et).items.map(function (a) { return a.ticker; })) === JSON.stringify(["SHOP"]), [Et.pmCalls.length, Et.calls]);
+  // META not held, −57% from its 1-year high on Friday's close (DROP2): a grade-A dip, day 1 (the Dip rule, 2026-12-26)
+  t("typed by hand → AI Portfolio Manager is not asked · only the tickers watched are fetched (2 + BTC + ETH) · META not held → its dip (DIP day 1)", Et.pmCalls.length === 0 && Et.calls.length === 4 && JSON.stringify(alertsIn(Et).items.map(function (a) { return a.ticker + ":" + a.kind; })) === JSON.stringify(["SHOP:BUY", "META:DIP"]), [Et.pmCalls.length, Et.calls, alertsIn(Et).items]);
 
   // ---- independent review, round six
   var PREV = { v: 1, items: [{ ticker: "META", kind: "SELL", grade: "A", since: "2026-12-10", last: "2026-12-11", bars: 2, expiresAt: Date.parse(SAT_ISO) + 3 * 864e5, unconfirmed: false }], from: 1 };
@@ -273,8 +275,8 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   pmNow = { holdings: [{ canonicalSymbol: "QQQM", isHolding: true, marketValue: 3000000, assetType: "etf" }], portfolio: PM_DOC };   // META sold since
   var fired = Er2.fire("holdings-revalued");
   await Promise.all(fired);
-  t("holdings-revalued on another page → PM read again (2 GETs) and the alerts worked out again from the scan kept — no price fetched (META no longer held: its SELL is gone)",
-    fired.length === 1 && Er2.pmCalls.length === pmBefore + 2 && Er2.calls.length === callsBefore && JSON.stringify(alertsIn(Er2).items.map(function (a) { return a.ticker; })) === JSON.stringify(["SHOP"]) &&
+  t("holdings-revalued on another page → PM read again (2 GETs) and the alerts worked out again from the scan kept — no price fetched (META no longer held: its SELL is gone · a dip now, DIP day 1)",
+    fired.length === 1 && Er2.pmCalls.length === pmBefore + 2 && Er2.calls.length === callsBefore && JSON.stringify(alertsIn(Er2).items.map(function (a) { return a.ticker + ":" + a.kind; })) === JSON.stringify(["SHOP:BUY", "META:DIP"]) &&
       Er2.big.sdt_pm_v1.view.positions.every(function (p) { return p.ticker !== "META"; }), [Er2.pmCalls.length - pmBefore, Er2.calls.length - callsBefore, alertsIn(Er2)]);
   var Er3 = env({ pm: { holdings: PM_ROWS, portfolio: PM_DOC } });
   Er3.S.setPageScan(function () { return Promise.resolve("page"); });
@@ -556,7 +558,124 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   await Co.S.backgroundScan();
   pmC = { holdings: [{ canonicalSymbol: "QQQM", isHolding: true, marketValue: 3000000, assetType: "etf" }], portfolio: PM_DOC };
   await Promise.all(Co.fire("holdings-revalued"));
-  t("holdings-revalued (the stocks' alerts worked out again) leaves the coins' alerts as they were", same(alertsIn(Co).items.map(function (a) { return a.ticker; }), ["SHOP", "BTC-USD"]), alertsIn(Co));
+  t("holdings-revalued (the stocks' alerts worked out again) leaves the coins' alerts as they were (META sold → its dip, DIP)", same(alertsIn(Co).items.map(function (a) { return a.ticker + ":" + a.kind; }), ["SHOP:BUY", "META:DIP", "BTC-USD:SELL"]), alertsIn(Co));
+
+  // ---- Dip (2026-12-26 · docs/superpowers/specs/2026-12-26-model7c-dip-design.md). The user: "ขายออก 100% ของไม้ Dip
+  // เมื่อเคย armed แล้วและราคากลับมา <= SMA 200" — the scan has to know which part of a holding is its dip tranche. The
+  // tranches come from the fills in Decision Journal (SystemTradingLedger.dipsOf); whoever read the journal last keeps
+  // them here (localStorage sdtDips_v1, like the skips) for every page's scan.
+  console.log("== Dip: the tranches kept for every page's scan ==");
+  var NOWD = Date.parse(SAT_ISO), EMPTYD = { open: {}, exits: {}, soldOut: {} };
+  var Ed = env();
+  t("KEYS.dips = sdtDips_v1", Ed.S.KEYS.dips === "sdtDips_v1");
+  t("readDips: nothing kept → no tranche, no exit", same(Ed.S.readDips(), EMPTYD), Ed.S.readDips());
+  var D1 = { open: { AMD: { shares: 100, since: "2026-11-02", costThb: 340000 } }, exits: { PLTR: "2026-10-01" }, soldOut: {} };
+  t("keepDips keeps them → true · the same again → false (nothing written twice)",
+    Ed.S.keepDips(D1) === true && Ed.S.keepDips(JSON.parse(JSON.stringify(D1))) === false && same(JSON.parse(Ed.store.sdtDips_v1), { v: 1, open: D1.open, exits: D1.exits, soldOut: {} }), Ed.store.sdtDips_v1);
+  t("readDips reads them back", same(Ed.S.readDips(), D1), Ed.S.readDips());
+  var Ej2 = env();
+  t("keepDips: not an object (null, [], \"x\", 5) → false, nothing written", [null, [], "x", 5].every(function (x) { return Ej2.S.keepDips(x) === false; }) && !("sdtDips_v1" in Ej2.store));
+  t("…none kept and none to keep → false, nothing written", Ej2.S.keepDips(EMPTYD) === false && !("sdtDips_v1" in Ej2.store));
+  Ej2.S.keepDips({ open: { amd: { shares: 5, since: "2026-11-02", costThb: 1 }, X1: { shares: 0, since: "2026-11-02" }, X2: { shares: "5", since: "2026-11-02" }, X3: { shares: 5, since: "02/11/2026" }, X4: null,
+    "7203.T": { shares: 5, since: "2026-11-02" }, X5: { shares: 5, since: "2026-11-02", costThb: "abc" }, X6: { shares: NaN, since: "2026-11-02" } }, exits: { PLTR: "2026-10-01", X7: "yesterday", X8: null } });
+  var rj2 = Ej2.S.readDips();
+  t("what is kept is cleaned: a ticker read as typed (amd → AMD) · shares a number above 0 · since a real date · a cost that is not a number → null · an exit that is not a date dropped",
+    same(Object.keys(rj2.open).sort(), ["AMD", "X5"]) && rj2.open.AMD.shares === 5 && rj2.open.AMD.costThb === 1 && rj2.open.X5.costThb === null && same(rj2.exits, { PLTR: "2026-10-01" }), rj2);
+  t("something unreadable kept → no tranche", same(env({ local: { sdtDips_v1: "{nope" } }).S.readDips(), EMPTYD) && same(env({ local: { sdtDips_v1: { v: 1, open: [1], exits: "x" } } }).S.readDips(), EMPTYD));
+  t("storage blocked → keepDips false, readDips empty — never a throw", env({ noStorage: true }).S.keepDips(D1) === false && same(env({ noStorage: true }).S.readDips(), EMPTYD));
+
+  var TRD = [{ id: "t1", source: "sdt", createdAt: "2026-11-02T10:00:00Z", date: "2026-11-02", symbol: "AMD", side: "buy", qty: 100, price: 100, thb: 340000, px: "signal",
+    signal: { date: "2026-11-02", close: 100, action: "DIP", thb: 340000, shares: 100 } }];
+  var El = env({ ledger: true });
+  t("keepDipsOf(journal trades) = keepDips(SystemTradingLedger.dipsOf(trades)) → AMD's tranche from 2 Nov",
+    El.S.keepDipsOf(TRD) === true && same(El.S.readDips().open.AMD, { shares: 100, since: "2026-11-02", costThb: 340000, held: 100 }), El.S.readDips());
+  t("…not a list → false, nothing changes · no ledger on the page → false", El.S.keepDipsOf(null) === false && El.S.readDips().open.AMD.shares === 100 && env().S.keepDipsOf(TRD) === false);
+  var Er3 = env({ ledger: true, journal: { entries: [], trades: TRD } });
+  await Er3.S.refreshSkips();
+  t("refreshSkips (/signals reads the journal) keeps the dip tranches too", !!Er3.S.readDips().open.AMD, Er3.store.sdtDips_v1);
+  var Er4 = env({ ledger: true, journal: 503, local: { sdtDips_v1: { v: 1, open: D1.open, exits: D1.exits } } });
+  await Er4.S.refreshSkips();
+  t("…a read that fails keeps the tranches as they were", same(Er4.S.readDips(), D1), Er4.S.readDips());
+
+  // dipsInput → the engine's { dips: { TICKER: { weight, since } }, dipExits } · weight in % of the portfolio, measured in money
+  var SERD = { AMD: [{ date: "2026-12-10", close: 90 }, { date: FRI, close: 100 }] };
+  var HD = { holdings: ["AMD"], weights: { AMD: 6 } };
+  var KD = { open: { AMD: { shares: 100, since: "2026-11-02", costThb: 300000 } }, exits: { PLTR: "2026-10-01" } };
+  function dipW(o) { var r = Ed.S.dipsInput(o); return r.dips.AMD ? r.dips.AMD.weight : null; }
+  var di = Ed.S.dipsInput({ held: HD, kept: KD, series: SERD, now: NOWD, fx: 34, base: 1e7 });
+  t("dipsInput: weight = dip shares × the latest close × USD/THB ÷ the base × 100 (100 × 100 × 34 ÷ 10,000,000 = 3.4%) · since as kept · the exits passed on",
+    Math.abs(di.dips.AMD.weight - 3.4) < 1e-9 && di.dips.AMD.since === "2026-11-02" && same(di.dipExits, { PLTR: "2026-10-01" }), di);
+  t("…never more than the stock weighs (AMD at 2% → 2)", dipW({ held: { holdings: ["AMD"], weights: { AMD: 2 } }, kept: KD, series: SERD, now: NOWD, fx: 34, base: 1e7 }) === 2);
+  t("…no rate (null, undefined, 0, −1, NaN, \"34\") → the dip's baht cost ÷ the base (300,000 ÷ 10,000,000 = 3%)",
+    [null, undefined, 0, -1, NaN, "34"].every(function (fx) { var w = dipW({ held: HD, kept: KD, series: SERD, now: NOWD, fx: fx, base: 1e7 }); return w != null && Math.abs(w - 3) < 1e-9; }));
+  t("…no close for it → the cost too", Math.abs(dipW({ held: HD, kept: KD, series: {}, now: NOWD, fx: 34, base: 1e7 }) - 3) < 1e-9);
+  t("…a bar not closed at `now` is not the close (Friday 15:00 UTC: Thursday's 90 → 3.06%)", Math.abs(dipW({ held: HD, kept: KD, series: SERD, now: Date.parse(FRI + "T15:00:00Z"), fx: 34, base: 1e7 }) - 3.06) < 1e-9);
+  t("…no base to measure against (null, 0, −5, \"\", NaN) → the whole holding is its dip (AMD's 6%)",
+    [null, 0, -5, "", NaN].every(function (b) { return dipW({ held: HD, kept: KD, series: SERD, now: NOWD, fx: 34, base: b }) === 6; }));
+  t("…and no weight known for the stock either → 100 (the engine holds a tranche to what the stock weighs)", dipW({ held: { holdings: ["AMD"], weights: {} }, kept: KD, series: SERD, now: NOWD, fx: 34, base: null }) === 100);
+  t("…no cost and no rate → the whole holding (never a weight of 0)", dipW({ held: HD, kept: { open: { AMD: { shares: 100, since: "2026-11-02", costThb: null } }, exits: {} }, series: SERD, now: NOWD, fx: null, base: 1e7 }) === 6);
+  var dn = Ed.S.dipsInput({ held: { holdings: ["META"], weights: { META: 10 } }, kept: KD, series: SERD, now: NOWD, fx: 34, base: 1e7 });
+  t("…a tranche on a stock not held is not passed (the engine counts one only on a stock held) · the exits still are", same(dn.dips, {}) && same(dn.dipExits, { PLTR: "2026-10-01" }), dn);
+  Ed.S.keepDips(KD);
+  t("…kept left out → what this browser kept (readDips)", Math.abs(dipW({ held: HD, series: SERD, now: NOWD, fx: 34, base: 1e7 }) - 3.4) < 1e-9);
+  t("…nothing held / nothing given → empty, never a throw", same(Ed.S.dipsInput({ held: null, kept: null }), { dips: {}, dipExits: KD.exits, soldOut: {} }) && same(env().S.dipsInput(), { dips: {}, dipExits: {}, soldOut: {} }));
+  // final review (C1): a tranche that tells its stock's shares (held) is measured as its share of the holding, in shares —
+  // the same units as what the stock weighs, no price, no rate, no base: all of it = the stock's own weight exactly
+  var KH = function (held) { return { open: { AMD: { shares: 100, since: "2026-11-02", costThb: 300000, held: held } }, exits: {} }; };
+  t("C1: money first when it can measure (100 of 100 shares, the stock 6%, the money 3.4% → 3.4: the rest of the 6% is a main part bought outside these fills — the engine's slack takes the noise)",
+    Math.abs(dipW({ held: HD, kept: KH(100), series: SERD, now: NOWD, fx: 34, base: 1e7 }) - 3.4) < 1e-9);
+  t("C1: no rate or no close → its share of the shares held, before the cost: all (100 of 100) → the stock's own weight (6) · a third (100 of 300) → 2 · no base either → the same",
+    dipW({ held: HD, kept: KH(100), series: SERD, now: NOWD, fx: null, base: 1e7 }) === 6 && dipW({ held: HD, kept: KH(100), series: {}, now: NOWD, fx: 34, base: 1e7 }) === 6 &&
+    Math.abs(dipW({ held: HD, kept: KH(300), series: SERD, now: NOWD, fx: null, base: 1e7 }) - 2) < 1e-9 && dipW({ held: HD, kept: KH(100), series: {}, now: NOWD, fx: null, base: null }) === 6);
+  t("C1: no weight known (none typed): all the shares → 100 even when money can measure (the engine only assumes a weight for it) · a part → the money measure (3.4) · a part, no rate → the cost (3)",
+    dipW({ held: { holdings: ["AMD"], weights: {} }, kept: KH(100), series: SERD, now: NOWD, fx: 34, base: 1e7 }) === 100 &&
+    Math.abs(dipW({ held: { holdings: ["AMD"], weights: {} }, kept: KH(300), series: SERD, now: NOWD, fx: 34, base: 1e7 }) - 3.4) < 1e-9 &&
+    Math.abs(dipW({ held: { holdings: ["AMD"], weights: {} }, kept: KH(300), series: SERD, now: NOWD, fx: null, base: 1e7 }) - 3) < 1e-9);
+  var Eh = env();
+  Eh.S.keepDips({ open: { AMD: { shares: 5, since: "2026-11-02", held: 8 }, B1: { shares: 5, since: "2026-11-02", held: 0 }, B2: { shares: 5, since: "2026-11-02", held: "8" }, B3: { shares: 5, since: "2026-11-02", held: NaN } },
+    exits: {}, soldOut: { amd: "2026-12-01", X9: "no", X8: 5 } });
+  var rh = Eh.S.readDips();
+  t("C1 / I2: kept held = a number above 0, else left out (the money measure) · soldOut cleaned like the exits (a ticker as typed, a real date)",
+    rh.open.AMD.held === 8 && !("held" in rh.open.B1) && !("held" in rh.open.B2) && !("held" in rh.open.B3) && same(rh.soldOut, { AMD: "2026-12-01" }), rh);
+  t("I2: dipsInput passes soldOut on (for every stock, held or not)", same(Ed.S.dipsInput({ held: HD, kept: { open: {}, exits: {}, soldOut: { META: "2026-12-01" } } }).soldOut, { META: "2026-12-01" }));
+
+  // final review (I2): the scan every page runs is told when each holding was sold off — META not held, under the −35% line on
+  // Friday: sold off on Friday → its dip day 1 as before · sold off after Friday's close → no dip yet (the run starts at the sale)
+  var Eso = env({ local: { sdtConfig_v2: { source: "manual", holdings: [], tickers: ["SHOP", "META"] }, sdtDips_v1: { v: 1, open: {}, exits: {}, soldOut: { META: FRI } } } });
+  await Eso.S.backgroundScan();
+  var Eso2 = env({ local: { sdtConfig_v2: { source: "manual", holdings: [], tickers: ["SHOP", "META"] }, sdtDips_v1: { v: 1, open: {}, exits: {}, soldOut: { META: SAT_ISO.slice(0, 10) } } } });
+  await Eso2.S.backgroundScan();
+  t("I2: backgroundScan passes soldOut to the scan: sold off Friday → META:DIP · sold off Saturday (after the newest close) → no META alert",
+    same(alertsIn(Eso).items.map(function (a) { return a.ticker + ":" + a.kind; }), ["SHOP:BUY", "META:DIP"]) && same(alertsIn(Eso2).items.map(function (a) { return a.ticker + ":" + a.kind; }), ["SHOP:BUY"]),
+    [alertsIn(Eso).items, alertsIn(Eso2).items]);
+
+  // the scan every page runs (backgroundScan · holdings-revalued) is told of them: META held in AI Portfolio Manager, under
+  // SMA 200 on Thursday and Friday (DROP2) — the main rule says SELL day 2
+  var DIPSM = function (since) { return { v: 1, open: { META: { shares: 1e9, since: since, costThb: 1e12 } }, exits: {} }; };
+  function metaAlerts(e) { return alertsIn(e).items.filter(function (a) { return a.ticker === "META"; }).map(function (a) { return a.kind + ":" + a.bars; }); }
+  var Eb0 = env({ pm: { holdings: PM_ROWS, portfolio: PM_DOC } });
+  await Eb0.S.backgroundScan();
+  t("no tranche kept → META SELL day 2 (as before)", same(metaAlerts(Eb0), ["SELL:2"]), metaAlerts(Eb0));
+  var Eb1 = env({ pm: { holdings: PM_ROWS, portfolio: PM_DOC }, local: { sdtDips_v1: DIPSM("2026-12-01") } });
+  await Eb1.S.backgroundScan();
+  t("META's whole holding a dip bought 1 Dec, above SMA 200 since (armed), back under it Thursday → DIPSELL day 2 · no SELL", same(metaAlerts(Eb1), ["DIPSELL:2"]), metaAlerts(Eb1));
+  var Eb2 = env({ pm: { holdings: PM_ROWS, portfolio: PM_DOC }, local: { sdtDips_v1: DIPSM("2026-12-10") } });
+  await Eb2.S.backgroundScan();
+  t("…a dip bought Thursday (never above SMA 200 since: not armed) → no alert for META at all (the main rule never sells a dip)", same(metaAlerts(Eb2), []), metaAlerts(Eb2));
+  var pmD = { holdings: PM_ROWS, portfolio: PM_DOC };
+  var Eb3 = env({ pm: function () { return pmD; }, local: { sdtDips_v1: DIPSM("2026-12-10") } });
+  await Eb3.S.backgroundScan();
+  await Promise.all(Eb3.fire("holdings-revalued"));
+  t("…holdings-revalued (worked out again) is told of them too", same(metaAlerts(Eb3), []), metaAlerts(Eb3));
+
+  console.log("== Dip: its alerts and skips ==");
+  var ADP = [{ ticker: "DDOG", kind: "DIP", grade: "B", since: FRI, last: FRI, bars: 1, expiresAt: Date.parse("2026-12-17T00:00:00Z"), unconfirmed: false },
+    { ticker: "AMD", kind: "DIPSELL", grade: "B", since: "2026-12-10", last: FRI, bars: 2, expiresAt: Date.parse("2026-12-16T00:00:00Z"), unconfirmed: true }];
+  var Ea3 = env();
+  t("a dip's alerts (DIP · DIPSELL) are kept and read like the others", Ea3.S.writeAlerts(ADP, 5) === true && same(Ea3.S.readAlerts(NOWD).map(function (a) { return a.ticker + ":" + a.kind + ":" + a.unconfirmed; }), ["DDOG:DIP:false", "AMD:DIPSELL:true"]), alertsIn(Ea3));
+  t("…a skip covers a dip's alert the same way (the stock, the kind, the run) · a skip of its BUY does not",
+    Ea3.S.isSkipped(ADP[0], [{ id: "s1", ticker: "DDOG", kind: "DIP", since: FRI }]) === true && Ea3.S.isSkipped(ADP[0], [{ id: "s1", ticker: "DDOG", kind: "BUY", since: FRI }]) === false);
+  t("…a journal entry skipping a DIP is read as a skip", Ea3.S.skipsOf([{ id: "e1", source: "sdt", symbol: "DDOG", signal: { kind: "DIP", since: FRI } }]).length === 1 && Ea3.S.skipsOf([{ id: "e2", source: "sdt", symbol: "AMD", signal: { kind: "DIPSELL", since: FRI } }])[0].kind === "DIPSELL");
 
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);

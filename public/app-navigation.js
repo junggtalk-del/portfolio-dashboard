@@ -599,16 +599,16 @@
   //    next visit, whose alerts come back here through "sdt-alerts-changed".
   const SDT_PATH = "/system-daily-trading";
   const SDT_ALERTS_KEY = "sdtAlerts_v1";
-  const SDT_ALERT_KINDS = ["SELL", "REDUCE", "BUY", "TOPUP"];
+  const SDT_ALERT_KINDS = ["SELL", "REDUCE", "BUY", "TOPUP", "DIP", "DIPSELL"];   // DIP · DIPSELL: the Dip rule (2026-12-26)
   //  · 2026-12-18 · BTC + ETH: system-trading-crypto.js rides along — the background scan fetches the two coins too, and
   //    their alerts (cal "7d": calendar days, no grade) are counted here like a stock's.
   const SDT_SCRIPTS = [
     ["AITechnicalIndicators", "/technical-indicators.js?v=20260617-action-priority"],
-    ["SystemTrading", "/system-trading-engine.js?v=20261224-r14-sdt-7"],
-    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20261224-r14-sdt-7"],
+    ["SystemTrading", "/system-trading-engine.js?v=20261226-r15-sdt-8"],
+    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20261226-r15-sdt-8"],
     ["ForeignSleeve", "/foreign-sleeve.js?v=20261109-fs-4"],
-    ["SystemTradingPM", "/system-trading-pm.js?v=20261224-r14-sdt-7"],
-    ["SystemTradingStore", "/system-trading-store.js?v=20261224-r14-sdt-7"]
+    ["SystemTradingPM", "/system-trading-pm.js?v=20261226-r15-sdt-8"],
+    ["SystemTradingStore", "/system-trading-store.js?v=20261226-r15-sdt-8"]
   ];
   //  · 2026-12-18 · บันทึกว่าไม่ทำ: a signal the user chose not to act on (sdtSkips_v1 — the same stock · kind · run as
   //    the alert) is not counted. The alert itself is kept as found. The same run = the same first day, or a first day no

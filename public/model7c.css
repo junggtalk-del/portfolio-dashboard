@@ -32,6 +32,8 @@ html, body { margin: 0; min-height: 100%; }
 .m7-chip { display: inline-flex; align-items: center; min-height: 30px; padding: 0 12px; border-radius: 9px; font-size: 16px; font-weight: 900;
   background: var(--m7-k); color: #0b1020; white-space: nowrap; }
 .m7-k-topup .m7-chip { background: #60a5fa; color: #04162e; box-shadow: inset 0 0 0 2px #34d399; }
+/* ซื้อ Dip / ขาย Dip (2026-12-26): the group's colour with a dashed line inside — a dip trade, not the main one */
+.m7-k-dip .m7-chip, .m7-k-dipsell .m7-chip { outline: 2px dashed rgba(11, 16, 32, 0.7); outline-offset: -5px; }
 .m7-tk { min-width: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .m7-what { margin: 8px 0 0; font-size: 16.5px; font-weight: 700; line-height: 1.4; }
 .m7-meta { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: #c3c8d8; font-variant-numeric: tabular-nums; }

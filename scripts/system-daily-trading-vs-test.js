@@ -158,7 +158,7 @@ function step(fn) { steps.push(fn); }
 step(function () {
   console.log("== the module ==");
   var H = card();
-  t("public/system-daily-trading-vs.js loads → window.SystemDailyTradingVs sdtv-2 (2026-12-24: + QQQM bought and held)", !!H.V && H.V.VERSION === "sdtv-2");
+  t("public/system-daily-trading-vs.js loads → window.SystemDailyTradingVs sdtv-3 (2026-12-26: + the Dip rule)", !!H.V && H.V.VERSION === "sdtv-3");
   if (!H.V) return Promise.reject(new Error("module missing"));
   t("DOC_URL /api/portfolio?doc=sdtport · PENDING_KEY sdtPortPending_v1 · RATES_KEY sdtPortRates_v1",
     H.V.DOC_URL === "/api/portfolio?doc=sdtport" && H.V.PENDING_KEY === "sdtPortPending_v1" && H.V.RATES_KEY === "sdtPortRates_v1");
@@ -462,6 +462,27 @@ function runTo17() {
 }
 // the rates as kept: 17 + 18 Dec, fetched at `at`
 function keptRates(at) { return { sdtPortRates_v1: { from: "2026-12-07", rates: { "2026-12-17": 35, "2026-12-18": 35 }, fetchedAt: Date.parse(at) } }; }
+step(function () {
+  // 2026-12-26 · the Dip rule in the system's book (sdtp-3): its trades and orders name the dip in the page's words · a SELL
+  //   that leaves an unarmed tranche says how many shares it keeps
+  console.log("== Dip in the system's book ==");
+  var V = card().V, m = benchModel({ ticker: "QQQM", pct: 3.5, date: "2026-12-18" });
+  m.run.trades = [{ date: "2026-12-18", ticker: "CCC", side: "buy", shares: 2.5, price: 10, thb: 875, cost: 2.63, why: "DIP" },
+    { date: "2026-12-18", ticker: "BBB", side: "sell", shares: 3, price: 10, thb: 1050, cost: 3.15, why: "DIPSELL" }];
+  m.run.orders = [{ ticker: "AAA", side: "sell", shares: 20, why: "SELL", keep: 10 }, { ticker: "CCC", side: "buy", shares: 2.5, why: "DIP" }];
+  var x = text(V.cardHtml(m)), xl = text(V.cardHtml(Object.assign({}, m, { locked: true })));
+  t("the book names its dip trades: ซื้อ Dip (CCC) · ขาย Dip (BBB) — not the bare DIP / DIPSELL", /ซื้อ Dip/.test(x) && /ขาย Dip/.test(x) && !/\bDIPSELL\b/.test(x) && !/\(DIP\)/.test(x), x.slice(0, 900));
+  t("the orders line: ขาย AAA 20 หุ้น (SELL) · เก็บไม้ Dip 10 หุ้น · ซื้อ CCC 2.5 หุ้น (ซื้อ Dip)",
+    /ขาย AAA 20 หุ้น \(SELL\) · เก็บไม้ Dip 10 หุ้น/.test(x) && /ซื้อ CCC 2\.5 หุ้น \(ซื้อ Dip\)/.test(x), (/ระบบจะทำวันทำการถัดไป:[^\n]*/.exec(x) || [""])[0].slice(0, 300));
+  t("…locked: the shares kept are XXX like every share count", /เก็บไม้ Dip XXX หุ้น/.test(xl) && !/เก็บไม้ Dip 10/.test(xl));
+  // the model passes keep through from the book (the card opened on a run whose last day ordered a SELL that keeps a tranche)
+  var run = runTo17(), last = run.book[run.book.length - 1];
+  last.system.orders = [{ ticker: "AAA", side: "sell", shares: 5, why: "SELL", keep: 5 }];
+  var H = card({ server: { v: 1, run: run, past: [] }, local: keptRates("2026-12-17T23:00:00.000Z"), ctx: { pm: { state: "ok", sleeve: FS } } });
+  return H.api.open().then(settle).then(function () {
+    t("…read from the book: the orders line says เก็บไม้ Dip 5 หุ้น", /ขาย AAA 5 หุ้น \(SELL\) · เก็บไม้ Dip 5 หุ้น/.test(text(H.html())), text(H.html()).slice(0, 600));
+  });
+});
 step(function () {
   console.log("== final review I4: a rate already kept is final ==");
   // fetched 18 Dec 15:30 UTC — after the ECB published 18 Dec's rate, before the 16:00 UTC rule — and Frankfurter down now

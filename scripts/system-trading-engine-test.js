@@ -45,7 +45,7 @@ function bars(closes, last) {
   return closes.map(function (c, i) { return { date: new Date(end - (closes.length - 1 - i) * 864e5).toISOString().slice(0, 10), close: c }; });
 }
 function up(step) { return bars(chain(100, [[288, step == null ? 1 : step]])); }                    // EMA bull · above SMA 200 · ROC 63 > 0
-var DOWN = function () { return bars(chain(500, [[288, -1]])); };                                     // EMA bear · below SMA 200
+var DOWN = function () { return bars(chain(500, [[288, -0.5]])); };                                   // EMA bear · below SMA 200 · −26% from its high (2026-12-26: no dip)
 var EMA_BEAR_ABOVE = function () { return bars(chain(100, [[258, 1], [30, -2]])); };                  // EMA 12 < EMA 26 · still above SMA 200
 var EMA_BULL_BELOW = function () { return bars(chain(500, [[258, -1], [30, 2]])); };                  // EMA 12 > EMA 26 · below SMA 200
 var BULL_ROC_NEG = function () { return bars(chain(100, [[225, 1], [30, -2], [33, 0.6]])); };         // EMA bull · above SMA 200 · ROC 63 < 0
@@ -661,11 +661,11 @@ function wbars(closes, last) {
 var FRI = "2026-12-11";   // a Friday
 function z(iso) { return Date.parse(iso + "T00:00:00Z"); }
 var RA = ST.scan({ series: world(function (tk) {
-  return tk === "META" ? wbars(chain(100, [[286, 1], [2, -110]]), FRI) : tk === "SHOP" ? wbars(chain(500, [[286, -1], [1, 150]]), FRI) : tk === "LLY" ? wbars(chain(100, [[288, 1]]), FRI) : wbars(chain(500, [[288, -1]]), FRI);
+  return tk === "META" ? wbars(chain(100, [[286, 1], [2, -110]]), FRI) : tk === "SHOP" ? wbars(chain(500, [[286, -1], [1, 150]]), FRI) : tk === "LLY" ? wbars(chain(100, [[288, 1]]), FRI) : wbars(chain(500, [[288, -0.5]]), FRI);
 }), holdings: ["META", "LLY"], weights: { META: 10, LLY: 8 }, capital: 10000, now: NOW });
 var AL = ST.alertsOf(RA);
 function al(list, tk) { return list.filter(function (a) { return a.ticker === tk; })[0]; }
-t("ALERT_DAYS is 3 · the version says sdt-7", ST.ALERT_DAYS === 3 && ST.VERSION === "sdt-7");
+t("ALERT_DAYS is 3 · the version says sdt-8 (2026-12-26: Dip)", ST.ALERT_DAYS === 3 && ST.VERSION === "sdt-8");
 t("a SELL whose run is 2 bars (Thu + Fri) is an alert: kind SELL · since Thu 10 Dec · last Fri 11 Dec · day 2 of 3",
   !!al(AL, "META") && al(AL, "META").kind === "SELL" && al(AL, "META").since === "2026-12-10" && al(AL, "META").last === FRI && al(AL, "META").bars === 2 && al(AL, "META").grade === "A", AL);
 t("…its third trading day is Monday 14 Dec → it lasts until Tuesday's close is final (Wed 16 Dec 00:00 UTC)", al(AL, "META").expiresAt === z("2026-12-16"), al(AL, "META") && new Date(al(AL, "META").expiresAt).toISOString());
@@ -691,6 +691,168 @@ t("…once Monday's close is final (Tue 00:00 UTC) → day 2 · once Tuesday's i
 t("…when Wednesday's close is final it is over → null", ST.alertDayOf(FA, z("2026-12-17")) === null && ST.alertDayOf(FA, z("2026-12-17") - 1) === 3);
 t("an alert that started on its second bar is day 2 at once", ST.alertDayOf(alertsFor([rw({ action: "SELL", runBars: 2 })])[0], Date.parse("2026-12-12T05:00:00Z")) === 2);
 t("not an alert → null, never a throw", ST.alertDayOf(null, Date.now()) === null && ST.alertDayOf({}, Date.now()) === null);
+
+// ---------------------------------------------------------------- 2026-12-26: Dip (docs/superpowers/specs/2026-12-26-model7c-dip-design.md)
+// The user: grades A and B only (never C) · close ≥ 35% under the 1-year high · no dip open in that stock · 4% of NAV a dip ·
+// armed once a close is above SMA 200 · all of the dip out when armed and the close is back at or under SMA 200 · answers:
+// the dip counts INSIDE the grade target · a new dip only after a close back above the −35% line (reset) · dips take the
+// cash last · 1-year high = the highest close of the last 252 bars (my call: closes only, like every other input).
+console.log("== Dip (2026-12-26) ==");
+function D1(grade, cap) { return [{ ticker: "XXX", grade: grade || "A", cap: cap || 15, min: 10, max: 15 }]; }
+function rx(res) { return res.rows.filter(function (r) { return r.ticker === "XXX"; })[0]; }
+// an independent count of the 1-year high, the draw and the closes above SMA 200
+function drawRef(series) {
+  var cl = ST.cleanSeries(series, NOW), c = cl.map(function (p) { return p[1]; }), n = c.length;
+  if (n < 252) return { high: null, draw: null, cl: cl, c: c };
+  var hi = 0; for (var i = n - 252; i < n; i++) hi = Math.max(hi, c[i]);
+  return { high: hi, draw: (c[n - 1] / hi - 1) * 100, cl: cl, c: c };
+}
+function lastAboveRef(series) { var r = drawRef(series), s = TI.calculateSMA(r.c, 200); for (var i = r.c.length - 1; i >= 0; i--) if (typeof s[i] === "number" && isFinite(s[i]) && r.c[i] > s[i]) return i; return -1; }
+var DEEP1 = function () { return bars(chain(100, [[200, 1], [66, -1.6]])); };      // peak 300 → 194.4: −35.2% on the last close only (a 1-bar run)
+var DEEP = function () { return bars(chain(100, [[200, 1], [88, -1.6]])); };       // → 159.2: −46.9%, a 23-bar run, under SMA 200
+var DEEPER = function () { return bars(chain(100, [[200, 1], [88, -2]])); };       // → 124: −58.7%
+var SPIKE = function () { var c = []; for (var i = 0; i < 200; i++) c.push(100); c.push(300); for (var k = 1; k <= 85; k++) c.push(150 + 0.1 * k); return bars(c); };  // above SMA 200, meets all three, −47% from the spike
+var ARMED = function () { return bars(chain(100, [[250, 0.2], [10, -6], [10, 8], [3, -22]])); };   // down, back above SMA 200, under it again
+var UNARMED = function () { return bars(chain(100, [[250, 0.2], [30, -3]])); };                    // down and under SMA 200 since
+t("the rule's numbers: 35% · 4% of NAV · grades A and B · 252 bars", ST.DIP && ST.DIP.DRAW === 35 && ST.DIP.SIZE === 4 && JSON.stringify(ST.DIP.GRADES) === '["A","B"]' && ST.DIP.HIGH_BARS === 252, ST.DIP);
+var DR = drawRef(DEEP()), R0 = rx(ST.scan({ series: { XXX: DEEP() }, holdings: [], capital: 10000, now: NOW, watchlist: D1("A") }));
+t("high252 = the highest close of the last 252 bars · drawPct = close ÷ high − 1 (the independent count agrees)", R0.high252 === DR.high && Math.abs(R0.drawPct - DR.draw) < 1e-9 && DR.draw < -35, [R0.high252, R0.drawPct, DR]);
+var RSH = rx(ST.scan({ series: { XXX: SHORT_DOWN() }, holdings: [], capital: 10000, now: NOW, watchlist: D1("A") }));
+t("fewer than 252 bars: no high, no draw, no dip — never 0", RSH.high252 === null && RSH.drawPct === null && RSH.dip === null, RSH);
+t("Grade A, not held, −47%: a DIP of 4% (฿400 of ฿10,000) · the row stays WATCH for the main rule · the target is the dip",
+  R0.dip && R0.dip.open === false && R0.dip.action === "DIP" && R0.dip.deltaWeight === 4 && R0.dip.deltaAllocation === 400 && R0.action === "WATCH" && R0.weight === 4 && R0.deltaWeight === 4 && R0.allocation === 400, R0);
+var RB = rx(ST.scan({ series: { XXX: DEEP() }, holdings: [], capital: 10000, now: NOW, watchlist: D1("B", 8) }));
+var RC = ST.scan({ series: { XXX: DEEP() }, holdings: [], capital: 10000, now: NOW, watchlist: D1("C", 5) });
+t("Grade B too · Grade C never (no dip, nothing bought, all cash)", RB.dip && RB.dip.action === "DIP" && RB.dip.deltaWeight === 4 && rx(RC).dip === null && rx(RC).weight === 0 && RC.totals.cashPct === 100, [RB.dip, rx(RC).dip]);
+var T0 = ST.scan({ series: { XXX: DEEP() }, holdings: [], capital: 10000, now: NOW, watchlist: D1("A") });
+t("totals count the dip: invested 4% · cash 96% · counts.DIP 1 · counts.DIPSELL 0", T0.totals.investedPct === 4 && T0.totals.cashPct === 96 && T0.totals.counts.DIP === 1 && T0.totals.counts.DIPSELL === 0, T0.totals);
+t("the dip's run: the closes at or under the −35% line, ending at the latest — 23 bars here, 1 bar on DEEP1", R0.dip.runBars === 23 && R0.dip.since === DEEP()[265].date && rx(ST.scan({ series: { XXX: DEEP1() }, holdings: [], capital: 10000, now: NOW, watchlist: D1("A") })).dip.runBars === 1, R0.dip);
+// an open dip: held through its dip part, under SMA 200, never above it since the buy
+var UA = UNARMED(), UAs = UA[UA.length - 10].date;
+var RU = rx(ST.scan({ series: { XXX: UA }, holdings: ["XXX"], weights: { XXX: 4 }, dips: { XXX: { weight: 4, since: UAs } }, capital: 10000, now: NOW, watchlist: D1("A") }));
+t("(fixture) UNARMED: no close above SMA 200 after the buy date · the stock is deep under its high", lastAboveRef(UA) < UA.length - 10 && drawRef(UA).draw < -35, [lastAboveRef(UA), drawRef(UA).draw]);
+t("an open dip not armed, under SMA 200: no SELL (the holding is the dip) · HOLD note dip · kept at 4% · no second dip", RU.action === "HOLD" && has(RU, "dip") && RU.weight === 4 && RU.deltaWeight === 0 && RU.dip.open === true && RU.dip.armed === false && RU.dip.action === "HOLD" && RU.dip.weight === 4 && RU.dip.boughtOn === UAs, RU);
+t("…and no alert", ST.alertsOf(ST.scan({ series: { XXX: UA }, holdings: ["XXX"], weights: { XXX: 4 }, dips: { XXX: { weight: 4, since: UAs } }, capital: 10000, now: NOW, watchlist: D1("A") })).length === 0);
+var AR = ARMED(), ARs = AR[255].date, la = lastAboveRef(AR);
+var RS = ST.scan({ series: { XXX: AR }, holdings: ["XXX"], weights: { XXX: 4 }, dips: { XXX: { weight: 4, since: ARs } }, capital: 10000, now: NOW, watchlist: D1("A") }), RSr = rx(RS);
+t("(fixture) ARMED: a close above SMA 200 after the buy date, the last ones at or under it again (1–3 of them)", la > 255 && la < AR.length - 1 && AR.length - 1 - la <= 3, [la, AR.length]);
+t("armed and back at or under SMA 200: DIPSELL — all of the dip (−4%), the run since the first close under it", RSr.dip.action === "DIPSELL" && RSr.dip.armed === true && RSr.dip.deltaWeight === -4 && RSr.dip.deltaAllocation === -400 && RSr.dip.since === AR[la + 1].date && RSr.dip.runBars === AR.length - 1 - la && RSr.weight === 0 && RSr.action === "HOLD" && has(RSr, "dip") && RS.totals.counts.DIPSELL === 1, RSr);
+var ALD = ST.alertsOf(RS);
+t("…an alert of kind DIPSELL, its days counted like the others", ALD.length === 1 && ALD[0].kind === "DIPSELL" && ALD[0].ticker === "XXX" && ALD[0].bars === RSr.dip.runBars && ALD[0].since === RSr.dip.since && ALD[0].grade === "A" && typeof ALD[0].expiresAt === "number", ALD);
+var RS2 = rx(ST.scan({ series: { XXX: AR }, holdings: ["XXX"], weights: { XXX: 4 }, dips: { XXX: { weight: 4, since: AR[la].date } }, capital: 10000, now: NOW, watchlist: D1("A") }));
+t("armed counts only a close AFTER the buy date: bought on that last close above → not armed, kept", RS2.dip.armed === false && RS2.dip.action === "HOLD" && RS2.weight === 4, RS2.dip);
+// a holding of a main part and a dip part (w = 12 · dip 4 · Grade A)
+var MX = rx(ST.scan({ series: { XXX: UA }, holdings: ["XXX"], weights: { XXX: 12 }, dips: { XXX: { weight: 4, since: UAs } }, capital: 10000, now: NOW, watchlist: D1("A") }));
+t("main 8% + unarmed dip 4% under SMA 200: SELL the main part (−8%), the dip stays (target 4%)", MX.action === "SELL" && MX.weight === 4 && MX.deltaWeight === -8 && MX.dip.weight === 4 && MX.dip.action === "HOLD" && MX.dip.deltaWeight === 0, MX);
+var MXA = rx(ST.scan({ series: { XXX: AR }, holdings: ["XXX"], weights: { XXX: 12 }, dips: { XXX: { weight: 4, since: ARs } }, capital: 10000, now: NOW, watchlist: D1("A") }));
+t("…armed: SELL and DIPSELL the same day — everything out (−12%), the dip part −4%", MXA.action === "SELL" && MXA.weight === 0 && MXA.deltaWeight === -12 && MXA.dip.action === "DIPSELL" && MXA.dip.deltaWeight === -4, MXA);
+var MXAres = ST.scan({ series: { XXX: AR }, holdings: ["XXX"], weights: { XXX: 12 }, dips: { XXX: { weight: 4, since: ARs } }, capital: 10000, now: NOW, watchlist: D1("A") });
+var MXAal = ST.alertsOf(MXAres).filter(function (a) { return a.ticker === "XXX"; });
+t("…one trade, one signal: the main SELL sells the tranche with it — dipKindOf null · one alert (SELL) · counts.DIPSELL 0 · counts.SELL 1",
+  ST.dipKindOf(rx(MXAres)) === null && MXAal.length === 1 && MXAal[0].kind === "SELL" && MXAres.totals.counts.DIPSELL === 0 && MXAres.totals.counts.SELL === 1, [MXAal, MXAres.totals.counts]);
+function redu(w, dw, grade, cap) { return rx(ST.scan({ series: { XXX: EMA_BEAR_ABOVE() }, holdings: ["XXX"], weights: { XXX: w }, dips: { XXX: { weight: dw, since: EMA_BEAR_ABOVE()[200].date } }, capital: 10000, now: NOW, watchlist: D1(grade, cap) })); }
+var RD1 = redu(8, 4, "B", 8), RD2 = redu(15, 4, "A", 15), RD3 = redu(6, 4, "B", 8), RD4 = redu(4, 4, "B", 8);
+t("REDUCE with a dip: never below the dip part — B 8% with dip 4% → 4% (the whole main part out)", RD1.action === "REDUCE" && RD1.weight === 4 && RD1.deltaWeight === -4, RD1);
+t("…A 15% with dip 4% → 7.5% (half the target) · B 6% with dip 4% → 4% · B dip-only 4% → nothing more to sell (reduced)",
+  RD2.weight === 7.5 && RD3.weight === 4 && RD3.deltaWeight === -2 && RD4.weight === 4 && RD4.deltaWeight === 0 && has(RD4, "reduced"), [RD2.weight, RD3.weight, RD4]);
+// reset: a dip exit while the close stayed under the −35% line → none · a close back above it on or after the exit → a new dip
+var DP = DEEP(), runStart = 265;
+function withExit(d) { return rx(ST.scan({ series: { XXX: DP }, holdings: [], dipExits: { XXX: d }, capital: 10000, now: NOW, watchlist: D1("A") })); }
+t("reset: exited inside the current run (no close above −35% since) → no dip", withExit(DP[runStart + 5].date).dip === null, withExit(DP[runStart + 5].date).dip);
+t("…exited on the bar before the run, which closed above the line → a dip (on or after the exit counts)", withExit(DP[runStart - 1].date).dip && withExit(DP[runStart - 1].date).dip.action === "DIP");
+t("…exited long before → a dip · junk in dipExits is ignored (a dip)", withExit(DP[100].date).dip.action === "DIP" && withExit("12/12/2026").dip.action === "DIP" && rx(ST.scan({ series: { XXX: DP }, holdings: [], dipExits: { XXX: null }, capital: 10000, now: NOW, watchlist: D1("A") })).dip.action === "DIP");
+// size: inside the grade target, the cash left last
+var SP = SPIKE(), SPd = drawRef(SP);
+t("(fixture) SPIKE: −47% from the spike, above SMA 200, meets all three", SPd.draw < -35 && lastAboveRef(SP) === SP.length - 1, SPd.draw);
+var SZ1 = rx(ST.scan({ series: { XXX: SP }, holdings: ["XXX"], weights: { XXX: 13 }, capital: 10000, now: NOW, watchlist: D1("A") }));
+var SZ2 = rx(ST.scan({ series: { XXX: SP }, holdings: [], capital: 10000, now: NOW, watchlist: D1("A") }));
+t("the main part held (13%), −47% from the high: no DIP while it is held (the user, 2026-12-26: ยังไม่ซื้อ Dip จนกว่าส่วนหลักหมด)", SZ1.action === "HOLD" && SZ1.dip === null && SZ1.weight === 13, SZ1);
+var MH = rx(ST.scan({ series: { XXX: DEEP() }, holdings: ["XXX"], weights: { XXX: 12 }, capital: 10000, now: NOW, watchlist: D1("A") }));
+t("…a main part under SMA 200 at −47%: SELL it, no DIP the same day (the next close, once it is gone)", MH.action === "SELL" && MH.weight === 0 && MH.dip === null, MH);
+t("…not held: the main BUY takes the whole 15% → no room for a dip (WAIT · room)", SZ2.action === "BUY" && SZ2.weight === 15 && SZ2.dip.action === "WAIT" && SZ2.dip.reason === "room" && SZ2.dip.deltaWeight === 0, SZ2);
+function DW2(capA) { return [{ ticker: "AAA", grade: "A", cap: capA || 15, min: 10, max: 15 }, { ticker: "XXX", grade: "B", cap: 8, min: 7, max: 10 }]; }
+var RM = rx(ST.scan({ series: { XXX: DEEP() }, holdings: [], capital: 10000, now: NOW, watchlist: [{ ticker: "XXX", grade: "A", cap: 3, min: 2, max: 3 }] }));
+t("inside the target: a grade whose target is 3% gets a dip of 3% (partial)", RM.dip.action === "DIP" && RM.dip.deltaWeight === 3 && RM.dip.partial === true && RM.weight === 3, RM.dip);
+var CA1 = ST.scan({ series: { AAA: up(1), XXX: DEEP() }, holdings: [], outside: 83, capital: 10000, now: NOW, watchlist: DW2() });
+var CA2 = ST.scan({ series: { AAA: up(1), XXX: DEEP() }, holdings: [], outside: 85, capital: 10000, now: NOW, watchlist: DW2() });
+t("the cash last: 17% left → BUY AAA 15% first, the dip gets the 2% left", rx(CA1).dip.deltaWeight === 2 && CA1.rows.filter(function (r) { return r.ticker === "AAA"; })[0].weight === 15 && CA1.totals.cashPct === 0, rx(CA1).dip);
+t("…15% left → BUY takes it all, the dip waits (WAIT · cash) · no alert for a waiting dip", rx(CA2).dip.action === "WAIT" && rx(CA2).dip.reason === "cash" && rx(CA2).weight === 0 && ST.alertsOf(CA2).every(function (a) { return a.kind !== "DIP"; }), rx(CA2).dip);
+var DW3 = [{ ticker: "A40", grade: "A", cap: 15 }, { ticker: "B40", grade: "B", cap: 8 }, { ticker: "B50", grade: "B", cap: 8 }];
+function deepTo(drop) { return bars(chain(100, [[200, 1], [88, -drop]])); }
+var DQ = ST.scan({ series: { B40: deepTo(1.4), B50: deepTo(1.8), A40: deepTo(1.4) }, holdings: [], outside: 91, capital: 10000, now: NOW, watchlist: DW3 });
+function dq(tk) { return DQ.rows.filter(function (r) { return r.ticker === tk; })[0]; }
+t("several dips, cash short (9%): grade A first, then inside B the deepest first", dq("A40").dip.deltaWeight === 4 && dq("B50").dip.deltaWeight === 4 && dq("B40").dip.deltaWeight === 1 && dq("B40").dip.partial === true, [dq("A40").dip, dq("B50").dip, dq("B40").dip]);
+var DA = ST.alertsOf(ST.scan({ series: { XXX: DEEP1() }, holdings: [], capital: 10000, now: NOW, watchlist: D1("A") }));
+t("a DIP on its first bar is an alert: kind DIP · 1 bar · since its close", DA.length === 1 && DA[0].kind === "DIP" && DA[0].bars === 1 && DA[0].since === LAST && DA[0].unconfirmed === false, DA);
+t("…its 23rd bar is not (past 3 days)", ST.alertsOf(T0).length === 0);
+// what is not a dip input is ignored — never a 0, never a throw
+function junk(d) { return rx(ST.scan({ series: { XXX: UA }, holdings: ["XXX"], weights: { XXX: 4 }, dips: { XXX: d }, capital: 10000, now: NOW, watchlist: D1("A") })); }
+t("junk dips (weight \"abc\" / 0 / null / \" \" / 101 / no since / since not a date / the old fraction) → no dip tranche: the holding is the main part → SELL, and no DIP while it is held",
+  [{ weight: "abc", since: UAs }, { weight: 0, since: UAs }, { weight: null, since: UAs }, { weight: " ", since: UAs }, { weight: 101, since: UAs }, { weight: 4 }, { weight: 4, since: "" }, { weight: 4, since: "20/12/2026" }, { fraction: 1, since: UAs }, null, "x"].every(function (d) { var r = junk(d); return r.action === "SELL" && r.weight === 0 && r.dip === null; }),
+  junk({ weight: "abc", since: UAs }));
+t("a dip weight above what the stock weighs counts as all of it (4%)", junk({ weight: 7, since: UAs }).dip.weight === 4 && junk({ weight: 7, since: UAs }).action === "HOLD");
+t("a dip given for a stock not held is ignored (nothing held, nothing kept)", rx(ST.scan({ series: { XXX: UA }, holdings: [], dips: { XXX: { weight: 4, since: UAs } }, capital: 10000, now: NOW, watchlist: D1("A") })).dip.open === false);
+// final review (C1): the tranche and the stock's weight are measured apart (shares × close × rate against AI Portfolio
+// Manager's value) and the stock's share of the joint rounding can carry the odd basis point — a few basis points of
+// "main part" is the same holding measured two ways, never a SELL / REDUCE of it
+var WL2 = [{ ticker: "XXX", grade: "A", cap: 15, min: 10, max: 15 }, { ticker: "YYY", grade: "B", cap: 8, min: 7, max: 10 }];
+function c1(series, wx, wy, dw, since, wl) {
+  var res = ST.scan({ series: { XXX: series, YYY: up() }, holdings: ["XXX", "YYY"], weights: { XXX: wx, YYY: wy }, dips: { XXX: { weight: dw, since: since } }, capital: 10000, now: NOW, watchlist: wl || WL2 });
+  return { r: rx(res), alerts: ST.alertsOf(res).filter(function (a) { return a.ticker === "XXX"; }) };
+}
+var C1a = c1(UA, 4.0049, 10.0049, 4.0049, UAs);
+t("C1: the dip = the whole holding, the joint rounding hands this stock the odd basis point (4.01) → still all dip: HOLD note dip · nothing sold · no alert",
+  C1a.r.currentWeight === 4.01 && C1a.r.action === "HOLD" && has(C1a.r, "dip") && C1a.r.deltaWeight === 0 && C1a.alerts.length === 0, { r: [C1a.r.action, C1a.r.notes, C1a.r.currentWeight, C1a.r.deltaWeight], a: C1a.alerts });
+var C1b = c1(UA, 4, 10, 3.97, UAs), C1c = c1(UA, 4, 10, 3.62, UAs);
+t("C1: a dip measured 0.03 / 0.38 points under the stock's weight (under a tenth of it) → all dip: HOLD · nothing sold · no alert",
+  [C1b, C1c].every(function (x) { return x.r.action === "HOLD" && has(x.r, "dip") && x.r.deltaWeight === 0 && x.alerts.length === 0; }), [C1b.r.action, C1b.r.deltaWeight, C1c.r.action, C1c.r.deltaWeight]);
+var C1d = c1(UA, 4, 10, 3.5, UAs);
+t("C1: …a main part of 0.5 points on 4 (more than a tenth and more than 0.25) is a main part: SELL it, the dip stays (3.5)",
+  C1d.r.action === "SELL" && C1d.r.weight === 3.5 && C1d.r.deltaWeight === -0.5, [C1d.r.action, C1d.r.weight, C1d.r.deltaWeight]);
+// grade B: half its target (4) is under what it weighs, so REDUCE would sell down to the dip part
+var C1e = c1(EMA_BEAR_ABOVE(), 5.0049, 10.0049, 5.0049, EMA_BEAR_ABOVE()[200].date, [{ ticker: "XXX", grade: "B", cap: 8, min: 7, max: 10 }, { ticker: "YYY", grade: "A", cap: 15, min: 10, max: 15 }]);
+t("C1: the REDUCE zone (grade B), all dip with the odd basis point (5.01) → no REDUCE order (delta 0) · no alert",
+  C1e.r.currentWeight === 5.01 && C1e.r.action === "REDUCE" && C1e.r.deltaWeight === 0 && C1e.alerts.length === 0, [C1e.r.action, C1e.r.currentWeight, C1e.r.deltaWeight, C1e.alerts]);
+var C1f = redu(5, 4.97, "B", 8);
+t("C1: the REDUCE zone, a dip 0.03 under the stock (grade B, half its target 4 < 5) → nothing to sell (delta 0, reduced)", C1f.action === "REDUCE" && C1f.deltaWeight === 0 && has(C1f, "reduced"), [C1f.action, C1f.deltaWeight, C1f.notes]);
+
+// final review (I2): the main part sold while the close was already under the −35% line — the run of a DIP counts from the
+// day the holding was sold off (soldOut, from the fills), so the alert comes on days 1–3 like any signal
+var DPS = DEEP(), SO = DPS[DPS.length - 2].date;
+function i2(so) { var res = ST.scan({ series: { XXX: DPS }, holdings: [], soldOut: so === undefined ? undefined : { XXX: so }, capital: 10000, now: NOW, watchlist: D1("A") }); return { r: rx(res), alerts: ST.alertsOf(res) }; }
+var I2a = i2(SO), I2b = i2(DPS[100].date), I2c = i2("2026-12-15");
+t("I2: sold off 2 closes ago, under the line all along → DIP since the sale day, runBars 2 · alert DIP day 2",
+  I2a.r.dip && I2a.r.dip.action === "DIP" && I2a.r.dip.since === SO && I2a.r.dip.runBars === 2 && I2a.alerts.some(function (a) { return a.kind === "DIP" && a.bars === 2; }), [I2a.r.dip, I2a.alerts]);
+t("I2: …sold off before the run began → the run as before (23 bars, no alert) · sold after the newest close → no dip yet",
+  I2b.r.dip && I2b.r.dip.runBars === 23 && I2b.alerts.length === 0 && I2c.r.dip === null, [I2b.r.dip && I2b.r.dip.runBars, I2c.r.dip]);
+t("I2: junk soldOut (\"x\" · 5 · null · \"\") is ignored → the run as before (23 bars)",
+  ["x", 5, null, ""].every(function (v) { var x = i2(v); return x.r.dip && x.r.dip.runBars === 23; }));
+t("dipKindOf: DIP · DIPSELL · null for a waiting dip, a kept dip and no dip", ST.dipKindOf(R0) === "DIP" && ST.dipKindOf(RSr) === "DIPSELL" && ST.dipKindOf(rx(CA2)) === null && ST.dipKindOf(RU) === null && ST.dipKindOf(rx(RC)) === null);
+t("no working field leaks from a dip scan", [T0, RS, CA1, DQ].every(function (res) { return res.rows.every(function (r) { return Object.keys(r).every(function (k) { return k.charAt(0) !== "_"; }) && (!r.dip || Object.keys(r.dip).every(function (k) { return k.charAt(0) !== "_"; })); }); }));
+// nothing changes where there is no dip: the rows of sdt-7 (95af014) on worlds with no −35% drop, field for field
+(function () {
+  var old = null;
+  try {
+    var src = require("child_process").execSync("git show 95af014:public/system-trading-engine.js", { cwd: path.join(__dirname, ".."), encoding: "utf8" });
+    var sb = { AITechnicalIndicators: TI, module: { exports: {} } }; sb.window = undefined; sb.exports = sb.module.exports;
+    vm.runInNewContext(src, sb); old = sb.module.exports;
+  } catch (e) { old = null; }
+  t("(fixture) the sdt-7 engine loads from git 95af014", !!old && old.VERSION === "sdt-7");
+  if (!old) return;
+  var worlds = [
+    { series: world(function (tk) { return up(STEP[tk]); }), holdings: ["PLTR", "META"], weights: { PLTR: 12, META: 7 }, capital: 10000, now: NOW },
+    { series: world(function (tk, i) { return i % 3 === 0 ? EMA_BEAR_ABOVE() : i % 3 === 1 ? BULL_ROC_NEG() : up(1); }), holdings: ["PLTR", "AMZN", "HOOD"], capital: 50000, fx: 34, now: NOW },
+    { series: world(function (tk) { return tk === "META" ? undefined : up(1); }), holdings: ["META"], capital: 10000, now: NOW, outside: 20 }
+  ];
+  var same = worlds.every(function (w) {
+    var a = old.scan(w), b = ST.scan(w);
+    var strip = function (r) { var o = {}; Object.keys(r).forEach(function (k) { if (k !== "high252" && k !== "drawPct" && k !== "dip") o[k] = r[k]; }); return o; };
+    var ca = JSON.parse(JSON.stringify(a.totals)), cb = JSON.parse(JSON.stringify(b.totals));
+    delete cb.counts.DIP; delete cb.counts.DIPSELL;
+    return JSON.stringify(a.rows) === JSON.stringify(b.rows.map(strip)) && JSON.stringify(ca) === JSON.stringify(cb) && b.rows.every(function (r) { return r.dip === null; });
+  });
+  t("no dip anywhere → every row and total exactly as sdt-7 gave them (only high252 · drawPct · dip added)", same);
+})();
 
 console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);

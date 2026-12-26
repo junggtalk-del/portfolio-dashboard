@@ -32,8 +32,9 @@ console.log("== the module ==");
 // p7c-3 (2026-12-24): the comparison line is QQQM (the user: "QQQM ก็เหมือนกัน คือ ซื้อแล้วถือ") and the answer names it (track.bench)
 // p7c-4 (2026-12-24) added 2 · 3 · 4 · 5 · 10 year windows · p7c-5 (the same day, the user: "เอาผลตอบแทนย้อนหลังออกไปดีกว่า
 // เอาแค่ ตั้งแต่ 22/12") took every back-tested window away — the record is "since 22 Dec" only, measured on QQQM
-t("lib/public-7c-signals.js loads · VERSION p7c-5 · ALERT_DAYS 3 · BENCHMARK QQQM · no QQQ stand-in any more",
-  L.VERSION === "p7c-5" && L.ALERT_DAYS === 3 && L.BENCHMARK === "QQQM" && L.ALT_BENCHMARK === undefined);
+// p7c-6 (2026-12-26): + the Dip rule (grade A / B from the settings copy, worked out on the server — never sent)
+t("lib/public-7c-signals.js loads · VERSION p7c-6 · ALERT_DAYS 3 · BENCHMARK QQQM · no QQQ stand-in any more",
+  L.VERSION === "p7c-6" && L.ALERT_DAYS === 3 && L.BENCHMARK === "QQQM" && L.ALT_BENCHMARK === undefined);
 // the fetch starts at a fixed day — 800 days before 22 Dec 2026 — so the system's position on 22 Dec (where the record opens) is
 // worked out from the same closes every day; a start that slid with today would move it (and drop 22 Dec out of reach ~2029)
 var SRC7 = require("fs").readFileSync(require("path").join(__dirname, "..", "lib", "public-7c-signals.js"), "utf8");
@@ -262,9 +263,9 @@ steps.push(function () {
     t("200 with no password · ok · asOf 18 Dec · AAA ขาย day 1 (ROC −49.49%) · BBB quiet", res.statusCode === 200 && body.ok === true && body.asOf === LAST &&
       same(body.signals, [{ ticker: "AAA", kind: "SELL", date: LAST, day: 1, close: 150, roc: -49.49 }]) && same(body.quiet, ["BBB"]), body);
     t("fetched the watchlist tickers (AAA, BBB) + QQQM for the comparison line — not the held one, not QQQ", same(asked.slice().sort(), ["AAA", "BBB", "QQQM"]), asked);
-    t("the answer carries the track record: live only (since 22 Dec) · QQQM number present, named · version p7c-5",
+    t("the answer carries the track record: live only (since 22 Dec) · QQQM number present, named · version p7c-6",
       !!body.track && same(body.track.periods.map(function (p) { return p.key; }), ["live"]) && typeof body.track.periods[0].qqq === "number" && body.track.bench === "QQQM" &&
-      body.version === "p7c-5", body.track && body.track.periods.map(function (p) { return p.key; }));
+      body.version === "p7c-6", body.track && body.track.periods.map(function (p) { return p.key; }));
     t("the answer never carries holdings, weights, grades or the held ticker", !/ZZHELD|weights|holdings|gradeOf|grades|12\.5/.test(res.body), res.body);
     t("cache: s-maxage=900, stale-while-revalidate=86400 · JSON", res.headers["cache-control"] === "s-maxage=900, stale-while-revalidate=86400" && /application\/json/.test(res.headers["content-type"]), res.headers);
     t("computedAt is the server's time (ISO)", body.computedAt === new Date(NOW).toISOString(), body.computedAt);
@@ -337,6 +338,109 @@ steps.push(function () {
     return h({ url: "/api/ohlc?mode=7c", method: "GET" }, r3);
   }).then(function () {
     t("…after 5 minutes it works it out again (6 fetches)", n === 6 && r3.statusCode === 200, n);
+  });
+});
+
+// ============================================================
+// 2026-12-26 · p7c-6 · the Dip rule (spec 2026-12-26-model7c-dip-design.md): grade A / B (the settings copy's, read on the
+//   server only) not held at all, −35% or more from the 1-year high, a reset after the last dip → ซื้อ Dip · armed once a close
+//   above SMA 200 comes after its fill · back at or under it → ขาย Dip (with a main part: one ขาย of everything) · the track
+//   record's slot holds the dip as 4 ÷ the grade's target
+// ============================================================
+console.log("== Dip ==");
+function ZD(list) { return list.map(function (p, i) { return { date: "d" + i, zone: p[0], draw: p[1] }; }); }
+var WD = L.walk(ZD([["SELL", -10], ["SELL", -36], ["SELL", -40], ["HOLD", -30], ["SELL", -38], ["SELL", -40], ["SELL", -30], ["SELL", -36]]), 4 / 15);
+t("walk: −36% not held → ซื้อ Dip (d1) · bought at d2's close · a close above SMA 200 after that (d3) arms it · under SMA 200 (d4) → ขาย Dip · d5 still under the line → no new dip (reset) · d6 back above −35% · d7 −36% → ซื้อ Dip",
+  same(WD.events, [{ date: "d1", kind: "DIP" }, { date: "d4", kind: "DIPSELL" }, { date: "d7", kind: "DIP" }]) && WD.held === "dip", WD);
+t("…the same days with no dip slot (grade C, or not in the copy) → no event at all", L.walk(ZD([["SELL", -10], ["SELL", -36], ["SELL", -40], ["HOLD", -30], ["SELL", -38]]), null).events.length === 0);
+var WD2 = L.walk(ZD([["SELL", -36], ["SELL", -37], ["SELL", -38], ["SELL", -39]]), 0.5);
+t("walk: a dip not armed (no close above SMA 200 since its fill) under SMA 200 → kept, no ขาย Dip", same(WD2.events, [{ date: "d0", kind: "DIP" }]) && WD2.held === "dip", WD2);
+var WD3 = L.walk(ZD([["SELL", -36], ["SELL", -37], ["BUY", -20], ["HOLD", -10], ["SELL", -15]]), 0.5);
+t("walk: a dip, then the 3 conditions (d2) → เติมกลับ to the full slot (the dip counts inside it) · armed · under SMA 200 → ONE ขาย of everything (no ขาย Dip)",
+  same(WD3.events, [{ date: "d0", kind: "DIP" }, { date: "d2", kind: "TOPUP", fromDip: true }, { date: "d4", kind: "SELL" }]) && WD3.held === "none", WD3);
+var WD4 = L.walk(ZD([["SELL", -36], ["BUY", -20], ["SELL", -25], ["SELL", -30]]), 0.5);
+t("walk: เติมกลับ on the dip's fill day (not armed yet: a close above SMA 200 must come AFTER the fill) → under SMA 200 the next day: ขาย sells the main part, the dip stays (keep)",
+  same(WD4.events, [{ date: "d0", kind: "DIP" }, { date: "d1", kind: "TOPUP", fromDip: true }, { date: "d2", kind: "SELL", keep: true }]) && WD4.held === "dip", WD4);
+var WD5 = L.walk(ZD([["BUY", -5], ["SELL", -40], ["SELL", -41]]), 4 / 15);
+t("walk: a main ขาย on a day under −35% → no dip that day (it was held) · the next day not held → ซื้อ Dip", same(WD5.events, [{ date: "d0", kind: "BUY" }, { date: "d1", kind: "SELL" }, { date: "d2", kind: "DIP" }]), WD5);
+var WD6 = L.walk(ZD([["SELL", -36], ["HOLD", -20], ["HOLD", -20], ["SELL", -30], ["SELL", -40], ["SELL", -40], ["SELL", -30], ["SELL", -36]]), 0.5);
+t("walk: the reset counts from the dip's sale fill (the day after ขาย Dip — the book's exit date), not the signal day: d3's −30% does not reset · d6 does → d7 ซื้อ Dip",
+  same(WD6.events, [{ date: "d0", kind: "DIP" }, { date: "d3", kind: "DIPSELL" }, { date: "d7", kind: "DIP" }]), WD6);
+t("walk: the old two-argument days (no draw) → exactly as before", same(L.walk(Z(["BUY", "REDUCE", "SELL"]), 0.5).events.map(function (e) { return e.kind; }), ["BUY", "REDUCE", "SELL"]));
+
+// the grades the copy sets → the dip slot per stock (server only)
+var SL = L.dipSlotsOf({ grades: [{ name: "A", cap: 15, min: 10, max: 15 }, { name: "B", cap: 8, min: 7, max: 10 }, { name: "C", cap: 5, min: 3, max: 6 }],
+  gradeOf: { AAA: "A", BBB: "B", CCC: "C", ZZZ: "Q" } }, ["AAA", "BBB", "CCC", "META", "ZZZ", "NEWT"]);
+t("dipSlotsOf: A → 4 ÷ 15 · B → 4 ÷ 8 · C → none · META with no grade in the copy → the engine's own (A) · a grade that does not exist / a new ticker → the last grade (C): none",
+  Math.abs(SL.AAA - 4 / 15) < 1e-12 && SL.BBB === 0.5 && !("CCC" in SL) && Math.abs(SL.META - 4 / 15) < 1e-12 && !("ZZZ" in SL) && !("NEWT" in SL), SL);
+t("dipSlotsOf: no grades in the copy → the engine's defaults · a target under 4% → the whole slot · junk → {}",
+  Math.abs(L.dipSlotsOf({ gradeOf: { AAA: "A" } }, ["AAA"]).AAA - 4 / 15) < 1e-12 && L.dipSlotsOf({ grades: [{ name: "B", cap: 3, min: 2, max: 4 }], gradeOf: { BBB: "B" } }, ["BBB"]).BBB === 1 &&
+    same(L.dipSlotsOf(null, ["AAA"]), {}) && same(L.dipSlotsOf({ grades: "x", gradeOf: 5 }, null), {}));
+
+// one stock's closes: a long slide (under SMA 200 all along, −31% from its 1-year high) then a −100 drop on the bar before the last
+var DD = weekdays(302, LAST), dclose = DD.map(function (d, i) { return i < 300 ? 500 - 0.5 * i : i === 300 ? 500 - 0.5 * 299 - 100 : 500 - 0.5 * 299 - 100.1; });
+function dser() { return DD.map(function (d, i) { return [d, dclose[i]]; }); }
+var RD = L.rowOf("AAA", dser(), 4 / 15);
+t("rowOf with a dip slot: the drop → newest signal ซื้อ Dip on that bar (day 2) · the system holds the dip", RD.event && RD.event.kind === "DIP" && RD.event.date === DD[300] && RD.eventBars === 2 && RD.held === "dip", RD);
+t("…without a slot (rowOf as before) → no signal", L.rowOf("AAA", dser()).event === null);
+var CD = L.compute({ tickers: ["AAA"], data: { AAA: { bars: bars(DD, dclose), fetchedAt: new Date(NOW).toISOString() } }, now: NOW, dips: { AAA: 4 / 15 } });
+t("compute: ซื้อ Dip day 2 with its close and ROC · no grade, no slot in the signal", CD.signals.length === 1 && CD.signals[0].kind === "DIP" && CD.signals[0].day === 2 && CD.signals[0].close === dclose[301] &&
+  typeof CD.signals[0].roc === "number" && same(Object.keys(CD.signals[0]).sort(), ["close", "date", "day", "kind", "roc", "ticker"]), CD.signals);
+t("…compute with no dips given → quiet (as before)", L.compute({ tickers: ["AAA"], data: { AAA: { bars: bars(DD, dclose), fetchedAt: new Date(NOW).toISOString() } }, now: NOW }).signals.length === 0);
+t("KINDS + DIP · DIPSELL · sortSignals: ซื้อ Dip joins the buys (by ROC: a deep fall ends last) · ขาย Dip the sells",
+  L.KINDS.indexOf("DIP") >= 0 && L.KINDS.indexOf("DIPSELL") >= 0 &&
+  same(L.sortSignals([{ ticker: "S", kind: "SELL", roc: -5 }, { ticker: "D", kind: "DIP", roc: -40 }, { ticker: "X", kind: "DIPSELL", roc: -9 }, { ticker: "B", kind: "BUY", roc: 3 }, { ticker: "R", kind: "REDUCE", roc: 1 }]).map(function (x) { return x.ticker; }),
+    ["B", "D", "R", "X", "S"]));
+// the dip (bar 300) · bar 301 jumps into the BUY zone on the dip's fill day (not armed: a close above SMA 200 must come after
+// it) → เติมกลับ · bar 302 under SMA 200 → ขาย the main part, the dip kept · bar 303 flat
+var KD = weekdays(304, LAST), kclose = KD.map(function (d, i) { return i < 300 ? 500 - 0.5 * i : i === 300 ? 250.5 : i === 301 ? 1000 : 200; });
+var CK = L.compute({ tickers: ["AAA"], data: { AAA: { bars: bars(KD, kclose), fetchedAt: new Date(NOW).toISOString() } }, now: NOW, dips: { AAA: 0.5 } });
+t("compute: a ขาย that leaves the dip held carries keep: true (day 2) — the page must not say ขายทั้งหมด",
+  CK.signals.length === 1 && CK.signals[0].kind === "SELL" && CK.signals[0].keep === true && CK.signals[0].day === 2, CK.signals);
+var CK0 = L.compute({ tickers: ["AAA"], data: { AAA: { bars: bars(KD, kclose), fetchedAt: new Date(NOW).toISOString() } }, now: NOW });
+t("…the same closes with no slot: BUY then a plain ขาย (no keep field)", CK0.signals.length === 1 && CK0.signals[0].kind === "SELL" && !("keep" in CK0.signals[0]), CK0.signals);
+// final review (M3): the same rise, the newest signal the เติมกลับ itself (bar 302 stays in the BUY zone) — held only the dip
+// before it, so the page must not say เคยลดไว้ครึ่งหนึ่ง
+var KT = weekdays(303, LAST), ktclose = KT.map(function (d, i) { return i < 300 ? 500 - 0.5 * i : i === 300 ? 250.5 : 1000; });
+var CT = L.compute({ tickers: ["AAA"], data: { AAA: { bars: bars(KT, ktclose), fetchedAt: new Date(NOW).toISOString() } }, now: NOW, dips: { AAA: 0.5 } });
+t("M3: compute — a เติมกลับ on a stock that held only the dip carries fromDip: true (day 2)",
+  CT.signals.length === 1 && CT.signals[0].kind === "TOPUP" && CT.signals[0].fromDip === true && CT.signals[0].day === 2, CT.signals);
+var CT0 = L.compute({ tickers: ["AAA"], data: { AAA: { bars: bars(KT, ktclose), fetchedAt: new Date(NOW).toISOString() } }, now: NOW });
+t("M3: …no slot: a plain ซื้อ (no fromDip field) · a เติมกลับ after a ลด 50% has none either (W1 above)",
+  CT0.signals.length === 1 && CT0.signals[0].kind === "BUY" && !("fromDip" in CT0.signals[0]) && W1.events.every(function (e) { return !("fromDip" in e); }), CT0.signals);
+var SK = L.simulate(KD.map(function (d, i) { return [d, kclose[i]]; }), 0.5);
+t("simulate keep: dip ½ at 1000 · เติมกลับ the rest at 200 · ขาย keeps the dip's shares → cash 0.5 × 0.997 × 0.997 + the dip at 200",
+  same(SK.fills, [{ i: 301, kind: "DIP" }, { i: 302, kind: "TOPUP" }, { i: 303, kind: "SELL" }]) && SK.held === "dip" &&
+  Math.abs(SK.values[303] - (0.5 * 0.997 * 0.997 + (0.5 * 0.997 / 1000) * 200)) < 1e-9, { fills: SK.fills, v: SK.values[303], held: SK.held });
+// a target of 4% or less: the dip is the whole slot (frac 1) → เติมกลับ adds nothing · ลด 50% never goes below the dip: nothing
+// is sold (bar 335 on, the slot moves exactly with the close)
+var RC = [];
+for (var ri = 0; ri < 340; ri++) RC.push(ri < 300 ? 500 - 0.5 * ri : ri === 300 ? 250.5 : ri === 301 ? 1000 : 1000 - 8 * (ri - 301));
+var SR = L.simulate(weekdays(340, LAST).map(function (d, i) { return [d, RC[i]]; }), 1);
+t("simulate: ลด 50% never sells below the dip — a whole-slot dip keeps every share (the slot then moves with the close)",
+  same(SR.fills, [{ i: 301, kind: "DIP" }, { i: 302, kind: "TOPUP" }, { i: 335, kind: "REDUCE" }]) &&
+  Math.abs(SR.values[336] / SR.values[335] - RC[336] / RC[335]) < 1e-12, { fills: SR.fills, a: SR.values[336] / SR.values[335], b: RC[336] / RC[335] });
+var SIMD = L.simulate(dser(), 4 / 15);
+t("simulate: the dip fills at the next close with 4 ÷ 15 of the slot (0.3% on it) — the rest stays cash",
+  same(SIMD.fills, [{ i: 301, kind: "DIP" }]) && Math.abs(SIMD.values[301] - ((1 - 4 / 15) + (4 / 15) * 0.997)) < 1e-9 && SIMD.held === "dip", { fills: SIMD.fills, v: SIMD.values[301] });
+// the record since 22 Dec: a dip bought on 24 Dec's close, the stock then up 20% → the system line moves, the same stock with no slot does not
+var TD = weekdays(306, "2026-12-31"), iDrop = TD.indexOf("2026-12-23");
+var tclose = TD.map(function (d, i) { return i < iDrop ? 500 - 0.5 * i : i === iDrop ? 500 - 0.5 * (iDrop - 1) - 100 : (500 - 0.5 * (iDrop - 1) - 100) * (i === TD.length - 1 ? 1.2 : 1); });
+var tser = TD.map(function (d, i) { return [d, tclose[i]]; });
+var TR1 = L.trackRecord({ series: { AAA: tser }, qqq: null, asOf: "2026-12-31", dips: { AAA: 0.5 } }), TR0 = L.trackRecord({ series: { AAA: tser }, qqq: null, asOf: "2026-12-31" });
+t("trackRecord with the dip slot: the system line = half the slot × +20% less the fee (+9.82%) · without it nothing was bought (0%) · 1 trade",
+  !!TR1 && Math.abs(TR1.periods[0].sys - 0.0982) < 1e-9 && TR1.periods[0].trades === 1 && !!TR0 && TR0.periods[0].sys === 0 && TR1.held === 1,
+  TR1 && { sys: TR1.periods[0].sys, trades: TR1.periods[0].trades, held: TR1.held, sys0: TR0 && TR0.periods[0].sys });
+// the handler reads the copy's grades: AAA (A) on the dip closes → ซื้อ Dip in the answer · the answer still never names a grade
+steps.push(function () {
+  var res = fakeRes();
+  var dipDeps = { readDoc: function () { return Promise.resolve(DOC); },
+    getBars: function (tk) { return Promise.resolve(tk === "AAA" ? { bars: bars(DD, dclose), fetchedAt: new Date(NOW).toISOString() } : tk === "BBB" ? data(rise) : tk === "QQQM" ? data(rise) : { bars: [], error: "x" }); },
+    now: function () { return NOW; } };
+  return H.sevenC({ url: "/api/ohlc?mode=7c", headers: {} }, res, dipDeps).then(function () {
+    var body = JSON.parse(res.body);
+    t("handler: the copy says AAA is grade A → ซื้อ Dip day 2 in the answer · no grade / target / gradeOf in it", res.statusCode === 200 &&
+      body.signals.some(function (x) { return x.ticker === "AAA" && x.kind === "DIP" && x.day === 2; }) && !/gradeOf|grades|"cap"|"A"/.test(res.body), body.signals);
   });
 });
 

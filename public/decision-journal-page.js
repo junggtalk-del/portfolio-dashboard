@@ -1768,7 +1768,7 @@
   // บันทึกว่าไม่ทำ จากหน้า System Daily Trading (2026-12-18 · ผู้ใช้: "เผื่ออยากจะถือ หรือ อยากจะไม่ทำตามกฎ"): entry ที่มี
   //   source "sdt" + signal ที่ตอบ — ป้ายบอกตรง ๆ ว่าไม่ได้ทำตามสัญญาณอะไร (ไม่ใช่ "ไม่เกี่ยว") + ชิป System Trading ·
   //   สถิติไม่เปลี่ยน (ถือต่อ / ไม่ทำอะไร = n/a เหมือนเดิม) · ลบที่นี่ = การ์ดสัญญาณกลับมาที่หน้านั้น
-  var SDT_SIGNAL_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ" };
+  var SDT_SIGNAL_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", DIP: "ซื้อ Dip", DIPSELL: "ขาย Dip" };   // DIP · DIPSELL: the Dip rule (2026-12-26)
   function sdtSkipOf(e) {
     var g = e && e.source === "sdt" ? obj(e.signal) : {};
     return Object.prototype.hasOwnProperty.call(SDT_SIGNAL_NAME, g.kind) ? SDT_SIGNAL_NAME[g.kind] : null;

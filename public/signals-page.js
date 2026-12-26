@@ -29,12 +29,16 @@
   // 2026-12-18 — บันทึกว่าไม่ทำ: a signal the user chose not to act on (an entry the full page wrote in Decision Journal) has
   // no card here — a quiet line names it. Decision Journal is read on open and when brought back on screen (GET only:
   // SystemTradingStore.refreshSkips) · unreadable → the list kept on this phone stands. Undone only on the full page.
+  // 2026-12-26 — the Dip rule (the user: grade A / B only, −35% or more from the 1-year high, 4% a dip, armed once it closes
+  // above SMA 200, sold whole once back at or under it): ซื้อ Dip / ขาย Dip cards — ขาย Dip with the sells, ซื้อ Dip last (the
+  // dip takes the cash left last). The dips bought are read from the journal's trades by the same refreshSkips (the
+  // ledger, loaded by signals.html) and kept on this phone (sdtDips_v1) · measured in what is held (the copy has no baht).
   // ============================================================
   var BKK_MS = 7 * 3600e3;
-  var ORDER = ["SELL", "REDUCE", "BUY", "TOPUP"];
-  var LABEL = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ" };
-  var SKIP_DOES = { SELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ" };
-  var KIND_CLASS = { SELL: "sell", REDUCE: "reduce", BUY: "buy", TOPUP: "topup" };
+  var ORDER = ["SELL", "REDUCE", "DIPSELL", "BUY", "TOPUP", "DIP"];
+  var LABEL = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", DIP: "ซื้อ Dip", DIPSELL: "ขาย Dip" };
+  var SKIP_DOES = { SELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ", DIP: "ไม่ซื้อ Dip", DIPSELL: "ถือไม้ Dip ต่อ" };
+  var KIND_CLASS = { SELL: "sell", REDUCE: "reduce", BUY: "buy", TOPUP: "topup", DIP: "dip", DIPSELL: "dipsell" };
   var MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 
   function ST() { return root.SystemTrading; }
@@ -49,6 +53,7 @@
   }
   function pct(v) { return typeof v === "number" && isFinite(v) ? String(Math.round(v * 100) / 100) + "%" : "—"; }
   function usd(v) { return typeof v === "number" && isFinite(v) ? "$" + v.toFixed(2) : "—"; }
+  function signedPct(v) { return typeof v === "number" && isFinite(v) ? (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2) + "%" : "—"; }
   function dots(n, total) { var s = ""; for (var i = 1; i <= total; i++) s += i <= n ? "●" : "○"; return s; }
   function has(r, note) { return !!r && Array.isArray(r.notes) && r.notes.indexOf(note) >= 0; }
 
@@ -96,7 +101,9 @@
     }
     if (usePm && pm.kept && pm.error) notes.push({ tone: "quiet", text: "อ่าน AI Portfolio Manager ไม่ได้ (" + pm.error + ") — ใช้หุ้นที่ถือจากครั้งก่อน" + (pm.at ? " (" + stampText(pm.at) + ")" : "") });
     var E = ST(), held = S().heldOf(cfg, usePm ? pm : null);
-    var res = E.scan({ series: rec.series, holdings: held.holdings, weights: held.weights, outside: held.outsidePct, capital: null, now: rec.scanAt, watchlist: S().watchlistOf(cfg) });
+    var dp = S().dipsFor(cfg, held, rec, usePm ? pm : null);   // 2026-12-26: the dips bought (sdtDips_v1), in % of what is held
+    var res = E.scan({ series: rec.series, holdings: held.holdings, weights: held.weights, outside: held.outsidePct, capital: null, now: rec.scanAt, watchlist: S().watchlistOf(cfg),
+      dips: dp.dips, dipExits: dp.dipExits, soldOut: dp.soldOut });
     var rows = {};
     res.rows.forEach(function (r) { rows[r.ticker] = r; });
     var live = E.alertsOf(res).filter(function (a) { return E.alertDayOf(a, now) != null; });
@@ -108,9 +115,13 @@
       return !hit.length;
     });
     m.list = live.map(function (a) {
-      var r = rows[a.ticker] || {};
+      var r = rows[a.ticker] || {}, dip = a.kind === "DIP" || a.kind === "DIPSELL" ? (isObj(r.dip) ? r.dip : {}) : null;
       return { kind: a.kind, ticker: a.ticker, grade: a.grade, day: E.alertDayOf(a, now), total: E.ALERT_DAYS, since: a.since, close: r.close, date: r.date,
-        cur: r.currentWeight, target: r.weight, unconfirmed: !!a.unconfirmed, stale: has(r, "stale"), partial: has(r, "partial") };
+        cur: r.currentWeight, target: r.weight, unconfirmed: !!a.unconfirmed, stale: has(r, "stale"), partial: dip ? dip.partial === true : has(r, "partial"),
+        // a SELL that leaves a dip not armed (the full page's keepsDip): sells the part that is not the dip — target = the dip
+        keep: a.kind === "SELL" && isObj(r.dip) && r.dip.open === true && r.dip.action === "HOLD" && r.weight > 0,
+        // the dip's own part: ซื้อ Dip = the weight it buys · ขาย Dip = the weight of the tranche it sells
+        dipW: dip ? (a.kind === "DIP" ? dip.deltaWeight : dip.weight) : null, draw: r.drawPct };
     });
     m.res = res;
     m.asOf = res.asOf;
@@ -179,9 +190,12 @@
 
   // ---------------------------------------------------------------- drawing
   function whatOf(s) {
+    if (s.kind === "SELL" && s.keep) return "ขายส่วนที่ไม่ใช่ไม้ Dip · ถืออยู่ " + pct(s.cur) + " → เหลือไม้ Dip " + pct(s.target);
     if (s.kind === "SELL") return "ขายทั้งหมด" + (s.cur > 0 ? " · ถืออยู่ " + pct(s.cur) : "");
     if (s.kind === "REDUCE") return "ถืออยู่ " + pct(s.cur) + " → ลดเหลือ " + pct(s.target);
     if (s.kind === "TOPUP") return "ถืออยู่ " + pct(s.cur) + " → เติมกลับถึง " + pct(s.target);
+    if (s.kind === "DIP") return "ซื้อไม้ Dip " + pct(s.dipW) + " · ลงจาก High 1 ปี " + signedPct(s.draw) + (s.partial ? " (เงินที่เหลือได้เท่านี้)" : "");
+    if (s.kind === "DIPSELL") return "ขายไม้ Dip ทั้งหมด · ไม้ Dip " + pct(s.dipW) + (s.cur > s.dipW ? " จากที่ถือ " + pct(s.cur) + " — ที่เหลือถือต่อ" : "");
     return "ซื้อถึง " + pct(s.target) + (s.partial ? " (เงินที่เหลือได้เท่านี้)" : "");
   }
   function cardHtml(s) {

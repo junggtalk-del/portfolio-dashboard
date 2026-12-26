@@ -33,7 +33,7 @@
   // Browser: window.SystemTradingLedger · Node: module.exports. ES5 only.
   // ============================================================
 
-  var VERSION = "sdtl-2";
+  var VERSION = "sdtl-3";   // 2026-12-26: + dipsOf (Dip)
   var EPS = 1e-6;   // fewer shares than this left = none (fractional shares: 0.3 + 0.6 − 0.9 is not quite 0)
 
   function isObj(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
@@ -294,7 +294,38 @@
     });
   }
 
-  var SystemTradingLedger = { VERSION: VERSION, EPS: EPS, isSdt: isSdt, canonical: canonical, cycles: cycles, check: check, untagged: untagged,
+  // 2026-12-26 — Dip (docs/superpowers/specs/2026-12-26-model7c-dip-design.md): the dip tranches the fills hold, for the
+  //   engine's `dips` / `dipExits`. A fill from a DIP tile (signal.action "DIP") opens its stock's tranche or adds to it · one
+  //   from a DIPSELL tile closes it whole (fills are typed in baht: their shares never net to exactly 0) · a sell that empties
+  //   the stock (ขายหมด, or back to 0) closes it too · a main sell never touches the dip part, but the dip part is never more
+  //   than what is held (its cost cut in step). In the fills' order (sorted — DecisionJournal's rule).
+  //   → { open: { TICKER: { shares, since: its first buy's date, costThb, held } }, exits: { TICKER: the date its last tranche
+  //   closed }, soldOut: { TICKER: the date its holding was last sold off } }
+  //   final review (2026-12-26): held = the stock's shares the fills hold (the tranche's share of the holding, in shares of
+  //   the same stock — C1) · soldOut: a sell that leaves nothing, or a ขาย Dip of a tranche that was the whole holding (its
+  //   baht-typed shares never net to exactly 0 — nothing is left held then) — a DIP's run counts from that day (I2)
+  function dipsOf(trades) {
+    var held = Object.create(null), open = {}, exits = {}, soldOut = {};
+    sorted(trades).forEach(function (f) {
+      var tk = f.ticker, h = held[tk] || 0, act = f.signal ? f.signal.action : null, o = open[tk];
+      if (f.side === "buy") {
+        held[tk] = h + f.qty;
+        if (act !== "DIP") return;
+        if (o) { o.shares += f.qty; o.costThb = round2(o.costThb + f.thb); } else open[tk] = { shares: f.qty, since: f.date, costThb: f.thb };
+        return;
+      }
+      held[tk] = Math.max(0, h - (f.all ? h : Math.min(f.qty, h)));
+      if (o && act === "DIPSELL" && o.shares >= h - EPS) held[tk] = 0;   // the tranche was all of it: sold off
+      if (h >= EPS && held[tk] < EPS) soldOut[tk] = f.date;
+      if (!o) return;
+      if (act === "DIPSELL" || held[tk] < EPS) { delete open[tk]; exits[tk] = f.date; return; }
+      if (o.shares > held[tk]) { o.costThb = round2(o.costThb * held[tk] / o.shares); o.shares = held[tk]; }
+    });
+    Object.keys(open).forEach(function (tk) { open[tk].held = held[tk]; });
+    return { open: open, exits: exits, soldOut: soldOut };
+  }
+
+  var SystemTradingLedger = { VERSION: VERSION, EPS: EPS, isSdt: isSdt, canonical: canonical, cycles: cycles, check: check, untagged: untagged, dipsOf: dipsOf,
     _internal: { toNum: toNum, normalize: normalize, sorted: sorted, signalOf: signalOf, isYmd: isYmd } };
   if (typeof window !== "undefined") window.SystemTradingLedger = SystemTradingLedger;
   if (typeof module !== "undefined" && module.exports) module.exports = SystemTradingLedger;

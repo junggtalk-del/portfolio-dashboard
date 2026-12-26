@@ -20,11 +20,16 @@
   //   flat = a holding with no US-dollar close: kept at PM's baht value, never traded.
   // One book day (stepSystem): money in / out → yesterday's orders carried out at today's close × today's rate, sells
   //   first, 0.3% on each → today's orders decided by SystemTrading.scan as it is, on the system's own holdings.
+  // 2026-12-26 — the Dip rule (spec 2026-12-26-model7c-dip-design.md): the system's tranches come from its own book (a
+  //   trade why DIP opens / adds · why DIPSELL, or a sell to 0, closes it and keeps the day for the reset · any other sell
+  //   leaves no more dip than shares — SystemTradingLedger.dipsOf's rules) · the engine gets them in money (tranche shares ×
+  //   close × rate ÷ the value) · orders DIP (buy, after every other buy: the dip takes the cash last) and DIPSELL (sell the
+  //   tranche) · a main SELL keeps an unarmed tranche (order.keep) · an armed one goes with that SELL (one trade).
   // Nothing that is not a number becomes 0. Pure: no DOM, no network, no storage, never changes what it is given.
   // Browser: window.SystemTradingPort · Node: module.exports. ES5 only.
   // ============================================================
 
-  var VERSION = "sdtp-2";             // 2026-12-24: + benchOf (QQQM bought and held, the chart's third line)
+  var VERSION = "sdtp-3";             // 2026-12-26: + the Dip rule (tranches · DIP / DIPSELL orders · SELL keep)
   var COST = 0.003;                 // the user, 2026-12-19: fees + slippage, 0.3% of every trade's value
   var DAY_MS = 86400000;
   var EPS = 1e-9;
@@ -166,13 +171,33 @@
     return null;
   }
 
+  // ---------------------------------------------------------------- the dip tranches (2026-12-26)
+  // { T: { shares, since } } / { T: date } as given → clean copies (a tranche with no share count or no day is no tranche)
+  function copyDips(d) {
+    var out = {};
+    Object.keys(isObj(d) ? d : {}).forEach(function (tk) { var x = d[tk], n = isObj(x) ? pos(x.shares) : null; if (n != null && isDay(x.since)) out[tk] = { shares: n, since: x.since }; });
+    return out;
+  }
+  function copyExits(e) { var out = {}; Object.keys(isObj(e) ? e : {}).forEach(function (tk) { if (isDay(e[tk])) out[tk] = e[tk]; }); return out; }
+  // one trade of n shares (today's basis) on `date`, `left` = the shares held after it → the tranches and exits updated in place
+  function dipTrade(dip, exits, tk, side, why, n, left, date) {
+    var o = dip[tk];
+    if (side === "buy") {
+      if (why === "DIP") dip[tk] = o ? { shares: round4(o.shares + n), since: o.since } : { shares: round4(n), since: date };
+      return;
+    }
+    if (!o) return;
+    if (why === "DIPSELL" || !(left > EPS)) { delete dip[tk]; exits[tk] = date; return; }
+    if (o.shares > left) dip[tk] = { shares: round4(left), since: o.since };
+  }
+
   // ---------------------------------------------------------------- the system's holdings from the book
   // (run, upTo?) → { shares: { T: n } in today's basis, cash, flat: { T: thb }, orders: [...] the last day's (today's
-  //   basis), lastDate (null = no day yet) }
+  //   basis), lastDate (null = no day yet), dip: { T: { shares (today's basis), since } }, dipExits: { T: date } }
   function systemState(run, upTo) {
     var start = isObj(run) && isObj(run.start) ? run.start : { holdings: {}, cashThb: 0, flat: {} };
     var splits = splitsOf(run), d0 = isObj(run) ? run.d0 : null;
-    var shares = {}, cash = num(start.cashThb) || 0, orders = [], lastDate = null;
+    var shares = {}, cash = num(start.cashThb) || 0, orders = [], lastDate = null, dip = {}, exits = {};
     Object.keys(start.holdings || {}).forEach(function (tk) { var q = num(start.holdings[tk]); if (q != null) shares[tk] = round4(q * factor(splits, tk, d0)); });
     (isObj(run) && Array.isArray(run.book) ? run.book : []).forEach(function (day) {
       if (!isObj(day) || !isDay(day.date) || (upTo && day.date > upTo)) return;
@@ -183,6 +208,7 @@
         n *= factor(splits, tr.ticker, day.date);
         shares[tr.ticker] = round4((shares[tr.ticker] || 0) + (tr.side === "sell" ? -n : n));
         if (shares[tr.ticker] < EPS) delete shares[tr.ticker];
+        dipTrade(dip, exits, tr.ticker, tr.side, tr.why, round4(n), shares[tr.ticker] || 0, day.date);
       });
       var c = num(sys.cashThb);
       if (c != null) cash = c;
@@ -194,19 +220,20 @@
       });
       lastDate = day.date;
     });
-    return { shares: shares, cash: cash, flat: copy(start.flat), orders: orders, lastDate: lastDate };
+    return { shares: shares, cash: cash, flat: copy(start.flat), orders: orders, lastDate: lastDate, dip: dip, dipExits: exits };
   }
 
   // ---------------------------------------------------------------- one book day
   // (state = systemState(...), { date, series, rates, watchlist: the engine's [{ ticker, grade, cap, min, max }], flowThb })
-  //   → { trades, orders, shares, cash, value, closes, notes }
+  //   → { trades, orders, shares, cash, value, closes, notes, dip, dipExits (after today's trades) }
   //   notes non-empty (["no-rate"] · ["no-price:T"]) = the day cannot be written yet: nothing traded, nothing decided
   function stepSystem(state, input) {
     state = isObj(state) ? state : {};
     input = isObj(input) ? input : {};
     var date = input.date, series = isObj(input.series) ? input.series : {};
-    var shares = copy(state.shares), cash = num(state.cash) || 0, flat = copy(state.flat);
-    var void0 = function (note) { return { trades: [], orders: [], shares: copy(state.shares), cash: num(state.cash) || 0, value: null, closes: {}, notes: [note] }; };
+    var shares = copy(state.shares), cash = num(state.cash) || 0, flat = copy(state.flat), dip = copyDips(state.dip), exits = copyExits(state.dipExits);
+    var void0 = function (note) { return { trades: [], orders: [], shares: copy(state.shares), cash: num(state.cash) || 0, value: null, closes: {}, notes: [note],
+      dip: copyDips(state.dip), dipExits: copyExits(state.dipExits) }; };
     var rate = rateOn(input.rates, date);
     if (rate == null) return void0("no-rate");
     var watch = Array.isArray(input.watchlist) ? input.watchlist : [];
@@ -224,6 +251,7 @@
       if (note) tr.note = note;
       trades.push(tr);
       touched[tk] = true;
+      dipTrade(dip, exits, tk, "sell", why, n, shares[tk] || 0, date);
     }
 
     // 1) money in / out
@@ -250,10 +278,17 @@
       var tk = o.ticker, want = pos(o.shares), close = closeAt(series, tk, date);
       if (typeof tk !== "string" || want == null) return;
       var from = o.orderDate || orderDate;
-      if (close == null) { var c2 = { ticker: tk, side: o.side, shares: want, why: o.why, note: "เลื่อน" }; if (from) c2.orderDate = from; carried.push(c2); return; }
+      if (close == null) {
+        var c2 = { ticker: tk, side: o.side, shares: want, why: o.why, note: "เลื่อน" };
+        if (from) c2.orderDate = from;
+        if (pos(o.keep) != null) c2.keep = pos(o.keep);
+        carried.push(c2);
+        return;
+      }
       if (o.side === "sell") {
         var have = shares[tk] || 0;
-        var n = o.why === "SELL" ? have : Math.min(want, have);
+        // SELL: everything but the tranche it keeps (none kept = everything, as before the Dip rule) · others: what is asked, at most what is held
+        var n = o.why === "SELL" ? round4(have - Math.min(pos(o.keep) || 0, have)) : Math.min(want, have);
         if (n > 0) sell(tk, n, close, o.why, from, null);
         return;
       }
@@ -263,6 +298,7 @@
       var thb = round2(buy * close * rate), cost = round2(thb * COST);
       cash = round2(cash - thb - cost);
       shares[tk] = (shares[tk] || 0) + buy;
+      dipTrade(dip, exits, tk, "buy", o.why, buy, shares[tk], date);
       var tr = { ticker: tk, side: "buy", shares: buy, price: close, rate: rate, thb: thb, costThb: cost, why: o.why, orderDate: from };
       if (note) tr.note = note;
       trades.push(tr);
@@ -294,24 +330,40 @@
         if (inWatch[tk]) { holdingsIn.push(tk); weights[tk] = thb / value * 100; } else outsideThb += thb;
       });
       Object.keys(flat).forEach(function (tk) { var v = num(flat[tk]); if (v != null) outsideThb += v; });
-      var res = engine().scan({ series: cut, holdings: holdingsIn, weights: weights, outside: outsideThb / value * 100, capital: value, fx: rate,
-        now: dayMs(date) + DAY_MS, watchlist: watch });
-      var sells = [], tops = [], buys = [];
+      // the tranches in money (what each weighs today, never more than the holding) · the exits for the reset
+      var dipsIn = {};
+      Object.keys(dip).forEach(function (tk) {
+        if (inWatch[tk] && shares[tk] > 0 && closeOf[tk] != null) dipsIn[tk] = { weight: Math.min(dip[tk].shares, shares[tk]) * closeOf[tk] * rate / value * 100, since: dip[tk].since };
+      });
+      var E = engine();
+      var res = E.scan({ series: cut, holdings: holdingsIn, weights: weights, outside: outsideThb / value * 100, capital: value, fx: rate,
+        now: dayMs(date) + DAY_MS, watchlist: watch, dips: dipsIn, dipExits: copyExits(exits) });
+      var sells = [], dipSells = [], tops = [], buys = [], dipBuys = [];
       res.rows.forEach(function (r) {
         if (r.date !== date) return;   // stale: its latest close is not today's — nothing decided on it
         var notes = Array.isArray(r.notes) ? r.notes : [], d = num(r.deltaShares), have = shares[r.ticker] || 0;
-        if (r.action === "SELL" && have > 0) sells.push({ ticker: r.ticker, side: "sell", shares: have, why: "SELL" });
+        var dk = typeof E.dipKindOf === "function" ? E.dipKindOf(r) : null, dd = isObj(r.dip) ? num(r.dip.deltaShares) : null;
+        if (r.action === "SELL" && have > 0) {
+          // an unarmed tranche stays (its own rule sells it) · an armed one goes with this SELL (the engine folds its DIPSELL in)
+          var keep = dip[r.ticker] && !(isObj(r.dip) && r.dip.action === "DIPSELL") ? Math.min(dip[r.ticker].shares, have) : 0, sn = round4(have - keep);
+          if (sn > 0) { var so = { ticker: r.ticker, side: "sell", shares: sn, why: "SELL" }; if (keep > 0) so.keep = keep; sells.push(so); }
+        }
         else if (r.action === "REDUCE" && notes.indexOf("reduced") < 0 && d != null && d < 0) sells.push({ ticker: r.ticker, side: "sell", shares: Math.min(-d, have), why: "REDUCE" });
-        else if (r.action === "BUY" && d != null && d > 0) buys.push({ ticker: r.ticker, side: "buy", shares: d, why: "BUY" });
+        else if (r.action === "BUY" && d != null) {
+          var main = dk === "DIP" && dd != null ? round2(d - dd) : d;   // the row's delta is the whole position: the dip has its own order
+          if (main > 0) buys.push({ ticker: r.ticker, side: "buy", shares: main, why: "BUY" });
+        }
         else if (r.action === "HOLD" && notes.indexOf("topup") >= 0 && d != null && d > 0) tops.push({ ticker: r.ticker, side: "buy", shares: d, why: "TOPUP" });
+        if (dk === "DIPSELL" && dip[r.ticker] && have > 0) dipSells.push({ ticker: r.ticker, side: "sell", shares: Math.min(dip[r.ticker].shares, have), why: "DIPSELL" });
+        if (dk === "DIP" && dd != null && dd > 0) dipBuys.push({ ticker: r.ticker, side: "buy", shares: dd, why: "DIP" });
       });
-      next = next.concat(sells, tops, buys);
+      next = next.concat(sells, dipSells, tops, buys, dipBuys);   // the dip buys last: the dip takes the cash left last
     }
 
     next.forEach(function (o) { touched[o.ticker] = true; });   // an order for a stock not held yet: its close is kept too
     var closes = {};
     Object.keys(touched).forEach(function (tk) { var c = closeAt(series, tk, date); if (c != null) closes[tk] = c; });
-    return { trades: trades, orders: next, shares: shares, cash: cash, value: round2(value), closes: closes, notes: [] };
+    return { trades: trades, orders: next, shares: shares, cash: cash, value: round2(value), closes: closes, notes: [], dip: dip, dipExits: exits };
   }
 
   // ---------------------------------------------------------------- trading days · the real portfolio
@@ -833,7 +885,7 @@
       if (i < days.length - 1) day.late = true;
       newDays.push(day);
       added.push(D);
-      state = { shares: res.shares, cash: res.cash, flat: state.flat, orders: res.orders, lastDate: D };
+      state = { shares: res.shares, cash: res.cash, flat: state.flat, orders: res.orders, lastDate: D, dip: res.dip, dipExits: res.dipExits };
       return false;
     });
 

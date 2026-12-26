@@ -77,7 +77,7 @@
   var PM_NAME = "AI Portfolio Manager", PM_PAGE = "/portfolio-manager";
   var NAME_MAX = S.NAME_MAX;
   var MO = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
-  var COLS = ["Action", "Ticker", "Grade", "Close ($)", "EMA 12 vs 26", "vs SMA 200 (%)", "ROC 3M (%)", "Target Weight (%)", "Target Allocation (฿)"];
+  var COLS = ["Action", "Ticker", "Grade", "Close ($)", "EMA 12 vs 26", "vs SMA 200 (%)", "ROC 3M (%)", "จาก High 1 ปี (%)", "Target Weight (%)", "Target Allocation (฿)"];
   var UNCONFIRMED = "ยังไม่ยืนยัน";
   // what a row's action is called on the page: the spec's own words, and plain Thai for the two "not bought" states
   var LABEL = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", HOLD: "HOLD", WAIT: "รอเงิน", WATCH: "ไม่ครบเงื่อนไข" };
@@ -87,8 +87,13 @@
   var TARGET = "น้ำหนักเป้า";                       // a grade's cap: what a BUY and a top-up aim at, what REDUCE 50% halves
   var UNJUDGED = "สัญญาณไม่ครบ";                    // a held stock with no SMA 200 yet: left as it is
   // an alert's kind as the page names it (round six)
-  var ALERT_LABEL = { SELL: LABEL.SELL, REDUCE: LABEL.REDUCE, BUY: LABEL.BUY, TOPUP: TOPUP };
-  var ALERT_BADGE = { SELL: "sell", REDUCE: "reduce", BUY: "buy", TOPUP: "hold sdt-b-topup" };
+  // Dip (2026-12-26): the dip's own two signals — a stock not held bought at −35% from its 1-year high · its tranche sold
+  var DIP_LABEL = { DIP: "ซื้อ Dip", DIPSELL: "ขาย Dip" };
+  var ALERT_LABEL = { SELL: LABEL.SELL, REDUCE: LABEL.REDUCE, BUY: LABEL.BUY, TOPUP: TOPUP, DIP: DIP_LABEL.DIP, DIPSELL: DIP_LABEL.DIPSELL };
+  var ALERT_BADGE = { SELL: "sell", REDUCE: "reduce", BUY: "buy", TOPUP: "hold sdt-b-topup", DIP: "buy sdt-b-dip", DIPSELL: "sell sdt-b-dip" };
+  function isDipKind(k) { return k === "DIP" || k === "DIPSELL"; }
+  // the id of a signal's tile (and the key of its alert): the stock's own · a dip's has "-dip" after it
+  function sigKey(tk, k) { return tk + (isDipKind(k) ? "-dip" : ""); }
   // wording that depends on where the holdings come from: [typed by hand, AI Portfolio Manager]
   var NO_WEIGHT = ["ไม่ได้กรอกน้ำหนักที่ถือ", "ไม่มีมูลค่าใน " + PM_NAME];   // [typed by hand, read from AI Portfolio Manager]
   var ASSUMED = [NO_WEIGHT[0] + " — นับตาม" + TARGET + " ", NO_WEIGHT[1] + " — นับตาม" + TARGET + " "];
@@ -323,7 +328,20 @@
   function unconfirmed(r) { return has(r, "unconfirmed"); }
   function toppedUp(r) { return has(r, "topup"); }        // a HOLD below its OK band whose target was raised to its grade's target
   function reduceDone(r) { return has(r, "reduced"); }    // a REDUCE that already weighs no more than half its grade's target
-  function unjudged(r) { return has(r, "unjudged"); }     // held, signals not complete (no SMA 200 yet · no price): left as it is
+  function unjudged(r) { return has(r, "unjudged"); }
+  // Dip (2026-12-26): a main SELL that leaves the tranche (not armed) where it is — it sells the rest
+  function keepsDip(r) { return r.action === "SELL" && !!r.dip && r.dip.open && r.dip.action === "HOLD" && r.weight > 0; }
+  // what a dip trade is, like tradeOf: its weight · its baht and shares (masked like the rest)
+  function dipTradeOf(r, lock) {
+    var d = r.dip;
+    return weight(Math.abs(d.deltaWeight)) + (d.deltaAllocation == null ? "" : " ≈ " + baht(Math.abs(d.deltaAllocation), lock) + (d.deltaShares == null ? "" : " · " + shares(Math.abs(d.deltaShares), lock) + " หุ้น"));
+  }
+  // a tranche held: when it was bought, whether it has closed above SMA 200 since (armed), and what that means today
+  function dipLine(r) {
+    var d = r.dip, part = d.weight < r.currentWeight ? " (" + weight(d.weight) + ")" : "", head = "ไม้ Dip ซื้อ " + thShort(d.boughtOn) + part;
+    if (d.action === "DIPSELL") return head + " · เคยปิดเหนือ SMA 200 แล้ว · Close ≤ SMA 200 — " + (r.action === "SELL" ? "ขายไปกับ SELL วันนี้" : "ขายไม้ Dip ทั้งหมด");
+    return head + (d.armed ? " · เคยปิดเหนือ SMA 200 แล้ว — ขายเมื่อราคาปิดกลับมา ≤ SMA 200" : " · ยังไม่เคยปิดเหนือ SMA 200 — กฎหลักไม่ขายไม้ Dip");
+  }     // held, signals not complete (no SMA 200 yet · no price): left as it is
   function bp(v) { return Math.round(v * 100); }          // the engine's own precision: two decimals of a percent
   // where a held weight stands against its grade's OK band ("below" · "in" · "above") — only for a weight that is KNOWN:
   // a stock counted at its target because nothing was entered has no weight to compare
@@ -365,9 +383,11 @@
   function notesOf(r, lock, pm) {
     var out = [], cur = weight(r.currentWeight), cap = weight(r.cap), k = pm ? 1 : 0, spot = spotOf(r), ok = BAND + " " + rowBand(r);
     if (has(r, "no-data")) out.push("ไม่มีข้อมูลราคา" + (r.held ? " — ระบบยังไม่ตัดสิน คงน้ำหนักที่ถือไว้" : ""));
-    if (r.action === "WATCH") out = out.concat(failsOf(r));
+    var dk = ST.dipKindOf(r), dip = r.dip;
+    if (r.action === "WATCH" && dk !== "DIP") out = out.concat(failsOf(r));
     if (r.action === "SELL") {
-      out.push("Close ≤ SMA 200 — ขายออกทั้งหมด");
+      // Dip (2026-12-26): a tranche not armed stays — the main rule sells the rest · an armed one goes with it
+      out.push("Close ≤ SMA 200 — " + (keepsDip(r) ? "ขายส่วนที่ไม่ใช่ไม้ Dip" : "ขายออกทั้งหมด"));
       if (r.heldWeight != null) out.push("ถืออยู่ " + cur);
     }
     if (r.action === "REDUCE") {
@@ -386,7 +406,9 @@
         out.push("ลดแล้ว" + ENTER_HINT[k]);
       }
     }
-    if (r.action === "HOLD") {
+    // the main rule's SELL held back: the whole holding is its dip tranche, not armed (or sold by its own rule today)
+    if (r.action === "HOLD" && has(r, "dip")) { if (r.heldWeight == null) out.push(ASSUMED[k] + cap); }
+    else if (r.action === "HOLD") {
       if (toppedUp(r)) { out.push(TOPUP + "จาก " + cur + " เป็น " + weight(r.weight) + " (ต่ำกว่า" + ok + ")"); out.push("ซื้อเพิ่ม " + tradeOf(r, lock)); }
       else if (has(r, "topup-no-cash")) out.push("ถืออยู่ " + cur + " ต่ำกว่า" + ok + " · ผ่านเงื่อนไข" + TOPUP + " แต่เงินจัดสรรครบแล้ว");
       else if (r.heldWeight == null) out.push(ASSUMED[k] + cap);
@@ -395,6 +417,14 @@
       // below the band and not topped up. Judged: EMA and SMA 200 hold (it is a HOLD), so the condition missing is ROC.
       // Not judged: the line about the missing signals says why nothing was done
       else if (spot === "below") out.push("ถืออยู่ " + cur + " ต่ำกว่า" + ok + (unjudged(r) ? "" : " · ยังไม่" + TOPUP + " — ROC 3M ≤ 0"));
+    }
+    if (dip && dip.open) out.push(dipLine(r));
+    if (dip && !dip.open) {
+      var dh = "ลงจาก High 1 ปี " + signed(r.drawPct) + " · เกรด " + r.grade + " — ";
+      if (dip.action === "DIP") out.push(dh + "ซื้อไม้ Dip " + dipTradeOf(r, lock));
+      else out.push(dh + (dip.reason === "room" ? "เข้าเงื่อนไข Dip แต่ถึง" + TARGET + "แล้ว" : "เข้าเงื่อนไข Dip แต่เงินจัดสรรครบแล้ว"));
+      if (dip.partial) out.push("ได้เท่าที่เงินเหลือ (ไม้ Dip " + weight(ST.DIP.SIZE) + ")");
+      if (dip.unconfirmed) out.push(UNCONFIRMED + " — หุ้นลำดับก่อนหน้าโหลดราคาไม่ได้ ถ้าโหลดได้ เงินส่วนนี้อาจเป็นของตัวนั้น");
     }
     if (unconfirmed(r)) out.push(UNCONFIRMED + " — หุ้นลำดับก่อนหน้าโหลดราคาไม่ได้ ถ้าโหลดได้และผ่านเงื่อนไข เงินส่วนนี้จะเป็นของตัวนั้น");
     // a held stock without an SMA 200 is not judged at all (the user, round four): no SELL, no REDUCE 50%, no top-up
@@ -411,18 +441,27 @@
     return r.emaBull ? '<span class="sdt-up">12 &gt; 26</span> <small>' + spread + "</small>" : '<span class="sdt-dn">12 ≤ 26</span> <small>' + spread + "</small>";
   }
   function toneOf(v) { return v == null ? "" : v > 0 ? ' class="sdt-up"' : v < 0 ? ' class="sdt-dn"' : ""; }
+  // a row's badge: the main rule's action — with nothing of the main rule's to do (not bought · held as it is) the dip's
+  // signal is the row's · beside a main action it follows it
+  function badgeOf(r, dk) {
+    var main = '<span class="sdt-badge sdt-b-' + r.action.toLowerCase() + (toppedUp(r) ? " sdt-b-topup" : "") + '">' + labelOf(r) + "</span>";
+    if (!dk) return main;
+    var d = '<span class="sdt-badge sdt-b-' + ALERT_BADGE[dk] + '">' + DIP_LABEL[dk] + "</span>";
+    return (dk === "DIP" && (r.action === "WATCH" || r.action === "WAIT")) || (dk === "DIPSELL" && r.action === "HOLD") ? d : main + " " + d;
+  }
   function rowHtml(r, lock, pm) {
     // target figures = what the position should be after acting: a not-bought stock (รอเงิน / ไม่ครบเงื่อนไข) has none
-    var a = r.action.toLowerCase(), target = r.action !== "WAIT" && r.action !== "WATCH";
+    var a = r.action.toLowerCase(), dk = ST.dipKindOf(r), target = (r.action !== "WAIT" && r.action !== "WATCH") || dk === "DIP";
     var notes = notesOf(r, lock, pm);
-    return '<tr class="sdt-row sdt-' + a + (aboveBand(r) ? " sdt-above" : "") + (reduceDone(r) ? " sdt-done" : "") + (toppedUp(r) ? " sdt-topup" : "") + (unjudged(r) ? " sdt-unjudged" : "") + (unconfirmed(r) ? " sdt-unconfirmed" : "") + '" data-action="' + r.action + '" data-ticker="' + r.ticker + '">' +
-      '<td><span class="sdt-badge sdt-b-' + a + (toppedUp(r) ? " sdt-b-topup" : "") + '">' + labelOf(r) + "</span></td>" +
+    return '<tr class="sdt-row sdt-' + a + (aboveBand(r) ? " sdt-above" : "") + (reduceDone(r) ? " sdt-done" : "") + (toppedUp(r) ? " sdt-topup" : "") + (unjudged(r) ? " sdt-unjudged" : "") + (unconfirmed(r) ? " sdt-unconfirmed" : "") + (dk ? " sdt-dip" : "") + '" data-action="' + r.action + '"' + (dk ? ' data-dip="' + dk + '"' : "") + ' data-ticker="' + r.ticker + '">' +
+      "<td>" + badgeOf(r, dk) + "</td>" +
       '<td class="sdt-tkcell"><b>' + r.ticker + "</b>" + (notes.length ? '<small class="sdt-note">' + notes.map(function (n) { return "<span" + (n.indexOf(UNCONFIRMED) === 0 ? ' class="sdt-note-warn"' : "") + ">" + esc(n) + "</span>"; }).join(" ") + "</small>" : "") + "</td>" +
       "<td>" + esc(r.grade) + "</td>" +
       '<td class="gc-cell-num">' + price(r.close) + "</td>" +
       '<td class="gc-cell-num">' + emaCell(r) + "</td>" +
       '<td class="gc-cell-num">' + (r.vsSma200Pct == null ? "—" : "<span" + toneOf(r.vsSma200Pct) + ">" + signed(r.vsSma200Pct) + "</span>") + "</td>" +
       '<td class="gc-cell-num">' + (r.roc63 == null ? "—" : "<span" + toneOf(r.roc63) + ">" + signed(r.roc63) + "</span>") + "</td>" +
+      '<td class="gc-cell-num">' + (r.drawPct == null ? "—" : r.drawPct < 0 ? "<span" + toneOf(r.drawPct) + ">" + signed(r.drawPct) + "</span>" : signed(r.drawPct)) + "</td>" +
       '<td class="gc-cell-num">' + (target ? weight(r.weight) : "—") + "</td>" +
       '<td class="gc-cell-num">' + (target ? baht(r.allocation, lock) : "—") + "</td></tr>";
   }
@@ -436,14 +475,17 @@
     }).join("") + "</span>";
   }
   function tileHtml(r) {
-    var a = r.action.toLowerCase(), line;
+    var a = r.action.toLowerCase(), line, dk = ST.dipKindOf(r);
     var move = weight(r.currentWeight) + " → " + weight(r.weight), unc = unconfirmed(r) ? " · " + UNCONFIRMED : "";
     // a HOLD whose weight is known: where it stands against its grade's OK band
     var spot = spotOf(r), where = spot === "in" ? " · ใน" + BAND : spot === "above" ? " · เกินช่วง " + rowBand(r) : spot === "below" ? " · ต่ำกว่าช่วง " + rowBand(r) : "";
-    if (r.action === "HOLD") line = '<span class="sdt-tile-s">HOLD · ' + (toppedUp(r) ? TOPUP + " " + move + unc : weight(r.weight) + (has(r, "topup-no-cash") ? " · รอเงิน" + TOPUP : where)) + "</span>";
+    if (dk === "DIPSELL" && r.action === "HOLD") line = '<span class="sdt-tile-s">' + DIP_LABEL.DIPSELL + " · Close ≤ SMA 200</span>";
+    else if (r.action === "HOLD") line = '<span class="sdt-tile-s">HOLD · ' + (toppedUp(r) ? TOPUP + " " + move + unc : weight(r.weight) + (has(r, "topup-no-cash") ? " · รอเงิน" + TOPUP : where)) + "</span>";
     else if (r.action === "REDUCE") line = '<span class="sdt-tile-s">' + LABEL.REDUCE + " · " + (reduceDone(r) ? "ถือ " + weight(r.weight) + " · ไม่ต้องลดเพิ่ม" : r.heldWeight == null ? "เหลือ " + weight(r.weight) : move) + "</span>";
     else if (r.action === "SELL") line = '<span class="sdt-tile-s">SELL · Close ≤ SMA 200</span>';
     else if (r.action === "BUY") line = '<span class="sdt-tile-s">BUY · ' + weight(r.weight) + unc + "</span>";
+    else if (dk === "DIP") line = '<span class="sdt-tile-s">' + DIP_LABEL.DIP + " · " + weight(r.dip.deltaWeight) + (r.dip.unconfirmed ? " · " + UNCONFIRMED : "") + "</span>";
+    else if (r.dip && !r.dip.open) line = '<span class="sdt-tile-s">Dip · ' + (r.dip.reason === "room" ? "ถึง" + TARGET + "แล้ว" : LABEL.WAIT) + "</span>";
     else if (r.action === "WAIT") line = '<span class="sdt-tile-s">' + LABEL.WAIT + "</span>";
     else if (has(r, "no-data")) line = '<span class="sdt-tile-s">ไม่มีข้อมูลราคา</span>';
     else line = checksHtml(r) + (has(r, "no-sma200") ? '<span class="sdt-tile-s">ประวัติ ' + r.bars + " จาก 200 วัน</span>" : "");
@@ -455,8 +497,8 @@
   function boardHtml(res, pm) {
     var groups = [
       ["held", "ถืออยู่", res.rows.filter(function (r) { return r.held; }), NONE_HELD[pm ? 1 : 0]],
-      ["in", "เข้าเงื่อนไข", res.rows.filter(function (r) { return r.action === "BUY" || r.action === "WAIT"; }), "ไม่มีตัวไหนผ่านครบ 3 ข้อในรอบนี้"],
-      ["out", "ยังไม่เข้าเงื่อนไข", res.rows.filter(function (r) { return r.action === "WATCH"; }), "ไม่มี"]
+      ["in", "เข้าเงื่อนไข", res.rows.filter(function (r) { return r.action === "BUY" || r.action === "WAIT" || (!r.held && !!r.dip && !r.dip.open); }), "ไม่มีตัวไหนผ่านครบ 3 ข้อในรอบนี้"],
+      ["out", "ยังไม่เข้าเงื่อนไข", res.rows.filter(function (r) { return r.action === "WATCH" && !(r.dip && !r.dip.open); }), "ไม่มี"]
     ];
     return '<section class="gc-card gc-neutral sdt-card sdt-board" aria-label="สถานะของหุ้นทุกตัวใน watchlist">' + groups.map(function (g) {
       return '<div class="sdt-bgroup sdt-bg-' + g[0] + '" data-group="' + g[0] + '"><h2 class="sdt-bh">' + g[1] + " <b>" + g[2].length + "</b></h2>" +
@@ -470,12 +512,17 @@
   // other — the order the cash goes in. What to trade is written out; baht and shares are masked like the table's.
   // al = the alert of this stock (round six: in the first 3 trading days of its signal) — a chip says which day
   // logBtn = the trades card is on the page (round seven): the tile carries "บันทึกว่าทำแล้ว"
-  function sigHtml(r, lock, pm, al, logBtn) {
+  // k = the dip's signal of this row (DIP · DIPSELL — 2026-12-26) · none = the main rule's
+  function sigHtml(r, lock, pm, al, logBtn, k) {
+    if (isDipKind(k)) return dipSigHtml(r, lock, al, logBtn, k);
     var cap = weight(r.cap), kind, badge, amt, why, extra = [];
     if (r.action === "SELL") {
       kind = "sell"; badge = '<span class="sdt-badge sdt-b-sell">' + LABEL.SELL + "</span>"; why = "Close ≤ SMA 200";
       // no weight known: the target the engine counted is an assumption — not an amount to print as an order
-      amt = r.heldWeight == null ? "ขายทั้งหมดที่ถืออยู่" : "ขายทั้งหมด " + sigTradeOf(r, lock);
+      // Dip (2026-12-26): a tranche not armed stays (the rest is sold) · an armed one goes with this SELL — said
+      if (keepsDip(r)) amt = r.heldWeight == null ? "ขายส่วนที่ไม่ใช่ไม้ Dip" : "ขายส่วนที่ไม่ใช่ไม้ Dip " + sigTradeOf(r, lock) + " → เหลือไม้ Dip " + weight(r.weight);
+      else amt = r.heldWeight == null ? "ขายทั้งหมดที่ถืออยู่" : "ขายทั้งหมด " + sigTradeOf(r, lock);
+      if (r.dip && r.dip.open && r.dip.action === "DIPSELL") extra.push("รวมไม้ Dip " + weight(r.dip.weight) + " — กฎ Dip ก็ขายวันนี้");
     } else if (r.action === "REDUCE") {
       kind = "reduce"; badge = '<span class="sdt-badge sdt-b-reduce">' + LABEL.REDUCE + "</span>"; why = "EMA 12 ≤ EMA 26";
       // no weight known: where to end up, not a sell order of the page's own making — the amount only as "if at the full target"
@@ -496,32 +543,65 @@
       (unconfirmed(r) ? '<span class="sdt-sig-flag">' + UNCONFIRMED + "</span>" : "") + "</span>" +
       '<span class="sdt-sig-amt">' + amt + '</span><span class="sdt-sig-why">' + why + "</span>" +
       extra.map(function (x) { return '<span class="sdt-sig-note">' + esc(x) + "</span>"; }).join("") +
-      // round seven: done it for real → the trades card's form, filled in from this tile (its price and size to correct) ·
-      // 2026-12-18: not done, on purpose → บันทึกว่าไม่ทำ (only a signal with its first day: that is what tells this run
-      // from the next one)
-      (logBtn ? '<span class="sdt-sig-acts"><button type="button" class="gc-btn gc-btn-ghost sdt-sig-log" data-log="' + r.ticker + '" aria-label="บันทึกว่าทำแล้ว ' + r.ticker + '">บันทึกว่าทำแล้ว</button>' +
-        (signalOfRow(r) ? '<button type="button" class="gc-btn gc-btn-ghost sdt-sig-skip" data-skip="' + r.ticker + '" aria-label="บันทึกว่าไม่ทำ ' + r.ticker + '">บันทึกว่าไม่ทำ</button>' : "") + "</span>" : "") + "</div>";
+      actsHtml(r, logBtn, null) + "</div>";
+  }
+  // round seven: done it for real → the trades card's form, filled in from this tile (its price and size to correct) ·
+  // 2026-12-18: not done, on purpose → บันทึกว่าไม่ทำ (only a signal with its first day: that is what tells this run from
+  // the next one) · 2026-12-26: a dip's tile says which of the stock's signals it is (data-kind)
+  function actsHtml(r, logBtn, k) {
+    if (!logBtn) return "";
+    var kd = isDipKind(k) ? ' data-kind="' + k + '"' : "", nm = r.ticker + (isDipKind(k) ? " " + DIP_LABEL[k] : "");
+    return '<span class="sdt-sig-acts"><button type="button" class="gc-btn gc-btn-ghost sdt-sig-log" data-log="' + r.ticker + '"' + kd + ' aria-label="บันทึกว่าทำแล้ว ' + nm + '">บันทึกว่าทำแล้ว</button>' +
+      (signalOfRow(r, k) ? '<button type="button" class="gc-btn gc-btn-ghost sdt-sig-skip" data-skip="' + r.ticker + '"' + kd + ' aria-label="บันทึกว่าไม่ทำ ' + nm + '">บันทึกว่าไม่ทำ</button>' : "") + "</span>";
+  }
+  // Dip (2026-12-26): a dip's own tile — ซื้อ Dip on the buy side after the BUYs (the cash it takes is the last) · ขาย Dip
+  // on the sell side · its own id (sdtSig-TICKER-dip): a stock can carry a main signal too
+  function dipSigHtml(r, lock, al, logBtn, k) {
+    var d = r.dip, buy = k === "DIP", amt, why, extra = [];
+    var money = d.deltaAllocation == null ? "" : " ≈ " + baht(Math.abs(d.deltaAllocation), lock);
+    if (buy) {
+      amt = "ซื้อ " + weight(Math.abs(d.deltaWeight)) + money;
+      why = "ลงจาก High 1 ปี " + signed(r.drawPct) + " · ยังไม่ได้ถือ";
+      if (d.partial) extra.push("ได้เท่าที่เงินเหลือ (ไม้ Dip " + weight(ST.DIP.SIZE) + ")");
+      extra.push("ขายเมื่อเคยปิดเหนือ SMA 200 แล้วกลับมา ≤ SMA 200");
+    } else {
+      // no weight known: what to do is a fact, the amount is not
+      amt = "ขายไม้ Dip ทั้งหมด" + (r.heldWeight == null ? "" : " " + weight(Math.abs(d.deltaWeight)) + money);
+      why = "ไม้ Dip ซื้อ " + thShort(d.boughtOn) + " · เคยปิดเหนือ SMA 200 แล้ว · Close ≤ SMA 200";
+    }
+    if (has(r, "stale")) extra.push("ราคาล่าสุด " + thShort(r.date));
+    var key = sigKey(r.ticker, k), unc = buy && d.unconfirmed;
+    return '<div class="sdt-sig sdt-sig-' + (buy ? "dip" : "dipsell") + (unc ? " sdt-sig-unc" : "") + (al ? " sdt-sig-isnew" : "") + '" id="sdtSig-' + key + '" data-signal="' + key + '" data-kind="' + k + '">' +
+      '<span class="sdt-sig-top"><span class="sdt-badge sdt-b-' + ALERT_BADGE[k] + '">' + DIP_LABEL[k] + '</span><b class="sdt-sig-tk">' + r.ticker + '</b><span class="sdt-sig-g">Grade ' + esc(r.grade) + "</span>" +
+      (al ? '<span class="sdt-sig-new">ใหม่ · วันที่ ' + al.day + "/" + ST.ALERT_DAYS + "</span>" : "") +
+      (unc ? '<span class="sdt-sig-flag">' + UNCONFIRMED + "</span>" : "") + "</span>" +
+      '<span class="sdt-sig-amt">' + amt + '</span><span class="sdt-sig-why">' + why + "</span>" +
+      extra.map(function (x) { return '<span class="sdt-sig-note">' + esc(x) + "</span>"; }).join("") +
+      actsHtml(r, logBtn, k) + "</div>";
   }
   // บันทึกว่าไม่ทำ (2026-12-18 · the user: "เผื่ออยากจะถือ หรือ อยากจะไม่ทำตามกฎ อะไรก็ว่ากันไป"): a row's signal as the
   // skips know it — { ticker, kind, since, date } · null = nothing to trade, or no first day to tell this run by
-  var SKIP_DOES = { SELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ" };
-  function signalOfRow(r) {
+  var SKIP_DOES = { SELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ", DIP: "ไม่ซื้อ Dip", DIPSELL: "ถือไม้ Dip ต่อ" };
+  // dk = a dip's signal (DIP · DIPSELL — 2026-12-26): its own run, from its own first day
+  function signalOfRow(r, dk) {
+    if (isDipKind(dk)) return r.dip && ST.dipKindOf(r) === dk && typeof r.dip.since === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.dip.since) ? { ticker: r.ticker, kind: dk, since: r.dip.since, date: r.date } : null;
     var k = signalKindOf(r);
     // date = the row's latest close: a skip made on that close or before it can still cover this run when its first day was
     // read earlier, in an older scan window (SystemTradingStore.isSkipped — independent review C1)
     return k && typeof r.since === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.since) ? { ticker: r.ticker, kind: k, since: r.since, date: r.date } : null;
   }
   // the skips of this row's signal (the same stock · kind · first day) — more than one when two devices each kept one
-  function skipsOfRow(r, skips) {
-    var s = signalOfRow(r);
+  function skipsOfRow(r, skips, dk) {
+    var s = signalOfRow(r, dk);
     return s ? skips.filter(function (x) { return S.isSkipped(s, [x]); }) : [];
   }
   function isAside(r, skips) { return skipsOfRow(r, skips).length > 0; }
+  function dipAside(r, skips) { var dk = ST.dipKindOf(r); return !!dk && skipsOfRow(r, skips, dk).length > 0; }
   // the line under the signals: each signal set aside, what was decided, why — and the way back (tapped twice)
   function skippedHtml(list, armed) {
     if (!list.length) return "";
     return '<div class="sdt-sig-skipped"><h3 class="sdt-sig-sh">บันทึกว่าไม่ทำ <b>' + list.length + '</b></h3><ul class="sdt-skl">' + list.map(function (x) {
-      var r = x.r, k = signalKindOf(r), ids = x.skips.map(function (y) { return y.id; }).join(",");
+      var r = x.r, k = x.k || signalKindOf(r), ids = x.skips.map(function (y) { return y.id; }).join(",");
       var whys = x.skips.map(function (y) { return y.why; }).filter(function (w) { return !!w; });
       var at = x.skips[0].at, pend = x.skips.some(function (y) { return y.pending; });
       return '<li class="sdt-skl-i"><span class="sdt-badge sdt-b-' + ALERT_BADGE[k] + '">' + ALERT_LABEL[k] + "</span> <b>" + r.ticker + '</b> <span class="sdt-skl-does">' + SKIP_DOES[k] + "</span>" +
@@ -538,16 +618,21 @@
   // signals · armed = the เอากลับมา tapped once (its ids)
   function signalsHtml(res, lock, pm, money, alerts, logBtn, skips, armed) {
     var alertOf = Object.create(null), sk = Array.isArray(skips) ? skips : [], aside = [];
-    (Array.isArray(alerts) ? alerts : []).forEach(function (a) { alertOf[a.ticker] = a; });
-    function kept(r) { var m = skipsOfRow(r, sk); if (m.length) aside.push({ r: r, skips: m }); return !m.length; }
-    var sells = res.rows.filter(function (r) { return r.action === "SELL" || (r.action === "REDUCE" && !reduceDone(r)); }).filter(kept);
-    var buys = res.rows.filter(toppedUp).concat(res.rows.filter(function (r) { return r.action === "BUY"; })).filter(kept);
+    (Array.isArray(alerts) ? alerts : []).forEach(function (a) { alertOf[sigKey(a.ticker, a.kind)] = a; });
+    // each signal = { r: its row, k: a dip's kind (DIP · DIPSELL) or null for the main rule's }
+    function kept(it) { var m = skipsOfRow(it.r, sk, it.k); if (m.length) aside.push({ r: it.r, k: it.k, skips: m }); return !m.length; }
+    function sigs(list, k) { return list.map(function (r) { return { r: r, k: k || null }; }); }
+    function dipRows(k) { return res.rows.filter(function (r) { return ST.dipKindOf(r) === k; }); }
+    var sells = sigs(res.rows.filter(function (r) { return r.action === "SELL" || (r.action === "REDUCE" && !reduceDone(r)); })).concat(sigs(dipRows("DIPSELL"), "DIPSELL")).filter(kept);
+    var buys = sigs(res.rows.filter(toppedUp)).concat(sigs(res.rows.filter(function (r) { return r.action === "BUY"; }))).concat(sigs(dipRows("DIP"), "DIP")).filter(kept);
     var skipped = skippedHtml(aside, armed);
     var waiting = res.rows.filter(function (r) { return has(r, "topup-no-cash"); }).concat(res.rows.filter(function (r) { return r.action === "WAIT"; }));
     var open = res.rows.filter(unjudged), over = res.rows.filter(aboveBand);
     function names(list, mark) { return list.map(function (r) { return "<b>" + r.ticker + "</b>" + (mark && r.held ? " (" + TOPUP + ")" : ""); }).join(" · "); }
     // passing but not served, held above the band, held but not judged: named, quietly — none of them is something to trade
     var wait = waiting.length ? '<p class="sdt-sig-wait">ผ่านครบ 3 เงื่อนไข แต่เงินจัดสรรครบแล้ว: ' + names(waiting, true) + "</p>" : "";
+    var dipWaiting = res.rows.filter(function (r) { return !!r.dip && !r.dip.open && r.dip.action === "WAIT"; });
+    if (dipWaiting.length) wait += '<p class="sdt-sig-wait sdt-sig-dipwait">เข้าเงื่อนไข Dip แต่เงินจัดสรรครบแล้ว: ' + names(dipWaiting, false) + "</p>";
     var above = over.length ? '<p class="sdt-sig-above">ถือเกิน' + BAND + "ของเกรด (ไม่มีสัญญาณขาย): " + over.map(function (r) { return "<b>" + r.ticker + "</b> " + weight(r.currentWeight) + " (ช่วง " + rowBand(r) + ")"; }).join(" · ") + "</p>" : "";
     var unj = open.length ? '<p class="sdt-sig-unj">ถืออยู่แต่ระบบยังไม่ตัดสิน (' + UNJUDGED + " / ไม่มีข้อมูลราคา): " + names(open, false) + "</p>" : "";
     var head = '<h2 class="sdt-sig-h">สัญญาณซื้อ / ขายวันนี้' + (res.asOf ? ' <span class="sdt-sig-asof">จากราคาปิด ' + thLong(res.asOf) + "</span>" : "") + "</h2>";
@@ -558,13 +643,13 @@
     }
     function side(key, title, list, none, tail) {
       return '<div class="sdt-sig-side sdt-sig-side-' + key + '" data-side="' + key + '"><h3 class="sdt-sig-sh">' + title + " <b>" + list.length + "</b></h3>" +
-        (list.length ? '<div class="sdt-sig-list">' + list.map(function (r) { return sigHtml(r, lock, pm, alertOf[r.ticker] || null, logBtn); }).join("") + "</div>" : '<p class="sdt-sig-none">' + none + "</p>") + tail + "</div>";
+        (list.length ? '<div class="sdt-sig-list">' + list.map(function (it) { return sigHtml(it.r, lock, pm, alertOf[sigKey(it.r.ticker, it.k)] || null, logBtn, it.k); }).join("") + "</div>" : '<p class="sdt-sig-none">' + none + "</p>") + tail + "</div>";
     }
     // said where the figures are: whose money the ≈ ฿ is, and the rate behind the share counts (no amount in the line:
     // it reads the same under the lock)
     // a side whose signals are all set aside has one — the rules still say it (the summary, the table): nothing is left to
     // decide there, said so, rather than "no signal"
-    function asideOn(key) { return aside.some(function (x) { var k = signalKindOf(x.r); return (k === "SELL" || k === "REDUCE") === (key === "sell"); }); }
+    function asideOn(key) { return aside.some(function (x) { var k = x.k || signalKindOf(x.r); return (k === "SELL" || k === "REDUCE" || k === "DIPSELL") === (key === "sell"); }); }
     var noneSell = asideOn("sell") ? "ไม่มีสัญญาณขายที่ยังต้องตัดสินใจ — บันทึกว่าไม่ทำไว้ด้านล่าง" : "ไม่มีสัญญาณขาย";
     var noneBuy = asideOn("buy") ? "ไม่มีสัญญาณซื้อที่ยังต้องตัดสินใจ — บันทึกว่าไม่ทำไว้ด้านล่าง" : "ไม่มีสัญญาณซื้อ";
     return '<section class="gc-card gc-neutral sdt-card sdt-signals sdt-sig-on" aria-label="สัญญาณซื้อและขายของวันนี้">' + head +
@@ -670,11 +755,11 @@
         body += '<tr class="sdt-row sdt-outside"><td><span class="sdt-badge sdt-b-watch">นอกระบบ</span></td><td class="sdt-tkcell"><b>หุ้นนอก watchlist</b><small class="sdt-note">' +
           (outside.length ? "<span>" + outside.map(function (o) { return esc(o.ticker) + " " + (o.weightPct != null && o.weightPct > 0 ? weight(o.weightPct) : "(ไม่มีมูลค่า)"); }).join(", ") + "</span> " : "") +
           "<span>ถืออยู่ใน " + PM_NAME + " · ไม่มีสัญญาณในหน้านี้</span> <span>ไม่นับเป็นเงินสด</span></small></td>" +
-          "<td></td><td></td><td></td><td></td><td></td>" +
+          "<td></td><td></td><td></td><td></td><td></td><td></td>" +
           '<td class="gc-cell-num">' + weight(outBp / 100) + '</td><td class="gc-cell-num">' + baht(tt.capital != null ? tt.capital * outBp / 10000 : null, lock) + "</td></tr>";
       }
       body += '<tr class="sdt-row sdt-cash"><td><span class="sdt-badge sdt-b-cash">CASH</span></td><td class="sdt-tkcell"><b>Cash / SGOV</b><small class="sdt-note">เงินที่ยังไม่ได้จัดสรร</small></td>' +
-        "<td></td><td></td><td></td><td></td><td></td>" +
+        "<td></td><td></td><td></td><td></td><td></td><td></td>" +
         '<td class="gc-cell-num">' + weight(tt.cashPct) + '</td><td class="gc-cell-num">' + baht(tt.cashValue, lock) + "</td></tr>";
     }
     // view.crypto (2026-12-18) = the coins' card, drawn already (cryptoCardHtml) — right under the signals
@@ -682,6 +767,7 @@
       sumCard("Total Invested in Stocks", "invested", fig, lock) + sumCard("Cash / SGOV Reserve", "cash", fig, lock) +
       '<article class="gc-card gc-neutral gc-tile sdt-sum"><span class="sdt-sum-t">สัญญาณวันนี้</span><div class="sdt-counts">' +
       COUNTS.map(function (a) { return '<div class="sdt-count sdt-c-' + a.toLowerCase() + '"><span>' + a + '</span><b class="gc-num gc-num-s" data-count="' + a + '">' + c[a] + "</b></div>"; }).join("") +
+      ["DIP", "DIPSELL"].filter(function (a) { return c[a] > 0; }).map(function (a) { return '<div class="sdt-count sdt-c-' + a.toLowerCase() + '"><span>' + DIP_LABEL[a] + '</span><b class="gc-num gc-num-s" data-count="' + a + '">' + c[a] + "</b></div>"; }).join("") +
       "</div></article></section>" +
       boardHtml(res, pm) +
       '<section class="gc-card gc-neutral sdt-card">' + notice +
@@ -690,6 +776,7 @@
       COLS.map(function (h, i) { return "<th" + (i >= 3 ? ' class="gc-cell-num"' : "") + ">" + h + "</th>"; }).join("") +
       "</tr></thead><tbody>" + body + "</tbody></table></div>" +
       '<p class="sdt-legend sdt-tnote">Target Weight · Target Allocation = ขนาดของทั้งสถานะหลังทำตามสัญญาณ — แถว REDUCE 50% และ' + TOPUP + " บอกจำนวนที่ต้องขายออก / ซื้อเพิ่มไว้ใต้ชื่อหุ้น</p>" +
+      '<p class="sdt-legend sdt-hnote">จาก High 1 ปี = ราคาปิดเทียบราคาปิดสูงสุด 252 วันทำการ (Dip: −35% หรือลึกกว่า)</p>' +
       (money ? '<p class="sdt-legend sdt-tnote sdt-money">' + money + "</p>" : "") + "</section>";
   }
   // waiting for the closes — or, with those in, for AI Portfolio Manager to say what is held
@@ -721,13 +808,15 @@
   function alertEmptyHtml(rows) {
     var latest = null;
     rows.forEach(function (r) {
-      var kind = signalKindOf(r);
-      if (!kind || typeof r.since !== "string" || r.since.length < 10) return;
-      if (!latest || r.since > latest.r.since) latest = { r: r, kind: kind };
+      // the main rule's signal and the dip's (2026-12-26), each from its own first day
+      [[signalKindOf(r), r.since], [ST.dipKindOf(r), r.dip ? r.dip.since : null]].forEach(function (p) {
+        if (!p[0] || typeof p[1] !== "string" || p[1].length < 10) return;
+        if (!latest || p[1] > latest.since) latest = { r: r, kind: p[0], since: p[1] };
+      });
     });
     var last = latest
-      ? '<a class="sdt-alert-last" href="#sdtSig-' + esc(latest.r.ticker) + '">สัญญาณล่าสุด <span class="sdt-badge sdt-b-' + ALERT_BADGE[latest.kind] + '">' + ALERT_LABEL[latest.kind] + "</span> <b>" + esc(latest.r.ticker) + "</b>" +
-        "<span>เงื่อนไขครบตั้งแต่ราคาปิด " + thShort(latest.r.since) + " — พ้น " + ST.ALERT_DAYS + " วันทำการแรกแล้ว · ยังอยู่ในบล็อกสัญญาณด้านล่าง</span></a>"
+      ? '<a class="sdt-alert-last" href="#sdtSig-' + esc(sigKey(latest.r.ticker, latest.kind)) + '">สัญญาณล่าสุด <span class="sdt-badge sdt-b-' + ALERT_BADGE[latest.kind] + '">' + ALERT_LABEL[latest.kind] + "</span> <b>" + esc(latest.r.ticker) + "</b>" +
+        "<span>เงื่อนไขครบตั้งแต่ราคาปิด " + thShort(latest.since) + " — พ้น " + ST.ALERT_DAYS + " วันทำการแรกแล้ว · ยังอยู่ในบล็อกสัญญาณด้านล่าง</span></a>"
       : '<p class="sdt-alert-last">ตอนนี้ไม่มีสัญญาณซื้อ / ขายค้างอยู่</p>';
     return '<section class="gc-card gc-neutral sdt-card sdt-alert sdt-alert-empty" aria-label="สัญญาณใหม่ที่ต้องลงมือ"><div class="sdt-alert-head"><span class="sdt-alert-dot" aria-hidden="true"></span>' +
       '<h2 class="sdt-alert-h">ยังไม่มีสัญญาณใหม่</h2>' +
@@ -744,7 +833,7 @@
     var coins = list.some(isCoinAlert), stocks = list.some(function (a) { return !isCoinAlert(a); });
     var items = list.map(function (a) {
       if (isCoinAlert(a)) return coinAlertHtml(a);
-      return '<a class="sdt-alert-item sdt-al-' + a.kind.toLowerCase() + '" href="#sdtSig-' + a.ticker + '" data-alert="' + a.ticker + '">' +
+      return '<a class="sdt-alert-item sdt-al-' + a.kind.toLowerCase() + '" href="#sdtSig-' + sigKey(a.ticker, a.kind) + '" data-alert="' + sigKey(a.ticker, a.kind) + '">' +
         '<span class="sdt-badge sdt-b-' + ALERT_BADGE[a.kind] + '">' + ALERT_LABEL[a.kind] + '</span><b class="sdt-alert-tk">' + a.ticker + "</b>" +
         '<span class="sdt-alert-g">Grade ' + esc(a.grade) + "</span>" +
         '<span class="sdt-alert-day">วันที่ ' + a.day + " จาก " + ST.ALERT_DAYS + "</span>" +
@@ -855,6 +944,7 @@
     "<li><b>" + TOPUP + ":</b> หุ้นที่ HOLD และถือต่ำกว่า" + BAND + "ของเกรด (เช่นเคยถูก REDUCE 50%) ถ้าผ่านครบ 3 ข้อ — EMA 12 &gt; EMA 26 และ Close &gt; SMA 200 และ ROC 63 วัน &gt; 0 — และยังมีเงินเหลือ จะได้เติมจนถึง" + TARGET + "ของเกรด หรือเท่าที่เงินเหลือ · หุ้นที่ถืออยู่ได้เติมก่อนหุ้นเข้าใหม่เสมอ ไม่ว่าเกรดไหน (ในกลุ่มที่" + TOPUP + "ด้วยกันเรียงตามเกรด แล้วตาม Momentum Score) · ระบบรู้ว่าถือต่ำกว่าช่วงจากน้ำหนักที่ถือ ตัวที่ไม่มีน้ำหนักถูกนับว่าถือเต็ม" + TARGET + " · ลดหรือเติมแล้วให้แก้มูลค่าที่หน้า " + PM_NAME + " (หรือน้ำหนักที่กรอกเอง) ไม่อย่างนั้นสัญญาณเดิมจะขึ้นซ้ำ</li>" +
     "<li><b>เงินที่เหลือ:</b> 100% − น้ำหนักหลังทำตามสัญญาณของหุ้นที่ถือ (HOLD = ที่ถืออยู่ · REDUCE 50% = ครึ่งหนึ่งของ" + TARGET + " หรือเท่าที่ถืออยู่ถ้าน้อยกว่านั้น · SELL = 0) − หุ้นที่ถืออยู่นอก watchlist · ใช้น้ำหนักที่ถือจริง ตัวที่ไม่มีน้ำหนักนับตาม" + TARGET + "ของเกรด · ถ้าน้ำหนักที่ถือรวมกันเกิน 100% หน้าจะเตือน — และถ้าหลัง SELL / REDUCE 50% ยังเกินอยู่ รอบนั้นไม่มีตัวใหม่หรือ" + TOPUP + "</li>" +
     "<li><b>เข้าใหม่:</b> หลัง" + TOPUP + "หุ้นที่ถืออยู่แล้ว เงินที่เหลือไล่ตามลำดับเกรด (ค่าเริ่มต้น A → B → C) · ในเกรดเดียวกันเรียงตาม Momentum Score (0.5 × ROC 63 วัน + 0.5 × ROC 126 วัน) · BUY เมื่อ EMA 12 &gt; EMA 26 และ Close &gt; SMA 200 และ ROC 63 วัน &gt; 0 · ได้น้ำหนัก min(" + TARGET + "ของเกรด, เงินที่เหลือ) จนเงินหมด (หยุดเมื่อเหลือไม่เกิน 0.1%)</li>" +
+    "<li><b>Dip:</b> ซื้อเฉพาะหุ้นเกรด A และ B (ห้ามเกรด C) ที่ยังไม่ได้ถือเลย เมื่อราคาปิดลงจาก High 1 ปี (ราคาปิดสูงสุด 252 วันทำการ) ตั้งแต่ 35% ขึ้นไป · ไม้ละ " + ST.DIP.SIZE + "% ของพอร์ต นับรวมใน" + TARGET + "ของเกรด · ใช้เงินที่เหลือหลังสุด (หลัง" + TOPUP + "และหุ้นเข้าใหม่) · ซื้อแล้วติดธง armed เมื่อราคาปิดเหนือ SMA 200 · ขายไม้ Dip ทั้งหมดเมื่อเคย armed แล้วและราคาปิดกลับมา ≤ SMA 200 — ก่อน armed กฎหลัก (SELL · REDUCE 50%) ไม่ขายไม้ Dip · ขายไม้ Dip แล้ว ตัวนั้นซื้อ Dip ใหม่ได้ต่อเมื่อราคาปิดกลับขึ้นเหนือเส้น −35% ก่อน (รีเซ็ต) · ไม้ Dip อ่านจากไม้ที่บันทึกว่าทำแล้วใน Decision Journal · ซื้อ Dip · ขาย Dip ขึ้นแจ้งเตือน " + ST.ALERT_DAYS + " วันทำการแรกเหมือนสัญญาณอื่น</li>" +
     "<li><b>ที่มาของหุ้นที่ถือ:</b> ค่าเริ่มต้นดึงหุ้นที่ถือและน้ำหนักจากหน้า " + PM_NAME + " (อ่านอย่างเดียว หน้านี้ไม่แก้อะไรที่นั่น) — น้ำหนัก = มูลค่าที่ถือ ÷ (หุ้นต่างประเทศที่ถือ + เงินสดรอซื้อ) · ถ้าเงินสดรอซื้อในหน้านั้นยังใช้ไม่ได้ จะคิดเทียบกับมูลค่าหุ้นต่างประเทศใน Quarterly Editor หรือจากหุ้นที่ถือรวมกันแทน (การ์ดหุ้นที่ถือบอกว่ารอบนี้ใช้ฐานไหน) · หุ้นที่ถืออยู่นอก watchlist ไม่มีสัญญาณและไม่นับเป็นเงินสด · SGOV นับเป็นเงินสด · เลือก “กรอกเอง” ได้ · ถ้าอ่านจากหน้านั้นไม่ได้ จะใช้ค่าที่อ่านได้ครั้งล่าสุดพร้อมบอกเวลา (ถ้ายังไม่เคยอ่านได้เลย จะใช้ค่าที่กรอกเองพร้อมแจ้งเตือน)</li>" +
     "<li><b>การ์ดลงทุน · เงินสด:</b> ตัวเลขใหญ่ = ตอนนี้ — เมื่อดึงจากหน้า " + PM_NAME + " เป็นตัวเลขเดียวกับหน้านั้น (ลงทุน ฿ · เงินสดพร้อมวาง ฿ · หุ้นนอก watchlist และ SGOV นับเป็นเงินลงทุนแบบหน้านั้น) · บรรทัด “หลังทำตามสัญญาณวันนี้” = ตอนนี้ + ที่สัญญาณให้ซื้อ − ที่สัญญาณให้ขาย</li>" +
     "<li><b>จำค่าไว้:</b> เปิดหน้านี้จะแสดงผลสแกนล่าสุดที่จำไว้ในเครื่องนี้ทันที โดยไม่ดึงราคาใหม่ และอ่านหุ้นที่ถือจาก " + PM_NAME + " ใหม่เงียบ ๆ (ไม่ดึงราคา) · ราคาจะถูกดึงใหม่เมื่อกด " + SCAN_LABEL + " หรือ Load Latest Data เท่านั้น — กด Load Latest Data จากหน้าไหนก็ได้ ระบบสแกนให้เบื้องหลังแล้วจำผลไว้</li>" +
@@ -881,8 +971,10 @@
   // `now` is the scan's own moment, never the moment of drawing: a redraw hours later shows the same closes
   function result(held) {
     held = held || heldNow();
+    // Dip (2026-12-26): the tranches held (Decision Journal's fills, kept by whoever read it last) in the same money
+    var dp = S.dipsInput({ held: held, series: state.series, now: state.scanAt, fx: state.fx ? state.fx.thb : null, base: capitalNow(held) });
     return ST.scan({ series: state.series, holdings: held.holdings, weights: held.weights, outside: held.outsidePct, capital: capitalNow(held), fx: state.fx ? state.fx.thb : null,
-      now: state.scanAt, watchlist: watchlistOf(state.cfg) });
+      now: state.scanAt, watchlist: watchlistOf(state.cfg), dips: dp.dips, dipExits: dp.dipExits, soldOut: dp.soldOut });
   }
   // tickers watched that no scan has fetched (added since the last one) — their rows say "no data" until Refresh
   function unscannedNow() { return tickers().filter(function (tk) { return !own(state.series, tk) && state.failed.indexOf(tk) < 0; }); }
@@ -1267,18 +1359,18 @@
     // round seven: a signal acted on for real → the trades form, filled in from that row
     each(root.querySelectorAll(".sdt-sig-log"), function (b) {
       b.addEventListener("click", function () {
-        var tk = b.getAttribute("data-log"), rows = state.lastRes ? state.lastRes.rows : [];
+        var tk = b.getAttribute("data-log"), kind = b.getAttribute("data-kind"), rows = state.lastRes ? state.lastRes.rows : [];
         var row = null;
         each(rows, function (r) { if (r.ticker === tk) row = r; });
-        if (trades && row) trades.prefill(row);
+        if (trades && row) trades.prefill(row, isDipKind(kind) ? kind : null);
       });
     });
     // 2026-12-18: not acted on, on purpose → the short form of บันทึกว่าไม่ทำ (the trades card's slot)
     each(root.querySelectorAll(".sdt-sig-skip"), function (b) {
       b.addEventListener("click", function () {
-        var tk = b.getAttribute("data-skip"), row = null;
+        var tk = b.getAttribute("data-skip"), kind = b.getAttribute("data-kind"), row = null;
         each(state.lastRes ? state.lastRes.rows : [], function (r) { if (r.ticker === tk) row = r; });
-        if (trades && row) trades.skip(row, signalKindOf(row));
+        if (trades && row) trades.skip(row, isDipKind(kind) ? kind : signalKindOf(row));
       });
     });
     // เอากลับมา: tapped once it asks, twice the skip is deleted from Decision Journal and the tile is back

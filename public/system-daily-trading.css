@@ -142,6 +142,9 @@
 .sdt-sig-reduce { background: var(--sdt-reduce-bg); border-color: rgba(251, 146, 60, 0.45); box-shadow: inset 5px 0 0 var(--sdt-reduce); }
 .sdt-sig-buy { background: var(--sdt-buy-bg); border-color: rgba(52, 211, 153, 0.45); box-shadow: inset 5px 0 0 var(--sdt-buy); }
 .sdt-sig-topup { background: var(--sdt-hold-bg); border-color: rgba(52, 211, 153, 0.45); box-shadow: inset 5px 0 0 var(--sdt-buy); }
+/* Dip (2026-12-26): its own tiles — a dashed edge tells them from the main rule's buy and sell */
+.sdt-sig-dip { background: var(--sdt-buy-bg); border-color: rgba(52, 211, 153, 0.45); border-style: dashed; box-shadow: inset 5px 0 0 var(--sdt-buy); }
+.sdt-sig-dipsell { background: var(--sdt-sell-bg); border-color: rgba(255, 92, 122, 0.45); border-style: dashed; box-shadow: inset 5px 0 0 var(--sdt-sell); }
 /* not settled yet (a stock whose price did not load could still take this cash): the warning edge wins over the action's,
    the outline is dashed, and the item says so in words */
 .sdt-sig.sdt-sig-unc { border-style: dashed; box-shadow: inset 5px 0 0 var(--sdt-warn); }
@@ -269,6 +272,7 @@
 .sdt-row.sdt-buy.sdt-unconfirmed > td { background: rgba(16, 196, 128, 0.06); }
 .sdt-row.sdt-unconfirmed > td:first-child, .sdt-row.sdt-hold.sdt-topup.sdt-unconfirmed > td:first-child { box-shadow: inset 3px 0 0 var(--sdt-warn); }
 .sdt-row.sdt-unconfirmed .sdt-b-buy { background: transparent; color: var(--sdt-buy); box-shadow: inset 0 0 0 1px var(--sdt-buy); }
+.sdt-b-dip { letter-spacing: 0; border: 1px dashed currentColor; }
 .sdt-note .sdt-note-warn { color: var(--sdt-warn); }
 .sdt-badge { display: inline-block; min-width: 56px; text-align: center; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800; letter-spacing: 0.05em; white-space: nowrap; }
 .sdt-b-wait, .sdt-b-watch { letter-spacing: 0; font-weight: 700; }   /* Thai labels: no tracking */

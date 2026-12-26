@@ -46,7 +46,7 @@ function bars(closes, last) {
   return closes.map(function (c, i) { return { date: new Date(end - (closes.length - 1 - i) * 864e5).toISOString().slice(0, 10), close: c }; });
 }
 function up(step) { return bars(chain(100, [[288, step]])); }
-var DOWN = function () { return bars(chain(500, [[288, -1]])); };
+var DOWN = function () { return bars(chain(500, [[288, -0.5]])); };   // −26% from its 1-year high: under SMA 200, EMA bear, not a dip (Dip 2026-12-26: −35% or more)
 var EMA_BEAR_ABOVE = function () { return bars(chain(100, [[258, 1], [30, -2]])); };                  // EMA 12 < EMA 26 · still above SMA 200 · last close $298
 var BULL_ROC_NEG = function () { return bars(chain(100, [[225, 1], [30, -2], [33, 0.6]])); };         // EMA bull · above SMA 200 · ROC 63 < 0
 var SHORT_UP = function () { return bars(chain(100, [[128, 1]])); };
@@ -444,7 +444,7 @@ console.log("== signals table ==");
 var head = RH.slice(RH.indexOf("<thead"), RH.indexOf("</thead>"));
 // the user (2026-12-17): "Est. Shares เอาออกได้เลย" — the column is gone; the amount to trade (with its shares) stays in the
 // signal cards and under the REDUCE 50% / เติมกลับ tickers
-var COLS = ["Action", "Ticker", "Grade", "Close ($)", "EMA 12 vs 26", "vs SMA 200 (%)", "ROC 3M (%)", "Target Weight (%)", "Target Allocation (฿)"];
+var COLS = ["Action", "Ticker", "Grade", "Close ($)", "EMA 12 vs 26", "vs SMA 200 (%)", "ROC 3M (%)", "จาก High 1 ปี (%)", "Target Weight (%)", "Target Allocation (฿)"];   // + จาก High 1 ปี (Dip, 2026-12-26)
 t("columns in the spec's order — no Est. Shares column any more", same((head.match(/<th(?: [^>]*)?>([^<]*)</g) || []).map(function (s) { return s.replace(/<th(?: [^>]*)?>/, "").replace(/<$/, ""); }), COLS) && RH.indexOf("Est. Shares") < 0, head);
 t("…every row has as many cells as there are columns (9) — stock rows, the outside row and the Cash / SGOV row",
   (RH.match(/<tr class="sdt-row[^"]*"[^>]*>[\s\S]*?<\/tr>/g) || []).every(function (tr) { return count(tr, /<td[ >]/g) === COLS.length; }) &&
@@ -462,7 +462,7 @@ t("…META's EMA 12 is below EMA 26 and its ROC 3M below 0 too — neither is wh
   RES.rows.filter(function (r) { return r.ticker === "META"; })[0].roc63 < 0 && RES.rows.filter(function (r) { return r.ticker === "META"; })[0].emaBull === false && /12 ≤ 26/.test(meta) && meta.indexOf("EMA 12 ≤ EMA 26") < 0 && meta.indexOf("ROC 3M ≤ 0") < 0 && text(tileOf(RH, "META")).indexOf("ROC") < 0 && text(tileOf(RH, "META")).indexOf("EMA") < 0, meta);
 t("ไม่ครบเงื่อนไข row AMZN: says which rules fail · no target figures (—)", rowOf(RH, "AMZN").indexOf("EMA 12 ≤ EMA 26") >= 0 && rowOf(RH, "AMZN").indexOf("Close ≤ SMA 200") >= 0 && rowOf(RH, "AMZN").indexOf("ROC 3M ≤ 0") >= 0 && count(rowOf(RH, "AMZN"), />—</g) === 2, rowOf(RH, "AMZN"));
 t("SPCX (128 bars): ไม่ครบเงื่อนไข · says the history is too short for SMA 200", /ประวัติ 128 วันทำการ[^<]*SMA 200/.test(rowOf(RH, "SPCX")) && /sdt-b-watch">ไม่ครบเงื่อนไข</.test(rowOf(RH, "SPCX")), rowOf(RH, "SPCX"));
-t("CBRS (no data): the badge says ไม่มีข้อมูล — not \"conditions not met\" · every figure is —", /sdt-b-watch">ไม่มีข้อมูล</.test(rowOf(RH, "CBRS")) && rowOf(RH, "CBRS").indexOf("ไม่มีข้อมูลราคา") >= 0 && count(rowOf(RH, "CBRS"), />—</g) === 6, rowOf(RH, "CBRS"));
+t("CBRS (no data): the badge says ไม่มีข้อมูล — not \"conditions not met\" · every figure is —", /sdt-b-watch">ไม่มีข้อมูล</.test(rowOf(RH, "CBRS")) && rowOf(RH, "CBRS").indexOf("ไม่มีข้อมูลราคา") >= 0 && count(rowOf(RH, "CBRS"), />—</g) === 7, rowOf(RH, "CBRS"));   // 7 figures since จาก High 1 ปี (2026-12-26)
 t("NVDA (last close 10 ธ.ค.): the row shows its own date", /ราคาล่าสุด 10 ธ\.ค\./.test(rowOf(RH, "NVDA")), rowOf(RH, "NVDA"));
 t("Cash / SGOV row: 65% · ฿6,500", /65%[\s\S]*฿6,500/.test(RH.slice(RH.indexOf('<tr class="sdt-row sdt-cash"'))));
 t("a stock that passes but finds no cash: badge รอเงิน, its own row class, the reason, no target figures", /class="sdt-row sdt-wait"/.test(rowOf(FH, "HOOD")) && /sdt-b-wait">รอเงิน</.test(rowOf(FH, "HOOD")) && /ผ่านเงื่อนไข[^<]*เงินจัดสรรครบแล้ว/.test(rowOf(FH, "HOOD")) && count(rowOf(FH, "HOOD"), />—</g) === 2, rowOf(FH, "HOOD"));
@@ -1028,7 +1028,7 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("before the page runs there is no #sdtConfig / #sdtHoldings / #sdtResults (the page must put them there itself)", root.querySelector("#sdtConfig") === null && root.querySelector("#sdtHoldings") === null && root.querySelector("#sdtResults") === null);
   await L.P.load(root);
   t("first load mounts the alert banner (round six), the two-sets warning slot (2026-12-18), the config bar, the holdings card, the results, the real-trades card and its form slot (round seven) (in that order) and the rules — once", root.mounts === 1 && same(root.boxes.map(function (b) { return b.id; }), ["sdtAlert", "sdtSync", "sdtConfig", "sdtHoldings", "sdtResults", "sdtTrades", "sdtTrForm"]) && /<details class="[^"]*sdt-rules/.test(root.innerHTML), [root.mounts, root.boxes.map(function (b) { return b.id; })]);
-  t("19 requests, one per ticker, to /api/ohlc with 420 days (≥ 250 trading days)", L.calls.length === 19 && ALL.every(function (tk) { return L.calls.indexOf("/api/ohlc?symbol=" + tk + "&days=420") >= 0; }), L.calls.slice(0, 3));
+  t("19 requests, one per ticker, to /api/ohlc with 760 days (≥ 250 trading days · the Dip rule, 2026-12-26: a 1-year high behind every bar it judges)", L.calls.length === 19 && ALL.every(function (tk) { return L.calls.indexOf("/api/ohlc?symbol=" + tk + "&days=760") >= 0; }), L.calls.slice(0, 3));
   t("…and, the holdings being typed by hand, AI Portfolio Manager is not asked anything", L.pmCalls.length === 0 && /data-src="manual" aria-pressed="true"/.test(holdingsOf(root)) && root.querySelector("#sdtHoldings").draws === 1, L.pmCalls);
   var res = resultsOf(root);
   t("after loading: the table is drawn with the stored holdings applied (META SELL · PLTR HOLD) and the EOD date shows, with when it was scanned", /sdt-b-sell">SELL</.test(rowOf(res, "META")) && /sdt-b-hold">HOLD</.test(rowOf(res, "PLTR")) && /<b>14 ธ\.ค\. 2569<\/b> · สแกนเมื่อ [^<]+ น\./.test(asofOf(root)), asofOf(root));
@@ -1806,7 +1806,7 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   // the user: "ให้มีการ alert เมื่อครบทุกเงื่อนไข โดยให้เน้นแสดงทันที และค้างไว้ 3 วันแรกที่สัญญาณที่ต้อง action ครบ"
   // META held, falls through its SMA 200 on the last close (Mon 14 Dec) → SELL, day 1 · SHOP's three conditions are met
   // for the first time on that close → BUY, day 1 · PLTR held and healthy all along → HOLD, nothing to alert
-  var CRASH = function () { return bars(chain(100, [[287, 1], [1, -250]])); };
+  var CRASH = function () { return bars(chain(100, [[287, 1], [1, -125]])); };   // 387 → 262: −32% (under SMA 200, not a dip — the Dip rule, 2026-12-26, starts at −35%)
   var JUMP = function () { return bars(chain(300, [[287, -0.5], [1, 200]])); };
   function alertSeries(tk) { return tk === "META" ? CRASH() : tk === "SHOP" ? JUMP() : tk === "PLTR" ? up(1) : tk === "CBRS" ? undefined : DOWN(); }
   function alertOf(root) { return root.querySelector("#sdtAlert").innerHTML; }
@@ -1922,7 +1922,7 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
     pick(rtw, ".sdt-tk", "data-tk", "CRWD") && pick(rtw, ".sdt-tk", "data-tk", "CRWD").getAttribute("aria-pressed") === "false", resultsOf(rtw).slice(resultsOf(rtw).indexOf("sdt-unscanned") - 40, resultsOf(rtw).indexOf("sdt-unscanned") + 260));
   rtw.querySelector("#sdtScan").fire("click");
   await TW.P.load(rtw);
-  t("Refresh → 20 requests this time (CRWD's included) · the line is gone and CRWD has its signal", TW.calls.length === 39 && TW.calls.indexOf("/api/ohlc?symbol=CRWD&days=420") >= 0 && resultsOf(rtw).indexOf("sdt-unscanned") < 0 && /data-action="(BUY|WAIT)"/.test(rowOf(resultsOf(rtw), "CRWD")), rowOf(resultsOf(rtw), "CRWD").slice(0, 200));
+  t("Refresh → 20 requests this time (CRWD's included) · the line is gone and CRWD has its signal", TW.calls.length === 39 && TW.calls.indexOf("/api/ohlc?symbol=CRWD&days=760") >= 0 && resultsOf(rtw).indexOf("sdt-unscanned") < 0 && /data-action="(BUY|WAIT)"/.test(rowOf(resultsOf(rtw), "CRWD")), rowOf(resultsOf(rtw), "CRWD").slice(0, 200));
   addTk("CRWD");
   t("adding it again is refused — said, nothing saved twice", tkMsg() === "CRWD ติดตามอยู่แล้ว" && TW.saved().tickers.length === 20);
   addTk("sgov", null, true);
@@ -2190,7 +2190,7 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   var tagged = srv(TJ, "t_untag001");
   t("…saved on the same trade (no copy): tagged sdt with the baht, its own shares and price (3 @ $230 — not worked out), its note, its fee (Decision Journal's own profit counts it) and createdAt kept, the close before that day as its signal · no longer offered",
     tagged.source === "sdt" && tagged.thb === 23500 && tagged.qty === 3 && tagged.price === 230 && tagged.px === undefined && tagged.note === "จาก Journal" && tagged.fee === 1.5 && tagged.createdAt === J_UNTAG.createdAt &&
-      same(tagged.signal, { date: "2026-12-02", close: 224, action: null, thb: null, shares: null }) &&
+      same(tagged.signal, { date: "2026-12-02", close: 362, action: null, thb: null, shares: null }) &&
       TJ.jr.doc.trades.filter(function (x) { return x.id === "t_untag001"; }).length === 1 && trOf(rt).indexOf("sdt-tr-tag") < 0 && /data-cy="AMZN\|/.test(trOf(rt)), tagged);
 
   // ---- the lock closes a form showing a stored fill · an open form is not rebuilt by other redraws
@@ -2732,13 +2732,13 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   var pwTag = /system-trading-pm-write\.js\?v=([\w-]+)/.exec(html), ttTag = /system-daily-trading-trades\.js\?v=([\w-]+)/.exec(html), lTag = /system-trading-ledger\.js\?v=([\w-]+)/.exec(html);
   t("2026-12-24: portfolio-core.js (the very copy AI Portfolio Manager's page loads) and system-trading-pm-write.js load before the trades card · the trades, ledger and writer tags end with each module's own version",
     iCore >= 0 && iCore < iTT && iPw > iL && iPw < iTT && !!coreTag && (function () { var m = /portfolio-core\.js\?v=([\w-]+)/.exec(read("portfolio-manager.html")); return !!m && m[1] === coreTag[1]; })() &&
-      !!pwTag && new RegExp("-" + A.ctx.SystemDailyTradingTrades.VERSION + "$").test(ttTag[1]) && /-sdtl-2$/.test(lTag[1]) && /-sdtpw-1$/.test(pwTag[1]) && /VERSION = "sdtpw-1"/.test(read("system-trading-pm-write.js")),
+      !!pwTag && new RegExp("-" + A.ctx.SystemDailyTradingTrades.VERSION + "$").test(ttTag[1]) && /-sdtl-3$/.test(lTag[1]) && /-sdtpw-1$/.test(pwTag[1]) && /VERSION = "sdtpw-1"/.test(read("system-trading-pm-write.js")),
     [iCore, iPw, iL, iTT, coreTag && coreTag[1], pwTag && pwTag[1], ttTag && ttTag[1]]);
   // 2026-12-19: the real vs system card — system-trading-port.js → system-daily-trading-vs.js after the trades card, before the page
   var iPort = html.indexOf("/system-trading-port.js?v="), iVs = html.indexOf("/system-daily-trading-vs.js?v=");
   var portTag = /system-trading-port\.js\?v=([\w-]+)/.exec(html), vsTag = /system-daily-trading-vs\.js\?v=([\w-]+)/.exec(html);
   t("2026-12-19: system-trading-port.js → system-daily-trading-vs.js load after the trades card and before the page · each tag ends with its module's own version · the menu's background scan does not load them",
-    iPort > iTT && iVs > iPort && iP > iVs && !!portTag && /-sdtp-2$/.test(portTag[1]) && !!vsTag && /-sdtv-2$/.test(vsTag[1]) &&
+    iPort > iTT && iVs > iPort && iP > iVs && !!portTag && /-sdtp-3$/.test(portTag[1]) && !!vsTag && /-sdtv-3$/.test(vsTag[1]) &&
       !/system-trading-port|system-daily-trading-vs/.test(sdtList ? sdtList[1] : ""), [iTT, iPort, iVs, iP]);
   t("…the page's six files moved on from 20261218-r10-sdt-7 together (the page script changed) — no html still loads an r10 copy",
     tags[0] !== "20261218-r10-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r10-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r10-sdt-7") >= 0; })]);
@@ -2752,7 +2752,11 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
 
   // 2026-12-24 (r14): the page script (a fill wrote AI Portfolio Manager → PM read again) and the stylesheet (the baht-only form) changed
   t("…and on from 20261224-r13-sdt-7 together (2026-12-24 · r14) — no html still loads an r13 copy",
-    tags[0] === "20261224-r14-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r13-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r13-sdt-7") >= 0; })]);
+    tags[0] !== "20261224-r13-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r13-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r13-sdt-7") >= 0; })]);
+
+  // 2026-12-26 (r15 · the Dip rule): the engine moved to sdt-8 (dips) and the store / page / stylesheet changed with it
+  t("…and on from 20261224-r14-sdt-7 together (2026-12-26 · r15 · sdt-8, the Dip rule) — no html still loads an r14 copy",
+    tags[0] === "20261226-r15-sdt-8" && htmls0().every(function (f) { return read(f).indexOf("r14-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r14-sdt-7") >= 0; })]);
 
   var nav = read("app-navigation.js");
   // the user, 2026-12-16 (round five): "ย้าย menu System Daily Trading ไปอยู่ใต้ AI Portfolio Manager"
@@ -2767,8 +2771,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("vercel.json: /system-daily-trading → /system-daily-trading.html, before the SPA catch-all (which stays last)",
     (vj.rewrites || []).some(function (r) { return r.source === "/system-daily-trading" && r.destination === "/system-daily-trading.html"; }) && rw.indexOf("/system-daily-trading") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-4));
   var htmls = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); });
-  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45|20261218-nav-46|20261219-nav-47|20261223-nav-48|20261224-nav-49|20261224-nav-50|20261224-nav-51|20261224-nav-52)"/.test(read(f)); });
-  t("every page loads the new menu (no nav-39 … nav-52 left · 2026-12-25 nav-53: menu without Compare / Backtest Lab / Magic Formula / Data Snapshot / Settings / AI Investment Assistant)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261225-nav-53") >= 0; }), old);
+  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45|20261218-nav-46|20261219-nav-47|20261223-nav-48|20261224-nav-49|20261224-nav-50|20261224-nav-51|20261224-nav-52|20261225-nav-53)"/.test(read(f)); });
+  t("every page loads the new menu (no nav-39 … nav-53 left · 2026-12-26 nav-54: SDT_SCRIPTS sdt-8 + the Dip alerts on the badge)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261226-nav-54") >= 0; }), old);
   var css = read("system-daily-trading.css");
   // is there a rule that names exactly this selector (alone or in a list) and whose declarations match?
   function ruleWith(sheet, sel, re) {
@@ -3356,6 +3360,133 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("stylesheet: the card's grids keep the card's width (minmax(0, 1fr)) — a wide table scrolls in its own wrap on a 390 px phone",
     [".sdt-vs", ".sdt-vs-chart", ".sdt-vs-money", ".sdt-vs-mores"].every(function (sel) { return ruleWith(css, sel, /grid-template-columns:\s*minmax\(0,\s*1fr\)/); }),
     [".sdt-vs", ".sdt-vs-chart", ".sdt-vs-money", ".sdt-vs-mores"].filter(function (sel) { return !ruleWith(css, sel, /grid-template-columns:\s*minmax\(0,\s*1fr\)/); }));
+  console.log("== 2026-12-26: Dip — grade A/B, not held, −35% or more from the 1-year high ==");
+  // the user: "เพิ่มเติมเงื่อนไขให้ model7C เป็นการซื้อหุ้น Dip ซึ่งจะซื้อเฉพาะหุ้นเกรด A และ B เท่านั้น (ห้ามซื้อเกรด C) เมื่อราคาลดลง
+  //   >= 35% จากจุดสูงสุด 1 ปี … ขนาดไม้เริ่มต้น 4% ของ NAV ต่อไม้ เมื่อซื้อแล้ว ติดธง armed เมื่อราคาปิด > SMA 200; ขายออก 100%
+  //   ของไม้ Dip เมื่อเคย armed แล้วและราคากลับมา <= SMA 200"
+  // DDOG (B, not held): −0.5 a day, then −70 on 14 ธ.ค. → −40.5% from its 1-year high ($481.50) on that close only → DIP day 1
+  // META (A, held, its whole holding a dip bought 2 พ.ย. — the journal's fill): up, then under SMA 200 on 14 ธ.ค. → armed → DIPSELL day 1
+  var DIPDROP = function () { return bars(chain(500, [[287, -0.5], [1, -70]])); };
+  var DCRASH = function () { return bars(chain(100, [[287, 1], [1, -125]])); };
+  function dipSeries(tk) { return tk === "DDOG" || tk === "INTC" ? DIPDROP() : tk === "META" ? DCRASH() : tk === "PLTR" ? up(1) : tk === "SHOP" ? up(2) : tk === "CBRS" ? undefined : DOWN(); }
+  function dipJournal(fills) { return { v: 1, updatedAt: "2026-11-02T03:00:00.000Z", entries: [], trades: fills }; }
+  // a tile's button: its stock and which of its signals (data-kind DIP · DIPSELL · none = the main one)
+  function rtile(root, sel, tk, kind) { var attr = sel === ".sdt-sig-skip" ? "data-skip" : "data-log"; return root.querySelectorAll(sel).filter(function (b) { return b.getAttribute(attr) === tk && b.getAttribute("data-kind") === kind; })[0]; }
+  var DFILL = jfill("t_metadip1", "2026-11-02", "META", "buy", 1000, 300, 10200000, { date: "2026-10-30", close: 300, action: "DIP", thb: 400, shares: 0.04 });
+  var DP = await openPage({ series: dipSeries, storedV2: MANUAL, journal: dipJournal([DFILL]), now: TJ_NOW });
+  var dph = resultsOf(DP.r);
+  var dHead = dph.slice(dph.indexOf("<thead"), dph.indexOf("</thead>"));
+  t("the table has a column จาก High 1 ปี (after ROC 3M) · every row still has one cell a column",
+    same((dHead.match(/<th(?: [^>]*)?>([^<]*)</g) || []).map(function (s) { return s.replace(/<th(?: [^>]*)?>/, "").replace(/<$/, ""); }).slice(6, 8), ["ROC 3M (%)", "จาก High 1 ปี (%)"]) &&
+      (dph.match(/<tr class="sdt-row[^"]*"[^>]*>[\s\S]*?<\/tr>/g) || []).every(function (tr) { return count(tr, /<td[ >]/g) === 10; }), dHead);
+  t("DDOG's row: ซื้อ Dip (not ไม่ครบเงื่อนไข) · its target 4% · ฿400 · −40.50% from its 1-year high · the line under it says why",
+    /sdt-b-buy sdt-b-dip">ซื้อ Dip</.test(rowOf(dph, "DDOG")) && /data-dip="DIP"/.test(rowOf(dph, "DDOG")) && rowOf(dph, "DDOG").indexOf(">4%<") > 0 && rowOf(dph, "DDOG").indexOf("฿400") > 0 &&
+      rowOf(dph, "DDOG").indexOf("−40.50%") > 0 && /ลงจาก High 1 ปี −40\.50% · เกรด B — ซื้อไม้ Dip 4% ≈ ฿400/.test(rowOf(dph, "DDOG")), rowOf(dph, "DDOG").slice(0, 900));
+  t("a stock not at −35% shows how far it is (AMZN −26.xx%) and is no dip", /−2[56]\.\d\d%/.test(rowOf(dph, "AMZN")) && rowOf(dph, "AMZN").indexOf("Dip") < 0, rowOf(dph, "AMZN").slice(0, 500));
+  t("grade C is never a dip: INTC down as far as DDOG (−40.50%) — the column says so, nothing else does (no ซื้อ Dip badge · no dip tile · no dip line)",
+    rowOf(dph, "INTC").indexOf("−40.50%") > 0 && rowOf(dph, "INTC").indexOf("Dip") < 0 && rowOf(dph, "INTC").indexOf("data-dip") < 0 && dph.indexOf('data-signal="INTC-dip"') < 0, rowOf(dph, "INTC").slice(0, 700));
+  t("the High column is explained once under the table, in a line of its own (the target-columns line is unchanged)",
+    count(dph, /จาก High 1 ปี = /g) === 1 && /<p class="sdt-legend sdt-hnote">จาก High 1 ปี = ราคาปิดเทียบราคาปิดสูงสุด 252 วันทำการ \(Dip: −35% หรือลึกกว่า\)<\/p>/.test(dph));
+  t("META's row: ขาย Dip — its whole holding is the dip bought 2 พ.ย., armed (it closed above SMA 200 since), back under it → all of it out",
+    /sdt-b-sell sdt-b-dip">ขาย Dip</.test(rowOf(dph, "META")) && /data-dip="DIPSELL"/.test(rowOf(dph, "META")) && /ไม้ Dip ซื้อ 2 พ\.ย\. · เคยปิดเหนือ SMA 200 แล้ว · Close ≤ SMA 200 — ขายไม้ Dip ทั้งหมด/.test(rowOf(dph, "META")) &&
+      rowOf(dph, "META").indexOf("ขายออกทั้งหมด") < 0, rowOf(dph, "META").slice(0, 900));
+  t("the signals block: DDOG's dip tile on the buy side, after the BUYs (id sdtSig-DDOG-dip · ซื้อ Dip · ซื้อ 4% ≈ ฿400 · why) · META's ขาย Dip on the sell side · no SELL tile for META",
+    /<div class="sdt-sig sdt-sig-dip[^"]*" id="sdtSig-DDOG-dip" data-signal="DDOG-dip" data-kind="DIP">/.test(dph) && /ซื้อ Dip/.test(sigOf(dph, "DDOG-dip")) && /ซื้อ 4% ≈ ฿400/.test(sigOf(dph, "DDOG-dip")) &&
+      /ลงจาก High 1 ปี −40\.50%/.test(sigOf(dph, "DDOG-dip")) && dph.indexOf('data-signal="SHOP"') < dph.indexOf('data-signal="DDOG-dip"') &&
+      /<div class="sdt-sig sdt-sig-dipsell[^"]*" id="sdtSig-META-dip" data-signal="META-dip" data-kind="DIPSELL">/.test(dph) && /ขายไม้ Dip ทั้งหมด/.test(sigOf(dph, "META-dip")) &&
+      dph.indexOf('data-signal="META"') < 0 && dph.indexOf('data-side="sell"') < dph.indexOf('data-signal="META-dip"') && dph.indexOf('data-signal="META-dip"') < dph.indexOf('data-side="buy"'), [sigOf(dph, "DDOG-dip"), sigOf(dph, "META-dip")]);
+  t("…each dip tile's buttons say which signal they are (data-kind) · no ฿ in a label",
+    !!rtile(DP.r, ".sdt-sig-log", "DDOG", "DIP") && !!rtile(DP.r, ".sdt-sig-skip", "DDOG", "DIP") && !!rtile(DP.r, ".sdt-sig-log", "META", "DIPSELL") && noBahtAttr(dph));
+  var dal = DP.r.querySelector("#sdtAlert").innerHTML;
+  function dAlItem(html, key) { var i = html.indexOf('data-alert="' + key + '"'); return i < 0 ? "" : html.slice(html.lastIndexOf("<a", i), html.indexOf("</a>", i)); }
+  t("the alert banner: DDOG ซื้อ Dip day 1 and META ขาย Dip day 1, each linking to its dip tile · kept for the menu as DIP / DIPSELL",
+    /ซื้อ Dip/.test(dAlItem(dal, "DDOG-dip")) && /href="#sdtSig-DDOG-dip"/.test(dAlItem(dal, "DDOG-dip")) && /วันที่ 1 จาก 3/.test(dAlItem(dal, "DDOG-dip")) && /Grade B/.test(dAlItem(dal, "DDOG-dip")) &&
+      /ขาย Dip/.test(dAlItem(dal, "META-dip")) && /href="#sdtSig-META-dip"/.test(dAlItem(dal, "META-dip")) &&
+      same(JSON.parse(DP.J.store.sdtAlerts_v1).items.map(function (a) { return a.ticker + ":" + a.kind; }).sort(), ["DDOG:DIP", "META:DIPSELL"]), [dAlItem(dal, "DDOG-dip"), DP.J.store.sdtAlerts_v1]);
+  t("…the tranches read from the journal are kept for every page (sdtDips_v1): META's from 2 พ.ย.", JSON.parse(DP.J.store.sdtDips_v1 || "null").open.META.since === "2026-11-02", DP.J.store.sdtDips_v1);
+  t("the card สัญญาณวันนี้ counts the dips (ซื้อ Dip 1 · ขาย Dip 1) beside BUY · SELL · REDUCE · HOLD", /data-count="DIP">1</.test(dph) && /data-count="DIPSELL">1</.test(dph), dph.slice(dph.indexOf("sdt-counts"), dph.indexOf("sdt-counts") + 900));
+  t("the board: DDOG under เข้าเงื่อนไข as ซื้อ Dip 4% · META under ถืออยู่ as ขาย Dip",
+    /data-board="DDOG"[\s\S]*?ซื้อ Dip · 4%/.test(dph.slice(dph.indexOf('data-group="in"'), dph.indexOf('data-group="out"'))) && /data-board="META"[\s\S]*?ขาย Dip/.test(dph.slice(dph.indexOf('data-group="held"'), dph.indexOf('data-group="in"'))), dph.slice(dph.indexOf('data-group="held"'), dph.indexOf('data-group="out"')).slice(0, 1200));
+  DP.J.lock.on = true; DP.J.fire("portfolio-privacy-changed");
+  var dpl = resultsOf(DP.r);
+  t("locked: the dip tiles' and rows' baht are XXX (4% stays)", /ซื้อ 4% ≈ ฿XXX/.test(sigOf(dpl, "DDOG-dip")) && rowOf(dpl, "DDOG").indexOf("฿400") < 0 && noBahtAttr(dpl));
+  DP.J.lock.on = false; DP.J.fire("portfolio-privacy-changed");
+
+  // บันทึกว่าทำแล้ว on the dip tiles: the form follows the dip's signal — a buy of DDOG · a sell of all META holds (its whole holding is the dip)
+  rtile(DP.r, ".sdt-sig-log", "DDOG", "DIP").fire("click");
+  t("บันทึกว่าทำแล้ว on DDOG's dip → the form: DDOG · ซื้อ · the system said ≈ ฿400", DP.r.querySelector("#sdtTrTicker").value === "DDOG" && DP.r.querySelector("#sdtTrSide").value === "buy" && /ระบบบอก ≈ ฿400/.test(formOf(DP.r)), formOf(DP.r).slice(0, 600));
+  DP.r.querySelector("#sdtTrThb").value = "400";
+  DP.r.querySelector(".sdt-trf-save").fire("click");
+  await tick(); await tick();
+  var dsaved = (DP.J.jr.doc.trades || []).filter(function (x) { return x.symbol === "DDOG"; })[0] || null;
+  t("…saved with the dip's signal (action DIP · ฿400 · 14 ธ.ค.'s close) · the tranche kept for every page", !!dsaved && dsaved.signal.action === "DIP" && dsaved.signal.thb === 400 && dsaved.signal.date === "2026-12-14" && dsaved.side === "buy" &&
+    !!JSON.parse(DP.J.store.sdtDips_v1).open.DDOG, [dsaved, DP.J.store.sdtDips_v1]);
+  rtile(DP.r, ".sdt-sig-log", "META", "DIPSELL").fire("click");
+  t("บันทึกว่าทำแล้ว on META's ขาย Dip → the form: META · ขายหมด (its whole holding is the dip)", DP.r.querySelector("#sdtTrTicker").value === "META" && DP.r.querySelector("#sdtTrSide").value === "sellall", formOf(DP.r).slice(0, 600));
+  DP.r.querySelector(".sdt-trf-cancel").fire("click");
+
+  // บันทึกว่าไม่ทำ on a dip: its own signal (DIP · its first day) — the tile steps aside, the main signals untouched
+  var DK = await openPage({ series: dipSeries, storedV2: MANUAL, journal: dipJournal([]), now: TJ_NOW });
+  rtile(DK.r, ".sdt-sig-skip", "DDOG", "DIP").fire("click");
+  var dskf = formOf(DK.r);
+  t("บันทึกว่าไม่ทำ on DDOG's dip → the short form names ซื้อ Dip · the buy-side reasons (ไม่มีเงิน …)", /id="sdtSkipForm"/.test(dskf) && /ซื้อ Dip/.test(dskf) && /<b>DDOG<\/b>/.test(dskf) && !!pick(DK.r, ".sdt-skf-why", "data-why", "cash"), text(dskf).slice(0, 400));
+  DK.r.querySelector(".sdt-skf-save").fire("click");
+  await tick(); await tick();
+  var dsk = ((DK.J.jr.doc || {}).entries || []).filter(function (e) { return e.source === "sdt"; })[0] || null;
+  var dkh = resultsOf(DK.r);
+  t("…the journal entry answers the dip: { kind DIP, since 14 ธ.ค. } · ไม่ทำอะไร · the dip tile steps aside into บันทึกว่าไม่ทำ (ซื้อ Dip DDOG ไม่ซื้อ Dip) · SHOP's BUY stays",
+    !!dsk && dsk.signal.kind === "DIP" && dsk.signal.since === "2026-12-14" && dsk.action.kind === "none" && dkh.indexOf('data-signal="DDOG-dip"') < 0 && /sdt-b-dip">ซื้อ Dip<\/span> <b>DDOG<\/b> <span class="sdt-skl-does">ไม่ซื้อ Dip/.test(dkh) &&
+      dkh.indexOf('data-signal="SHOP"') > 0, [dsk && dsk.signal, dkh.slice(dkh.indexOf("sdt-sig-skipped"), dkh.indexOf("sdt-sig-skipped") + 500)]);
+  t("…its alert leaves the banner too", dAlItem(DK.r.querySelector("#sdtAlert").innerHTML, "DDOG-dip") === "");
+
+  // META's dip bought on 14 ธ.ค. itself (never a close above SMA 200 since): not armed — the main rule never sells it
+  var DFILL_NEW = jfill("t_metadip2", "2026-12-14", "META", "buy", 1000, 262, 8908000, { date: "2026-12-14", close: 262, action: "DIP", thb: 400, shares: 0.04 });
+  var DU = await openPage({ series: dipSeries, storedV2: MANUAL, journal: dipJournal([DFILL_NEW]), now: TJ_NOW });
+  var duh = resultsOf(DU.r);
+  t("a dip not armed yet under SMA 200: META stays — HOLD, a line says why · no tile · no alert for META",
+    /sdt-b-hold">HOLD</.test(rowOf(duh, "META")) && /ไม้ Dip ซื้อ 14 ธ\.ค\. · ยังไม่เคยปิดเหนือ SMA 200 — กฎหลักไม่ขายไม้ Dip/.test(rowOf(duh, "META")) && duh.indexOf('data-signal="META') < 0 &&
+      JSON.parse(DU.J.store.sdtAlerts_v1).items.every(function (a) { return a.ticker !== "META"; }), rowOf(duh, "META").slice(0, 800));
+
+  // a main part beside a dip not armed (META 12% typed · a dip worth 4% of the ฿10,000): the main SELL sells the part that is not the dip
+  var D4 = 400 / (262 * 34);
+  var DFILL4 = jfill("t_metadip3", "2026-12-14", "META", "buy", D4, 262, 400, { date: "2026-12-14", close: 262, action: "DIP", thb: 400, shares: D4 });
+  var DM = await openPage({ series: dipSeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META", "PLTR"], weights: { META: 12 } }, journal: dipJournal([DFILL4]), now: TJ_NOW });
+  var dmh = resultsOf(DM.r);
+  t("META 12% with a 4% dip not armed: SELL the part that is not the dip — 8% ≈ ฿800, the dip stays (4%)",
+    /sdt-b-sell">SELL</.test(rowOf(dmh, "META")) && /ขายส่วนที่ไม่ใช่ไม้ Dip 8% ≈ ฿800 → เหลือไม้ Dip 4%/.test(sigOf(dmh, "META")) && /Close ≤ SMA 200 — ขายส่วนที่ไม่ใช่ไม้ Dip/.test(rowOf(dmh, "META")), [sigOf(dmh, "META"), rowOf(dmh, "META").slice(0, 600)]);
+  rtile(DM.r, ".sdt-sig-log", "META", null).fire("click");
+  t("…บันทึกว่าทำแล้ว → ขายบางส่วน (not ขายหมด: the dip stays)", DM.r.querySelector("#sdtTrSide").value === "sell", formOf(DM.r).slice(0, 400));
+  DM.r.querySelector(".sdt-trf-cancel").fire("click");
+
+  // the same, the dip bought 2 พ.ย. (armed): SELL and the dip's own rule the same day — one tile, one alert: ขายทั้งหมด, the dip with it
+  var DFILL4A = jfill("t_metadip4", "2026-11-02", "META", "buy", D4, 262, 400, { date: "2026-10-30", close: 262, action: "DIP", thb: 400, shares: D4 });
+  var DA = await openPage({ series: dipSeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META", "PLTR"], weights: { META: 12 } }, journal: dipJournal([DFILL4A]), now: TJ_NOW });
+  var dah = resultsOf(DA.r);
+  t("META 12% with an armed 4% dip: one SELL tile — ขายทั้งหมด 12%, the dip with it (said) · no ขาย Dip tile · one alert (SELL)",
+    /ขายทั้งหมด 12% ≈ ฿1,200/.test(sigOf(dah, "META")) && /รวมไม้ Dip 4% — กฎ Dip ก็ขายวันนี้/.test(sigOf(dah, "META")) && dah.indexOf('data-signal="META-dip"') < 0 &&
+      same(JSON.parse(DA.J.store.sdtAlerts_v1).items.filter(function (a) { return a.ticker === "META"; }).map(function (a) { return a.kind; }), ["SELL"]), sigOf(dah, "META"));
+
+  // final review (I2): the main part sold off while the stock was already −35% or more (AMZN, B · −42% for 40 days) — the
+  // DIP's run counts from the sale (the journal's), so its alert comes instead of hiding behind a run that began long before
+  var DEEPRUN = function () { return bars(chain(500, [[248, -0.5], [1, -100], [39, 0]])); };
+  function deepSeries(tk) { return tk === "AMZN" ? DEEPRUN() : dipSeries(tk); }
+  var ABUY = jfill("t_amznbuy1", "2026-11-02", "AMZN", "buy", 2, 300, 20400, { date: "2026-10-30", close: 300, action: "BUY", thb: 20000, shares: 2 });
+  var ASELL = jfill("t_amznsel1", "2026-12-13", "AMZN", "sell", 2, 276, 18700, { date: "2026-12-12", close: 276, action: "SELL", thb: 18700, shares: 2 });
+  function amznAl(P) { return JSON.parse(P.J.store.sdtAlerts_v1 || '{"items":[]}').items.filter(function (a) { return a.ticker === "AMZN"; }).map(function (a) { return a.kind; }); }
+  var DR0 = await openPage({ series: deepSeries, storedV2: MANUAL, journal: dipJournal([]), now: TJ_NOW });
+  t("I2: AMZN −42% for 40 days, never held → its ซื้อ Dip tile · no alert (its run began long ago)", /data-signal="AMZN-dip"/.test(resultsOf(DR0.r)) && same(amznAl(DR0), []), amznAl(DR0));
+  var DR1 = await openPage({ series: deepSeries, storedV2: MANUAL, journal: dipJournal([ABUY, ASELL]), now: TJ_NOW });
+  t("I2: …its main part sold on 13 ธ.ค. (the journal) → the run counts from the sale: the ซื้อ Dip alert (AMZN:DIP) is in the banner",
+    /data-signal="AMZN-dip"/.test(resultsOf(DR1.r)) && same(amznAl(DR1), ["DIP"]) && /ซื้อ Dip/.test(dAlItem(DR1.r.querySelector("#sdtAlert").innerHTML, "AMZN-dip")),
+    [amznAl(DR1), DR1.J.store.sdtDips_v1]);
+
+  t("the rules card: a paragraph for Dip — grade A and B only · −35% from the 1-year high · 4% a dip · the cash left last · armed · sold on its own rule · a new dip only after a close above the −35% line",
+    /<li><b>Dip:<\/b>/.test(DP.r.innerHTML) && (function () { var h = DP.r.innerHTML, s = h.slice(h.indexOf("<li><b>Dip:</b>")), li = s.slice(0, s.indexOf("</li>"));
+      return /เกรด A และ B/.test(li) && /35%/.test(li) && /High 1 ปี/.test(li) && /4%/.test(li) && /armed/.test(li) && /SMA 200/.test(li) && /เงินที่เหลือ/.test(li) && /รีเซ็ต|เหนือเส้น −35%/.test(li); })());
+  t("…no phrase the site bans (EMA12/26 · SMA200 · กฎ 1–3) on the page", !/EMA12\/26 · SMA200/.test(DP.r.innerHTML) && !/กฎ [123]/.test(DP.r.innerHTML));
+  t("stylesheet: the dip badge and the dip tiles have their own look (.sdt-b-dip · .sdt-sig-dip · .sdt-sig-dipsell)",
+    ruleWith(css, ".sdt-b-dip", /border|background|color/) && ruleWith(css, ".sdt-sig-dip", /--sdt-buy/) && ruleWith(css, ".sdt-sig-dipsell", /--sdt-sell/));
+
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(function (e) { console.log("  FAIL  test threw — " + (e && e.stack || e)); process.exit(1); });

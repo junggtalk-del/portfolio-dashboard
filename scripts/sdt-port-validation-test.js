@@ -92,6 +92,16 @@ var negCash = clone(GOOD); negCash.run.book[1].system.cashThb = -12.5; negCash.r
 t("a negative cash (a withdrawal beyond everything) is still a valid book — the book must always be writable", V.isValidSdtPortDoc(negCash) === true);
 var carried = clone(GOOD); carried.run.book[4].system.orders.push({ ticker: "AAA", side: "buy", shares: 1.5, why: "BUY", orderDate: "2026-12-19", note: "เลื่อน" });
 t("a carried order (orderDate + note เลื่อน) is valid", V.isValidSdtPortDoc(carried) === true);
+// 2026-12-26 · the Dip rule (sdtp-3): DIP / DIPSELL orders and trades · a SELL that keeps an unarmed tranche (keep)
+var dipDoc = clone(GOOD);
+dipDoc.run.book[4].system.orders.push({ ticker: "AAA", side: "sell", shares: 20, why: "SELL", keep: 10 }, { ticker: "BBB", side: "sell", shares: 3, why: "DIPSELL" }, { ticker: "CCC", side: "buy", shares: 2.5, why: "DIP" },
+  { ticker: "AAA", side: "sell", shares: 20, why: "SELL", keep: 10, orderDate: "2026-12-19", note: "เลื่อน" });
+dipDoc.run.book[1].system.trades.push({ ticker: "CCC", side: "buy", shares: 2.5, price: 10, rate: 35, thb: 875, costThb: 2.63, why: "DIP", orderDate: "2026-12-16" });
+t("Dip: a SELL with keep (carried too) · DIPSELL / DIP orders · a DIP trade → valid", V.isValidSdtPortDoc(dipDoc) === true);
+[0, -1, "10", null, NaN].forEach(function (k) {
+  var x = clone(GOOD); x.run.book[4].system.orders.push({ ticker: "AAA", side: "sell", shares: 20, why: "SELL", keep: k });
+  t("Dip: an order whose keep is " + JSON.stringify(k) + " (not a share count above 0) → refused", V.isValidSdtPortDoc(x) === false);
+});
 var cut2 = clone(GOOD); cut2.run.book[1].system.trades.push({ ticker: "BBB", side: "buy", shares: 0.5, price: 10, rate: 35, thb: 175, costThb: 0.53, why: "BUY", orderDate: "2026-12-16", note: "ลดขนาด — เงินไม่พอ" });
 t("a trade cut down for cash (note) is valid · a non-US flat holding key (7203.T) is valid", V.isValidSdtPortDoc(cut2) === true && "7203.T" in GOOD.run.start.flat);
 var merged = P.mergeDocs(GOOD, clone(GOOD)).doc;

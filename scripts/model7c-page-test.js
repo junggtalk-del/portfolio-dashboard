@@ -11,6 +11,8 @@
 //     lines · each % with its DD (deepest fall) in brackets beside it — 2026-12-24 (the user) · the index named by the answer
 //     (track.bench; an older answer without it measured QQQ) · trades · the caveats · the open box and the period survive a redraw
 //   · a day with no signal says so · stocks with no signal fold away · failed / stale / short are named · never ฿
+//   · 2026-12-26 (m7-6 · the Dip rule): ซื้อ Dip in ซื้อ · ขาย Dip in ขาย (dashed chips, the group's lights) · a ขาย that keeps the
+//     dip (keep: true) never says ขายทั้งหมด · the rules explain both · never the dip's size, never a grade per stock
 "use strict";
 var fs = require("fs"), path = require("path"), vm = require("vm");
 var PUB = path.join(__dirname, "..", "public");
@@ -29,8 +31,8 @@ if (!exists("model7c.html") || !exists("model7c.js")) { console.log("\n" + (pass
 var HTML = read("model7c.html");
 t("the page loads model7c.js and model7c.css with a ?v= tag · lang th · phone viewport",
   /<script src="\/model7c\.js\?v=[^"]+"><\/script>/.test(HTML) && /<link rel="stylesheet" href="\/model7c\.css\?v=[^"]+"/.test(HTML) && /<html lang="th">/.test(HTML) && /width=device-width/.test(HTML));
-t("2026-12-24: both carry the new tag 20261224-m7-5 (since 22 Dec only)",
-  /model7c\.js\?v=20261224-m7-5"/.test(HTML) && /model7c\.css\?v=20261224-m7-5"/.test(HTML), HTML);
+t("2026-12-26: both carry the new tag 20261226-m7-6 (the Dip rule)",
+  /model7c\.js\?v=20261226-m7-6"/.test(HTML) && /model7c\.css\?v=20261226-m7-6"/.test(HTML), HTML);
 t("no password, lock or menu: no api-auth.js · privacy.js · app-navigation.js · portfolio-core.js", !/api-auth\.js|privacy\.js|app-navigation\.js|portfolio-core\.js/.test(HTML), HTML);
 var VJ = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8"));
 var rw = VJ.rewrites.map(function (r) { return r.source; });
@@ -209,7 +211,7 @@ steps.push(function () {
   var d4 = JSON.parse(JSON.stringify(DATA)); d4.track = oldWindows(); d4.version = "p7c-4";
   var o4 = P.M.html(d4, { open: true }), x4 = text(o4), c4 = P.M.html(d4);
   t("an older answer with back-tested windows (1 เดือน · 1 ปี · 10 ปี before live) → only since 22 Dec is drawn: its numbers, no buttons, no 10 ปี, no QQQ",
-    /ทำตามระบบ \+12\.8%/.test(x4) && !/data-m7="p:/.test(o4) && !/10 ปี|1 ปี|1 เดือน|\+496\.4%|\+50\.0%/.test(x4) && !/\bQQQ\b/.test(x4) &&
+    /ทำตามระบบ \+12\.8%/.test(x4) && !/data-m7="p:/.test(o4) && !/10 ปี|1 ปี|1 เดือน|\+496\.4%|\+50\.0%/.test(x4.split("กติกา Model 7C")[0]) && !/\bQQQ\b/.test(x4) &&
     /ดูผลตอบแทนของระบบ ตั้งแต่ 22 ธ\.ค\./.test(text(c4)), x4);
   var onlyOld = JSON.parse(JSON.stringify(d4)); onlyOld.track.periods = onlyOld.track.periods.slice(0, 3);
   t("…an answer with no live window at all → no button (nothing to show), no crash", !/data-m7="trk"/.test(P.M.html(onlyOld, { open: true })));
@@ -258,6 +260,52 @@ steps.push(function () {
       t("offline → โหลดสัญญาณไม่ได้ (no crash)", /โหลดสัญญาณไม่ได้/.test(text(P2.root.innerHTML)), P2.root.innerHTML);
     });
   });
+});
+
+steps.push(function () {
+  console.log("== Dip (m7-6 · 2026-12-26) ==");
+  var P = load(ok(DATA));
+  t("VERSION m7-6", P.M.VERSION === "m7-6", P.M.VERSION);
+  var D = JSON.parse(JSON.stringify(DATA));
+  D.signals = [{ ticker: "CRWD", kind: "BUY", date: "2026-12-18", day: 1, close: 412.3, roc: 12.3 }, { ticker: "DDOG", kind: "DIP", date: "2026-12-18", day: 1, close: 101.5, roc: -38.2 },
+    { ticker: "META", kind: "DIPSELL", date: "2026-12-17", day: 2, close: 512, roc: -9.1 }, { ticker: "AMD", kind: "SELL", date: "2026-12-16", day: 3, close: 98.77, roc: -12, keep: true }];
+  var h = P.M.html(D), x = text(h);
+  t("ซื้อ Dip is a ซื้อ: ซื้อ (2) · chip ซื้อ Dip then DDOG · ลงจากราคาปิดสูงสุด 1 ปี 35% ขึ้นไป → ซื้อไม้ Dip · $101.50 · ROC63 −38.2%",
+    /ซื้อ \(2\)/.test(x) && /ซื้อ Dip DDOG/.test(x) && /DDOG[\s\S]*?ลงจากราคาปิดสูงสุด 1 ปี 35% ขึ้นไป → ซื้อไม้ Dip/.test(x) && /\$101\.50/.test(x) && /ROC63 −38\.2%/.test(x) &&
+    x.indexOf("ซื้อ (2)") < x.indexOf("DDOG") && x.indexOf("DDOG") < x.indexOf("ขาย (2)"), x);
+  t("ขาย Dip is a ขาย: ขาย (2) · chip ขาย Dip then META · ไม้ Dip เคยปิดเหนือ SMA 200 แล้วกลับลงมา → ขายไม้ Dip ทั้งหมด",
+    /ขาย \(2\)/.test(x) && /ขาย Dip META/.test(x) && /META[\s\S]*?ไม้ Dip เคยปิดเหนือ SMA 200 แล้วกลับลงมา → ขายไม้ Dip ทั้งหมด/.test(x) && x.indexOf("ขาย (2)") < x.indexOf("META"), x);
+  var amd = x.slice(x.indexOf("AMD"), x.indexOf("AMD") + 160);
+  t("a ขาย that keeps the dip: ระบบถือส่วนหลัก → ขายส่วนนั้น · ไม้ Dip ถือต่อ — never ขายทั้งหมด", /ระบบถือส่วนหลัก → ขายส่วนนั้น · ไม้ Dip ถือต่อ/.test(amd) && !/ขายทั้งหมด/.test(amd), amd);
+  var junkKeep = text(P.M.html({ ok: true, computedAt: DATA.computedAt, asOf: "2026-12-18", count: 1, signals: [{ ticker: "AMD", kind: "SELL", date: "2026-12-18", day: 1, close: 9, roc: -1, keep: "true" }] }));
+  junkKeep = junkKeep.split("กติกา Model 7C")[0];
+  t("…keep that is not true (a string) → the plain ขาย (ขายทั้งหมด)", /ระบบถืออยู่ → ขายทั้งหมด/.test(junkKeep) && !/ไม้ Dip ถือต่อ/.test(junkKeep), junkKeep);
+  // final review (M3): a เติมกลับ on a stock the system held only as a dip — never "เคยลดไว้ครึ่งหนึ่ง"
+  function topOf(fromDip) {
+    var s = { ticker: "ASML", kind: "TOPUP", date: "2026-12-18", day: 1, close: 1200, roc: 4.2 };
+    if (fromDip !== undefined) s.fromDip = fromDip;
+    var tx = text(P.M.html({ ok: true, computedAt: DATA.computedAt, asOf: "2026-12-18", count: 1, signals: [s] })).split("กติกา Model 7C")[0];
+    return tx.slice(tx.indexOf("ASML"), tx.indexOf("ASML") + 160);
+  }
+  t("M3: a เติมกลับ after holding only the dip (fromDip: true) → ระบบถือแต่ไม้ Dip → ซื้อส่วนหลักให้เต็ม (no เคยลดไว้ครึ่งหนึ่ง)",
+    /ระบบถือแต่ไม้ Dip → ซื้อส่วนหลักให้เต็ม/.test(topOf(true)) && !/เคยลดไว้ครึ่งหนึ่ง/.test(topOf(true)), topOf(true));
+  t("M3: …no fromDip, or one that is not true (a string) → the plain เติมกลับ (เคยลดไว้ครึ่งหนึ่ง → ซื้อกลับให้เต็ม)",
+    /เคยลดไว้ครึ่งหนึ่ง → ซื้อกลับให้เต็ม/.test(topOf()) && /เคยลดไว้ครึ่งหนึ่ง → ซื้อกลับให้เต็ม/.test(topOf("true")) && !/ไม้ Dip/.test(topOf("true")), [topOf(), topOf("true")]);
+  t("cards: DDOG m7-k-buy m7-k-dip (the green lights) · META m7-k-sell m7-k-dipsell (the red) · AMD plain m7-k-sell",
+    /<article class="m7-sig m7-k-buy m7-k-dip">[\s\S]*?DDOG/.test(h) && /<article class="m7-sig m7-k-sell m7-k-dipsell">[\s\S]*?META/.test(h) &&
+    /<article class="m7-sig m7-k-sell">(?:(?!<\/article>)[\s\S])*AMD/.test(h), h);
+  var lights = h.match(/<span class="m7-lights"[^>]*>[\s\S]*?<\/span>/g) || [];
+  function litOf(l) { var out = [], re = /m7-l(\d) m7-on/g, m; while ((m = re.exec(l))) out.push(m[1]); return out; }
+  t("…their lights: CRWD 1 · DDOG 1 · META 2 · AMD 3", JSON.stringify(lights.map(litOf)) === JSON.stringify([["1"], ["1"], ["2"], ["3"]]), lights.map(litOf));
+  var css = read("model7c.css");
+  t("CSS: the Dip chips are dashed (.m7-k-dip .m7-chip · .m7-k-dipsell .m7-chip)",
+    /\.m7-k-dip\s+\.m7-chip[^{]*\{[^}]*dashed/.test(css) && /\.m7-k-dipsell\s+\.m7-chip[^{]*\{[^}]*dashed/.test(css), css.slice(-800));
+  t("the legend: ซื้อ / เติมกลับ / ซื้อ Dip (green) · ขาย / ขาย Dip (red)", /m7-lg[\s\S]*?ซื้อ \/ เติมกลับ \/ ซื้อ Dip/.test(h) && /m7-lr[\s\S]*?ขาย \/ ขาย Dip/.test(h), x.slice(0, 500));
+  var foot = x.slice(x.indexOf("กติกา Model 7C"));
+  t("the rules explain ซื้อ Dip (เกรด A / B · ระบบไม่ได้ถือเลย · ราคาปิดสูงสุด 1 ปี · 35% · the reset) and ขาย Dip (SMA 200 after the buy · ถือต่อ when not yet)",
+    /ซื้อ Dip = [^]*?เกรด A \/ B[^]*?ไม่ได้ถือเลย[^]*?ราคาปิดสูงสุด 1 ปี[^]*?35%/.test(foot) && /−35%/.test(foot) && /ขาย Dip = [^]*?เส้นเฉลี่ย 200 วัน/.test(foot) && /ไม้ Dip ถือต่อ/.test(foot) &&
+    /ลด 50% ขาย หรือขาย Dip จะขึ้นเฉพาะหุ้นที่ระบบซื้อไว้แล้ว/.test(foot), foot);
+  t("never the dip's size (4%) or money on the page", !/4%/.test(x) && !/฿/.test(h), x);
 });
 
 steps.reduce(function (p, fn) { return p.then(fn); }, Promise.resolve()).catch(function (e) {

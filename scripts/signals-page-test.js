@@ -103,7 +103,7 @@ function load(o) {
   vm.createContext(ctx);
   // 2026-12-18: o.crypto loads system-trading-crypto.js (BTC + ETH) as signals.html does — left out, the page is the
   // stocks' page the older checks were written against (their request counts have no coin in them)
-  ["technical-indicators.js", "system-trading-engine.js"].concat(o.crypto ? ["system-trading-crypto.js"] : [], ["foreign-sleeve.js", "system-trading-pm.js", "system-trading-store.js"]).forEach(function (f) { vm.runInContext(read(f), ctx, { filename: f }); });
+  ["technical-indicators.js", "system-trading-engine.js"].concat(o.crypto ? ["system-trading-crypto.js"] : [], ["foreign-sleeve.js", "system-trading-pm.js", "system-trading-ledger.js", "system-trading-store.js"]).forEach(function (f) { vm.runInContext(read(f), ctx, { filename: f }); });
   var src = null;
   try { src = read("signals-page.js"); } catch (e) { src = null; }
   if (src) vm.runInContext(src, ctx, { filename: "signals-page.js" });
@@ -421,17 +421,76 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   var evil = K.P.html({ list: [{ kind: "SELL", ticker: "<img>", grade: "<b>", day: 1, total: 3, since: "2026-12-14", close: 1, date: "2026-12-14", cur: 1, target: 0 }], scannedAt: NOW, asOf: LAST, watchedN: 1, heldN: 1, notes: [] });
   t("what came from storage is escaped", evil.indexOf("<img>") < 0 && evil.indexOf("&lt;img&gt;") >= 0, evil.slice(0, 300));
 
+  // ---- 2026-12-26 · the Dip rule: grade A / B not held, −35% or more from the 1-year high → ซื้อ Dip 4% (the cash left last) ·
+  // a dip bought (read from the journal's trades: the ledger) that closed above SMA 200 since, back at or under it → ขาย Dip ----
+  console.log("== Dip ==");
+  var DIPDROP = function () { return bars(chain(500, [[287, -0.5], [1, -70]])); };   // AMZN (B): −40.50% from its 1-year high today
+  var DCRASH = function () { return bars(chain(100, [[287, 1], [1, -125]])); };     // META: above SMA 200 since its dip was bought, under it today
+  function dipWorld(tk) { return tk === "AMZN" ? DIPDROP() : tk === "META" ? DCRASH() : world(tk); }
+  var DIPFILL = { id: "t_metadip1", createdAt: "2026-11-02T02:00:00.000Z", updatedAt: "2026-11-02T02:00:00.000Z", date: "2026-11-02", symbol: "META", side: "buy", qty: 10, price: 300,
+    currency: "USD", fee: 0, note: "", entryId: null, source: "sdt", thb: 102000, signal: { date: "2026-10-30", close: 300, action: "DIP", thb: 100000, shares: 10 } };
+  var DQ = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [], trades: [DIPFILL] }, series: dipWorld });
+  await DQ.P.open(DQ.root);
+  var dq = DQ.root.innerHTML;
+  var dk = JSON.parse(DQ.store.sdtDips_v1 || "null");
+  t("the dip tranches are read from the journal's trades (the ledger) and kept for this phone (sdtDips_v1): META's from 2 พ.ย.",
+    !!dk && !!dk.open && !!dk.open.META && dk.open.META.since === "2026-11-02" && dk.open.META.shares === 10, dk);
+  t("ขาย Dip card for META: its whole holding is the dip (the copy has no baht: the holding is the measure) — armed, back under SMA 200 → all of it out",
+    /sg-k-dipsell/.test(card(dq, "META")) && /sg-kind">ขาย Dip</.test(card(dq, "META")) && /ขายไม้ Dip ทั้งหมด · ไม้ Dip 15%/.test(text(card(dq, "META"))) && /Grade A/.test(card(dq, "META")) &&
+      /วันที่ 1\/3/.test(card(dq, "META")) && !/sg-kind">SELL</.test(dq), text(card(dq, "META")));
+  t("ซื้อ Dip card for AMZN (grade B, not held): ซื้อไม้ Dip 4% · ลงจาก High 1 ปี −40.50% · its close · day 1 of 3",
+    /sg-k-dip"/.test(card(dq, "AMZN")) && /sg-kind">ซื้อ Dip</.test(card(dq, "AMZN")) && /ซื้อไม้ Dip 4% · ลงจาก High 1 ปี −40\.50%/.test(text(card(dq, "AMZN"))) && /Grade B/.test(card(dq, "AMZN")) &&
+      /\$286\.50/.test(card(dq, "AMZN")) && /วันที่ 1\/3/.test(card(dq, "AMZN")), text(card(dq, "AMZN")));
+  function dpos(tk) { return dq.indexOf('data-tk="' + tk + '"'); }
+  t("order: REDUCE 50% (MSFT) → ขาย Dip (META) → BUY (SHOP) → เติมกลับ (HOOD) → ซื้อ Dip (AMZN: the cash left last)",
+    dpos("MSFT") > 0 && dpos("MSFT") < dpos("META") && dpos("META") < dpos("SHOP") && dpos("SHOP") < dpos("HOOD") && dpos("HOOD") < dpos("AMZN"), [dpos("MSFT"), dpos("META"), dpos("SHOP"), dpos("HOOD"), dpos("AMZN")]);
+  var dal = JSON.parse(DQ.store.sdtAlerts_v1 || "null");
+  t("the alerts written for /home and the menu carry them: META DIPSELL · AMZN DIP (beside MSFT REDUCE · SHOP BUY · HOOD TOPUP)",
+    !!dal && same(dal.items.map(function (a) { return a.ticker + ":" + a.kind; }).sort(), ["AMZN:DIP", "HOOD:TOPUP", "META:DIPSELL", "MSFT:REDUCE", "SHOP:BUY"]), dal && dal.items);
+  t("…no baht, no share count, no ฿ / $ in a title or aria-label", dq.indexOf("฿") < 0 && !/\d[\d,.]*\s*หุ้น/.test(text(dq)) && !/(title|aria-label)="[^"]*[฿$]/.test(dq));
+  var DN = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [], trades: [] }, series: dipWorld });
+  await DN.P.open(DN.root);
+  var dn = DN.root.innerHTML;
+  t("…the same prices with no dip bought: META is the main rule's SELL (ขายทั้งหมด) — no ขาย Dip",
+    /sg-kind">SELL</.test(card(dn, "META")) && /ขายทั้งหมด/.test(card(dn, "META")) && dn.indexOf("ขาย Dip") < 0, text(card(dn, "META")));
+  var DS = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [skipE("e_skd", "AMZN", "DIP", LAST, "ไม่มีเงิน")], trades: [] }, series: dipWorld });
+  await DS.P.open(DS.root);
+  var ds = DS.root.innerHTML;
+  t("a ซื้อ Dip set aside on the full page (บันทึกว่าไม่ทำ): no card here · the quiet line names it — ซื้อ Dip AMZN ไม่ซื้อ Dip (ไม่มีเงิน)",
+    card(ds, "AMZN") === "" && /ซื้อ Dip AMZN ไม่ซื้อ Dip \(ไม่มีเงิน\)/.test(text(ds)), (/sg-skipped[^>]*>([\s\S]*?)<\/p>/.exec(ds) || [])[1]);
+  // final review (I2): the main part sold off while already −35% or more → the DIP's run counts from the sale (a card, an alert)
+  var DEEPRUN = function () { return bars(chain(500, [[248, -0.5], [1, -100], [39, 0]])); };
+  function deepWorld(tk) { return tk === "AMZN" ? DEEPRUN() : world(tk); }
+  function sfill(id, tk, date, side, qty, action) { return { id: id, createdAt: date + "T02:00:00.000Z", updatedAt: date + "T02:00:00.000Z", date: date, symbol: tk, side: side, qty: qty, price: 300,
+    currency: "USD", fee: 0, note: "", entryId: null, source: "sdt", thb: qty * 10200, signal: { date: date, close: 300, action: action, thb: qty * 10000, shares: qty } }; }
+  function sgAl(Q) { var a = JSON.parse(Q.store.sdtAlerts_v1 || "null"); return a ? a.items.filter(function (x) { return x.ticker === "AMZN"; }).map(function (x) { return x.kind; }) : []; }
+  var DR0 = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [], trades: [] }, series: deepWorld });
+  await DR0.P.open(DR0.root);
+  t("I2: AMZN −42% for 40 days, never held → no card here (its run began long ago) · no alert", card(DR0.root.innerHTML, "AMZN") === "" && same(sgAl(DR0), []), text(card(DR0.root.innerHTML, "AMZN")));
+  var DR1 = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [], trades: [sfill("t_ab1", "AMZN", "2026-11-02", "buy", 2, "BUY"), sfill("t_as1", "AMZN", "2026-12-13", "sell", 2, "SELL")] }, series: deepWorld });
+  await DR1.P.open(DR1.root);
+  t("I2: …its main part sold 13 ธ.ค. → the run counts from the sale: a ซื้อ Dip card · the alert (AMZN:DIP)",
+    /sg-kind">ซื้อ Dip</.test(card(DR1.root.innerHTML, "AMZN")) && same(sgAl(DR1), ["DIP"]), [text(card(DR1.root.innerHTML, "AMZN")), sgAl(DR1)]);
+  // final review (I1): a SELL that keeps a dip not armed says so, like the full page — not ขายทั้งหมด (META 15%: 20 shares
+  // bought 2 พ.ย. + a 10-share dip bought 14 ธ.ค., the day it fell under SMA 200 → the dip is a third: 5%)
+  var DKP = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [], trades: [sfill("t_mb1", "META", "2026-11-02", "buy", 20, "BUY"), sfill("t_md1", "META", "2026-12-14", "buy", 10, "DIP")] }, series: dipWorld });
+  await DKP.P.open(DKP.root);
+  t("I1: META's SELL keeps its dip → ขายส่วนที่ไม่ใช่ไม้ Dip · ถืออยู่ 15% → เหลือไม้ Dip 5% (no ขายทั้งหมด)",
+    /sg-kind">SELL</.test(card(DKP.root.innerHTML, "META")) && /ขายส่วนที่ไม่ใช่ไม้ Dip · ถืออยู่ 15% → เหลือไม้ Dip 5%/.test(text(card(DKP.root.innerHTML, "META"))) &&
+      text(card(DKP.root.innerHTML, "META")).indexOf("ขายทั้งหมด") < 0, text(card(DKP.root.innerHTML, "META")));
+  t("I1: …a SELL with no dip still says ขายทั้งหมด (DN above)", /ขายทั้งหมด · ถืออยู่/.test(text(card(dn, "META"))), text(card(dn, "META")));
+
   // ---- the html file and the route ----
   console.log("== signals.html · route ==");
   var html = read("signals.html");
-  var order = ["/api-auth.js?v=", "/big-cache.js?v=", "/technical-indicators.js?v=", "/system-trading-engine.js?v=", "/system-trading-crypto.js?v=", "/foreign-sleeve.js?v=", "/system-trading-pm.js?v=", "/system-trading-store.js?v=", "/signals-page.js?v="].map(function (s) { return html.indexOf(s); });
-  t("signals.html loads api-auth (the password) → big-cache → indicators → engine → system-trading-crypto (2026-12-18) → foreign-sleeve → pm → store → page", order.every(function (v, i, a) { return v > 0 && (i === 0 || v > a[i - 1]); }), order);
-  t("…signals-page.js carries the new tag (sg-6, 2026-12-23: the server's backup warned of in the crypto section)", /\/signals-page\.js\?v=20261223-sg-6"/.test(html));
+  var order = ["/api-auth.js?v=", "/big-cache.js?v=", "/technical-indicators.js?v=", "/system-trading-engine.js?v=", "/system-trading-crypto.js?v=", "/foreign-sleeve.js?v=", "/system-trading-pm.js?v=", "/system-trading-ledger.js?v=", "/system-trading-store.js?v=", "/signals-page.js?v="].map(function (s) { return html.indexOf(s); });
+  t("signals.html loads api-auth (the password) → big-cache → indicators → engine → system-trading-crypto (2026-12-18) → foreign-sleeve → pm → ledger (2026-12-26: the dip tranches) → store → page", order.every(function (v, i, a) { return v > 0 && (i === 0 || v > a[i - 1]); }), order);
+  t("…signals-page.js carries the new tag (sg-7, 2026-12-26: the Dip rule)", /\/signals-page\.js\?v=20261226-sg-7"/.test(html));
   t("…no menu shell, no privacy.js (nothing in baht to hide), no btc-value.js", html.indexOf("app-navigation.js") < 0 && html.indexOf("privacy.js") < 0 && html.indexOf("btc-value.js") < 0);
   t("…made for a phone: viewport, theme-color, add-to-home-screen meta, lang th, #sgRoot", /name="viewport" content="width=device-width, initial-scale=1/.test(html) && /name="theme-color"/.test(html) &&
     /name="apple-mobile-web-app-capable" content="yes"/.test(html) && /<html lang="th">/.test(html) && /id="sgRoot"/.test(html));
   var sdtHtml = read("system-daily-trading.html");
-  ["system-trading-engine.js", "system-trading-crypto.js", "system-trading-pm.js", "system-trading-store.js", "foreign-sleeve.js", "technical-indicators.js"].forEach(function (f) {
+  ["system-trading-engine.js", "system-trading-crypto.js", "system-trading-pm.js", "system-trading-ledger.js", "system-trading-store.js", "foreign-sleeve.js", "technical-indicators.js"].forEach(function (f) {
     var re = new RegExp("/" + f.replace(/\./g, "\\.") + "\\?v=([\\w-]+)"), a = re.exec(html), b = re.exec(sdtHtml);
     t("…" + f + " is the very copy System Daily Trading loads (same tag)", !!a && !!b && a[1] === b[1], [a && a[1], b && b[1]]);
   });
@@ -440,6 +499,8 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
     rw.indexOf("/signals") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-3));
   var css = "";
   try { css = read("signals.css"); } catch (e) { css = ""; }
+  t("signals.css: ซื้อ Dip = BUY's green · ขาย Dip = SELL's red, each with a dashed edge (the full page's Dip look)",
+    /\.sg-k-dip\b[^{]*\{[^}]*#34d399/.test(css) && /\.sg-k-dipsell\b[^{]*\{[^}]*#ff5c7a/.test(css) && /\.sg-k-dip\b[^{]*\{[^}]*dashed/.test(css) && /\.sg-k-dipsell\b[^{]*\{[^}]*dashed/.test(css));
   t("signals.css: kinds in System Daily Trading's colours · the scan button is a 44px target", /\.sg-k-sell\b[^{]*\{[^}]*#ff5c7a/.test(css) && /\.sg-k-reduce\b[^{]*\{[^}]*#fb923c/.test(css) && /\.sg-k-buy\b[^{]*\{[^}]*#34d399/.test(css) &&
     /\.sg-scan(?:,[^{]*)?\s*\{[^}]*min-height:\s*44px/.test(css));
   t("signals-page.js is ES5 (no let / const / arrow / template)", !/\b(let|const)\s|=>|`/.test(read("signals-page.js")));

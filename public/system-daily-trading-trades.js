@@ -62,7 +62,7 @@
   //   · a sell that emptied a holding keeps emptying it when an earlier fill is edited (stored as ขายหมด, its shares
   //     following — Decision Journal counts the same) · a fill recorded before baht-only whose shares match its baht
   //     (±LEGACY_TOL) keeps its real shares and price
-  var VERSION = "sdtt-3";
+  var VERSION = "sdtt-4";   // 2026-12-26: + the Dip rule (ซื้อ Dip / ขาย Dip fills · บันทึกว่าไม่ทำ on a dip)
   var DOC_URL = "/api/portfolio?doc=journal";
   var PENDING_KEY = "sdtJournalPending_v1";
   var PENDING_E_KEY = "sdtJournalPendingEntries_v1";   // = SystemTradingStore.KEYS.skipQueue
@@ -80,7 +80,7 @@
   var PM_URL = "/portfolio-manager";
   var OHLC_MAX_DAYS = 800;
   var TICKER_RE = /^[A-Z][A-Z0-9.-]{0,9}$/;
-  var ACTION_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ" };
+  var ACTION_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", DIP: "ซื้อ Dip", DIPSELL: "ขาย Dip" };   // DIP · DIPSELL: 2026-12-26
   var DOTS_MAX = 30;
   var LOCKED_EDIT = "ปลดล็อกก่อนแก้ไม้";
   // บันทึกว่าไม่ทำ (2026-12-18): the reasons to tap — one at a time, none required (the label is the entry's plan, a note
@@ -90,9 +90,10 @@
     buy: [["cash", "ไม่มีเงิน / ใช้เงินที่อื่น"], ["wait", "รอดูอีกสักวันสองวัน"], ["distrust", "ไม่เชื่อสัญญาณนี้"]]
   };
   // what not acting on it is, in the journal's words: a stock held stays held (ถือต่อ) · a buy not made is ไม่ทำอะไร
-  var SKIP_ACTION = { SELL: "hold", REDUCE: "hold", TOPUP: "hold", BUY: "none" };
-  var SKIP_DOES = { SELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ" };
-  var SKIP_KINDS = ["SELL", "REDUCE", "BUY", "TOPUP"];
+  var SKIP_ACTION = { SELL: "hold", REDUCE: "hold", TOPUP: "hold", BUY: "none", DIP: "none", DIPSELL: "hold" };
+  var SKIP_DOES = { SELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ", DIP: "ไม่ซื้อ Dip", DIPSELL: "ถือไม้ Dip ต่อ" };
+  var SKIP_KINDS = ["SELL", "REDUCE", "BUY", "TOPUP", "DIP", "DIPSELL"];
+  function isDipKind(k) { return k === "DIP" || k === "DIPSELL"; }
 
   function L() { return window.SystemTradingLedger; }
   function DJ() { return window.DecisionJournal; }
@@ -196,12 +197,12 @@
     return null;
   }
   // a scan row → the signal kept with its fill: the close, the action, and what the system said to trade (|delta|)
-  function signalOfRow(r) {
+  function signalOfRow(r, kind) {
     if (!r || typeof r.close !== "number" || !(r.close > 0)) return null;
-    var notes = Array.isArray(r.notes) ? r.notes : [];
-    var action = r.action === "HOLD" && notes.indexOf("topup") >= 0 ? "TOPUP" : r.action;
-    var thb = typeof r.deltaAllocation === "number" && r.deltaAllocation !== 0 ? Math.abs(r.deltaAllocation) : null;
-    var sh = typeof r.deltaShares === "number" && r.deltaShares !== 0 ? Math.abs(r.deltaShares) : null;
+    var notes = Array.isArray(r.notes) ? r.notes : [], d = isDipKind(kind) && isObj(r.dip) ? r.dip : null;
+    var action = d ? kind : r.action === "HOLD" && notes.indexOf("topup") >= 0 ? "TOPUP" : r.action, src = d || r;
+    var thb = typeof src.deltaAllocation === "number" && src.deltaAllocation !== 0 ? Math.abs(src.deltaAllocation) : null;
+    var sh = typeof src.deltaShares === "number" && src.deltaShares !== 0 ? Math.abs(src.deltaShares) : null;
     return { date: typeof r.date === "string" ? r.date : null, close: r.close, action: action, thb: thb, shares: sh };
   }
 
@@ -541,7 +542,7 @@
   }
   // บันทึกว่าไม่ทำ (2026-12-18) — f = { mode: "skip", ticker, kind, since, date, close, why, note, msg }. Nothing in it is
   //   the user's money: it reads the same under the lock.
-  function skipSide(kind) { return kind === "SELL" || kind === "REDUCE" ? "sell" : "buy"; }
+  function skipSide(kind) { return kind === "SELL" || kind === "REDUCE" || kind === "DIPSELL" ? "sell" : "buy"; }
   function skipFormHtml(f) {
     var tk = esc(f.ticker);
     var whys = SKIP_WHY[skipSide(f.kind)].map(function (w) {
@@ -682,12 +683,16 @@
     }
     // the skips every page reads: the journal read here (none read yet → the list kept before stands in) with this
     //   browser's queue over it — kept for the menu, /home and /signals (sdtSkips_v1), and the page told when they changed
+    // 2026-12-26 (Dip): the dip tranches go with them (sdtDips_v1 — SystemTradingLedger.dipsOf of the fills read here and
+    //   this browser's waiting ones) — only once the journal was read: before that the list kept stands · changed = the
+    //   signals are worked out again (onSkips)
     function publishSkips() {
       if (!SS()) return false;
+      var dips = !!st.doc && typeof SS().keepDipsOf === "function" && SS().keepDipsOf(sdtTrades());
       var list = SS().skipsOf(st.doc ? st.doc.entries : null, pendingNow(QE), st.doc ? null : st.skips);
       SS().writeSkips(list);
       var text = JSON.stringify(list);
-      if (text === st.skipsText) return false;
+      if (text === st.skipsText && !dips) return false;
       st.skips = list; st.skipsText = text;
       var c = context();
       if (c.onSkips) c.onSkips();
@@ -775,6 +780,7 @@
     function queue(items, msg) {
       var list = Array.isArray(items) ? items : [items], item = list[0];
       stage(list);
+      publishSkips();   // 2026-12-26: a dip bought or sold here counts at once
       st.msg = "";
       st.form = null;
       if (!item.deletedAt) openCycleOf(item.id);
@@ -856,7 +862,7 @@
     }
     // the closes the form prices from: what it fetched, else the kept scan's
     function seriesFor(tk) { var c = context(), o = {}; o[tk] = st.extra[tk] || (isObj(c.series) ? c.series[tk] : null) || null; return o; }
-    function tileSide(action) { return action === "SELL" || action === "REDUCE" ? "sell" : "buy"; }
+    function tileSide(action) { return action === "SELL" || action === "REDUCE" || action === "DIPSELL" ? "sell" : "buy"; }
     // a signal carried in from a tile is that stock's and that side's
     function fromTile(f, tk) { return f.mode === "new" && !!f.signal && f.signal.close > 0 && f.signalTicker === tk && tileSide(f.signal.action) === sideOf(f); }
     // an edit keeps the stored signal while the stock and the side stay
@@ -889,11 +895,15 @@
     function blank() { return { mode: "new", id: null, date: today(), ticker: "", side: "buy", thb: "", note: "", signal: null, armed: false, confirmThb: false, msg: "", pm: true }; }
     // from a signal tile: the ticker, the side (SELL = ขายหมด · REDUCE 50% = ขายบางส่วน), the signal it came from — the
     //   baht is the user's to type (the system's amount is its hint)
-    function prefill(r) {
+    // 2026-12-26 (Dip): kind = a dip's tile (DIP · DIPSELL) — a dip is bought · a tranche that is the whole holding is ขายหมด,
+    //   one beside a main part ขายบางส่วน · a main SELL that leaves a tranche not armed is ขายบางส่วน (the dip stays)
+    function prefill(r, kind) {
       if (!r) return;
-      var f = blank(), sig = signalOfRow(r);
+      var dk = isDipKind(kind) && isObj(r.dip) ? kind : null, f = blank(), sig = signalOfRow(r, dk);
       f.ticker = r.ticker;
-      f.side = r.action === "SELL" ? "sellall" : r.action === "REDUCE" ? "sell" : "buy";
+      if (dk === "DIP") f.side = "buy";
+      else if (dk === "DIPSELL") f.side = r.dip.weight < r.currentWeight ? "sell" : "sellall";
+      else f.side = r.action === "SELL" ? (isObj(r.dip) && r.dip.open && r.dip.action === "HOLD" && r.weight > 0 ? "sell" : "sellall") : r.action === "REDUCE" ? "sell" : "buy";
       f.signal = sig;
       f.signalTicker = L().canonical(r.ticker);
       openForm(f);
@@ -1203,8 +1213,10 @@
     // a signal tile's บันทึกว่าไม่ทำ → the short form in the form's slot. row = the scan's row · kind = its signal (SELL ·
     //   REDUCE · BUY · TOPUP). A signal with no first day cannot be told from the next run of it: nothing to record.
     function skip(row, kind) {
-      if (!row || SKIP_KINDS.indexOf(kind) < 0 || typeof row.since !== "string" || !isYmd(row.since)) return;
-      st.form = { mode: "skip", ticker: L().canonical(row.ticker), kind: kind, since: row.since, date: isYmd(row.date) ? row.date : null,
+      // a dip's signal (DIP · DIPSELL — 2026-12-26) runs from its own first day
+      var since = row && isDipKind(kind) ? (isObj(row.dip) ? row.dip.since : null) : row ? row.since : null;
+      if (!row || SKIP_KINDS.indexOf(kind) < 0 || typeof since !== "string" || !isYmd(since)) return;
+      st.form = { mode: "skip", ticker: L().canonical(row.ticker), kind: kind, since: since, date: isYmd(row.date) ? row.date : null,
         close: typeof row.close === "number" && row.close > 0 ? row.close : null, why: null, note: "", msg: "" };
       st.msg = "";
       drawForm(); drawCard(true);

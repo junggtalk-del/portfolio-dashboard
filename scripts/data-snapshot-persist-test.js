@@ -386,6 +386,16 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   n10.ls.setItem("sdtAlerts_v1", alertsJson([A2, Object.assign({}, CB, { last: "22/12/2026" }), Object.assign({}, A1, { last: "" })]));
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
   t("an alert whose last is not YYYY-MM-DD (\"22/12/2026\" · \"\") is not counted — only the good one: 1", badge.textContent === "1", badge.textContent);
+  // 2026-12-26 · the Dip rule: ซื้อ Dip / ขาย Dip alerts count like the others · a Dip set aside (บันทึกว่าไม่ทำ) is not counted
+  var D1 = { ticker: "DDOG", kind: "DIP", grade: "B", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 864e5, unconfirmed: false };
+  var D2 = { ticker: "META", kind: "DIPSELL", grade: "A", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 864e5, unconfirmed: false };
+  n10.ls.setItem("sdtAlerts_v1", alertsJson([A2, D1, D2]));
+  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
+  t("the Dip alerts (DDOG ซื้อ Dip · META ขาย Dip) are counted beside SHOP's BUY: 3", badge.textContent === "3", badge.textContent);
+  n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [{ id: "e_d", ticker: "DDOG", kind: "DIP", since: "2026-12-14", date: "2026-12-14", close: 1, at: "2026-12-15", why: "", pending: false }] }));
+  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed", { detail: { skips: true } }));
+  t("…DDOG's ซื้อ Dip set aside → 2 (a skip names its kind: META's ขาย Dip still counts)", badge.textContent === "2", badge.textContent);
+  n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [] }));
   n10.ls.setItem("sdtAlerts_v1", "{oops");
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
   t("broken storage text → no number, no throw", badge.hidden === true);

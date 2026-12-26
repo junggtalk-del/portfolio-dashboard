@@ -29,12 +29,17 @@ html[data-theme="light"] .sg-sig { background: rgba(255, 255, 255, 0.78); }
 .sg-k-reduce { --sg-k: #fb923c; }
 .sg-k-buy { --sg-k: #34d399; }
 .sg-k-topup { --sg-k: #34d399; }
+.sg-k-dip { --sg-k: #34d399; }
+.sg-k-dipsell { --sg-k: #ff5c7a; }
 .sg-sig-top { display: flex; align-items: center; gap: 10px; }
 .sg-kind { display: inline-flex; align-items: center; min-height: 30px; padding: 0 12px; border-radius: 9px; font-size: 17px; font-weight: 900; letter-spacing: 0.02em; }
 .sg-k-sell .sg-kind { background: #ff5c7a; color: #2a0510; }
 .sg-k-reduce .sg-kind { background: #fb923c; color: #2b1203; }
 .sg-k-buy .sg-kind { background: #34d399; color: #04271b; }
 .sg-k-topup .sg-kind { background: #60a5fa; color: #04162e; box-shadow: inset 0 0 0 2px #34d399; }
+/* 2026-12-26 · the Dip rule: the buy / sell colours with a dashed edge (the full page's .sdt-b-dip) */
+.sg-k-dip .sg-kind { background: #34d399; color: #04271b; outline: 1px dashed #04271b; outline-offset: -3px; }
+.sg-k-dipsell .sg-kind { background: #ff5c7a; color: #2a0510; outline: 1px dashed #2a0510; outline-offset: -3px; }
 .sg-days { margin-left: auto; font-size: 16px; letter-spacing: 3px; color: var(--sg-k); }
 .sg-day { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .sg-sig-name { display: flex; align-items: baseline; gap: 10px; margin-top: 8px; }

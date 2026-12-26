@@ -692,10 +692,10 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     var re = /<script src="([^"]+)"/g, m, out = [];
     while ((m = re.exec(body)) !== null) out.push(m[1]);
     return out.join("|") === ["/technical-indicators.js?v=20260617-action-priority",
-      "/system-trading-engine.js?v=20261224-r14-sdt-7", "/system-trading-store.js?v=20261224-r14-sdt-7",
+      "/system-trading-engine.js?v=20261226-r15-sdt-8", "/system-trading-store.js?v=20261226-r15-sdt-8",
       "/decision-journal-engine.js?v=20261218-dj-11",
-      "/decision-journal-page.js?v=20261218-dj-13", "/big-cache.js?v=20261110-bc-2",
-      "/app-navigation.js?v=20261225-nav-53"].join("|");
+      "/decision-journal-page.js?v=20261226-dj-14", "/big-cache.js?v=20261110-bc-2",
+      "/app-navigation.js?v=20261226-nav-54"].join("|");
   })(), dj.slice(dj.indexOf("<body")).match(/<script src="[^"]+"/g));
   t("lang th + viewport", /<html lang="th">/.test(dj) && /name="viewport"[^>]*width=device-width/.test(dj));
 
@@ -854,9 +854,10 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     // nav-52 (2026-12-24): Load Latest Data ตัวสำรองดึงบริษัทใน Thesis แทนหุ้นที่เคยเพิ่มใน Action Center (ไม่เรียก /api/ai-universe แล้ว)
     // nav-53 (2026-12-25): เมนูตัด Compare · Backtest Lab · Magic Formula · Data Snapshot · Settings + กล่อง AI Investment Assistant ·
     //   ลบหน้า Backtest Lab — html ที่โหลดเมนู / privacy.js เหลือ 15 ไฟล์
-    t("every HTML that references app-navigation.js uses 20261225-nav-53",
-      navRefs.length >= 15 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261225-nav-53"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261225-nav-53")/.test(readPub(f)); }),
-      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261225-nav-53"/.test(readPub(f)); }));
+    // nav-54 (2026-12-26): Model 7C ซื้อ Dip / ขาย Dip — ป้ายบนเมนูนับ alert DIP / DIPSELL · SDT_SCRIPTS แท็ก 20261226-r15-sdt-8
+    t("every HTML that references app-navigation.js uses 20261226-nav-54",
+      navRefs.length >= 15 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261226-nav-54"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261226-nav-54")/.test(readPub(f)); }),
+      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261226-nav-54"/.test(readPub(f)); }));
     t("every HTML that references privacy.js uses 20261025-pv-2",
       pvRefs.length >= 15 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
       pvRefs.filter(function (f) { return !/privacy\.js\?v=20261025-pv-2"/.test(readPub(f)); }));
@@ -3797,6 +3798,28 @@ section("บันทึกว่าไม่ทำ from System Daily Trading (2
       t("…deleted here → out of the skips kept at once (its alert counts again on /home and the menu)", JSON.stringify(keptSkips()) === "[]", keptSkips());
     });
   }).then(function () {
+    JOURNAL = freshJournal();
+    return freshLogPage();
+  }, function (e) { JOURNAL = freshJournal(); throw e; });
+});
+
+section("บันทึกว่าไม่ทำ on a Dip signal (2026-12-26)", function () {
+  // the Dip rule's two signals (ซื้อ Dip · ขาย Dip) are skipped from /system-daily-trading the same way — the pill names them
+  //   in that page's own words, not the ordinary verdict
+  function dipSkip(id, kind, symbol) {
+    return { id: id, createdAt: "2026-10-02T03:00:00.000Z", updatedAt: "2026-10-02T03:00:00.000Z", deletedAt: null, date: "2026-10-02", symbol: symbol, label: "",
+      context: { event: "สัญญาณ Model 7C — บันทึกว่าไม่ทำ", feelings: [], note: "" }, view: { direction: "unsure", horizonDays: 30 },
+      action: { kind: kind === "DIP" ? "none" : "hold", plan: "", tradeIds: [] },
+      rules: { model: "m7c", state: "sell", inList: true, grade: "A", aboveSma: false, emaUp: false, rocUp: false, roc63: -3, asOfDate: "2026-10-01", close: 108 },
+      verdict: { model: "m7c", compliance: "n/a", supports: [], opposes: [], rulesSay: "sell", why: "" }, review: { reviewedAt: null, selfVerdict: null, lesson: "" },
+      source: "sdt", signal: { kind: kind, since: "2026-09-30", date: "2026-10-01", close: 108 } };
+  }
+  JOURNAL = freshJournal();
+  JOURNAL.entries.push(dipSkip("e_sdtdip1", "DIP", "DDOG"), dipSkip("e_sdtdip2", "DIPSELL", "META"));
+  return freshLogPage().then(function () {
+    var a = cardOf("e_sdtdip1"), b = cardOf("e_sdtdip2");
+    t("a skip of ซื้อ Dip says so: ไม่ทำตามสัญญาณ ซื้อ Dip · with the System Trading chip", /class="dj-pill is-bad">ไม่ทำตามสัญญาณ ซื้อ Dip</.test(a) && /class="dj-sdt-chip"/.test(a), a.slice(0, 1200));
+    t("…and of ขาย Dip: ไม่ทำตามสัญญาณ ขาย Dip", /class="dj-pill is-bad">ไม่ทำตามสัญญาณ ขาย Dip</.test(b), b.slice(0, 1200));
     JOURNAL = freshJournal();
     return freshLogPage();
   }, function (e) { JOURNAL = freshJournal(); throw e; });

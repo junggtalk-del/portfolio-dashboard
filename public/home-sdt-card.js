@@ -20,9 +20,10 @@
   // ============================================================
   var MOUNT_ID = "hsRoot";
   var DAY_MS = 864e5, BKK_MS = 7 * 3600e3;   // Thai time = UTC+7 all year
-  var ORDER = ["SELL", "REDUCE", "BUY", "TOPUP"];
-  var LABEL = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ" };
-  var KIND_CLASS = { SELL: "sell", REDUCE: "reduce", BUY: "buy", TOPUP: "topup" };
+  // 2026-12-26 · the Dip rule: ขาย Dip stands with the sells, ซื้อ Dip last (the dip takes the cash left last)
+  var ORDER = ["SELL", "REDUCE", "DIPSELL", "BUY", "TOPUP", "DIP"];
+  var LABEL = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", DIP: "ซื้อ Dip", DIPSELL: "ขาย Dip" };
+  var KIND_CLASS = { SELL: "sell", REDUCE: "reduce", BUY: "buy", TOPUP: "topup", DIP: "dip", DIPSELL: "dipsell" };
   var MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 
   function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
@@ -65,12 +66,12 @@
   function html(info, now) {
     info = info && typeof info === "object" ? info : { items: [], from: 0, scanned: false };
     var items = sorted(Array.isArray(info.items) ? info.items.filter(function (a) { return a && ORDER.indexOf(a.kind) >= 0; }) : []);
-    var urgent = items.some(function (a) { return a.kind === "SELL" || a.kind === "REDUCE"; });
+    var urgent = items.some(function (a) { return a.kind === "SELL" || a.kind === "REDUCE" || a.kind === "DIPSELL"; });
     var tone = !items.length ? "gc-neutral" : urgent ? "gc-danger" : "gc-calm";
     var when = stampText(info.from);
     var head = '<div class="hs-head"><h2 class="hs-title" id="hsTitle">🚦 สัญญาณ System Daily Trading' + (items.length ? ' <span class="hs-count">' + items.length + " สัญญาณ</span>" : "") + "</h2>" +
       '<a class="hs-all" href="/system-daily-trading">ดูทั้งหมด →</a></div>' +
-      '<p class="hs-sub">Model 7C · แสดงสัญญาณใน 3 วันทำการแรก — ซื้อ / ขาย / REDUCE 50% / เติมกลับ' + (items.some(isCoin) ? " · คริปโต 3 วันแรก (นับทุกวัน)" : "") + "</p>";
+      '<p class="hs-sub">Model 7C · แสดงสัญญาณใน 3 วันทำการแรก — ซื้อ / ขาย / REDUCE 50% / เติมกลับ / ซื้อ-ขาย Dip' + (items.some(isCoin) ? " · คริปโต 3 วันแรก (นับทุกวัน)" : "") + "</p>";
     var body;
     // scanned = the STOCKS were judged here (alertsInfo.from is theirs alone) — a coins-only scan (/signals with the
     // AI Portfolio Manager unreadable) lists its coin alerts but must not pass for "no new stock signal"

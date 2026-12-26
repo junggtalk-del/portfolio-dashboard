@@ -30,7 +30,7 @@
   // Browser only: window.SystemDailyTradingVs. ES5.
   // ============================================================
 
-  var VERSION = "sdtv-2";
+  var VERSION = "sdtv-3";   // 2026-12-26: + the Dip rule's trades / orders (ซื้อ Dip · ขาย Dip · เก็บไม้ Dip)
   var BENCH = "QQQM";
   var DOC_URL = "/api/portfolio?doc=sdtport";
   var PENDING_KEY = "sdtPortPending_v1";
@@ -54,7 +54,7 @@
   var CASH_KEPT = "หน้า PM ยังไม่ได้กรอกเงินสด — พอร์ตจริงใช้เงินสดล่าสุดที่บันทึก + เงินเข้า / ออก";
   var NO_USD = "ไม่มีราคา USD — ใช้มูลค่าจากหน้า PM";
   var SIDE_TH = { buy: "ซื้อ", sell: "ขาย" };
-  var WHY_TH = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ" };
+  var WHY_TH = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", DIP: "ซื้อ Dip", DIPSELL: "ขาย Dip" };
 
   function P() { return window.SystemTradingPort; }
   function E() { return window.SystemTrading; }
@@ -347,7 +347,8 @@
       moneyHtml(run, m, lock) +
       (waits.length ? '<ul class="sdt-vs-waits">' + waits.map(function (w) { return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : "") +
       '<p class="sdt-vs-line sdt-vs-orders">ระบบจะทำวันทำการถัดไป: ' + (orders.length ? orders.map(function (o) {
-        return (SIDE_TH[o.side] || esc(o.side)) + " <b>" + esc(o.ticker) + "</b> " + qty(o.shares, lock) + " หุ้น (" + esc(WHY_TH[o.why] || o.why || "") + ")" + (o.note ? " · " + esc(o.note) : "");
+        return (SIDE_TH[o.side] || esc(o.side)) + " <b>" + esc(o.ticker) + "</b> " + qty(o.shares, lock) + " หุ้น (" + esc(WHY_TH[o.why] || o.why || "") + ")" +
+          (o.keep ? " · เก็บไม้ Dip " + qty(o.keep, lock) + " หุ้น" : "") + (o.note ? " · " + esc(o.note) : "");
       }).join(" · ") : "ไม่มี") + "</p>" +
       '<p class="sdt-vs-line">ระบบจ่ายค่าธรรมเนียม + slippage 0.3% รวม ' + baht(run.cost, lock) + " · ไม่รวมปันผล · ระบบซื้อขายที่ราคาปิดวันทำการถัดจากสัญญาณ</p>" +
       '<p class="sdt-vs-line">พอร์ตจริงตามหน้า PM — เงินสดต้องอัปเดตที่หน้า PM ตัวเลขถึงจะถูก</p>' +
@@ -519,7 +520,7 @@
         bench: { ticker: BENCH, pct: bAt == null ? null : bAt - 100, date: bAt == null ? null : asOf },
         chart: v.days.map(function (d) { return { date: d.date, r: r3(d.realIdx), s: r3(d.systemIdx), q: r3(bq[d.date] != null ? bq[d.date] : null) }; }),
         flows: flows, flowTotal: round2(total), hints: Pm.cashHints(r, series, rates),
-        orders: state.orders.map(function (o) { return { ticker: o.ticker, side: o.side, shares: o.shares, why: o.why, note: o.note || null }; }),
+        orders: state.orders.map(function (o) { return { ticker: o.ticker, side: o.side, shares: o.shares, why: o.why, note: o.note || null, keep: o.keep || null }; }),
         trades: trades, you: you, held: held, flat: flat, cash: { you: realNow.cashThb, sys: state.cash }, wait: st.wait,
         pmUnread: !!(isObj(lastDay) && lastDay.realNote === "pm-unread"), cashKept: !!(isObj(lastDay) && lastDay.realNote === "cash-kept"),
         behind: last && v.system.date && v.system.date < last ? { last: last, asOf: v.system.date } : null, armDel: st.armDel, openSet: st.openSet };

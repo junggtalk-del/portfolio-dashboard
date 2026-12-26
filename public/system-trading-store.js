@@ -43,16 +43,20 @@
   // window.SystemTradingStore. ES5.
   // ============================================================
 
-  var VERSION = "sdts-3";
+  var VERSION = "sdts-4";   // 2026-12-26: Dip — the tranches kept (sdtDips_v1) and passed to every scan · 760 days of prices
   // skips · skipQueue (2026-12-18): the signals the user chose not to act on, as every page reads them · the full page's
   // queue of Decision Journal entries not on the server yet (= SystemDailyTradingTrades.PENDING_E_KEY)
+  // dips (2026-12-26): the dip tranches open and the last exits, from Decision Journal's fills (SystemTradingLedger.dipsOf)
   var KEYS = { config: "sdtConfig_v2", configV1: "sdtConfig_v1", fx: "sdtFx_v1", alerts: "sdtAlerts_v1", scan: "sdt_scan_v1", pm: "sdt_pm_v1", due: "sdtScanDue_v1", remote: "sdtRemoteConfig_v1",
-    skips: "sdtSkips_v1", skipQueue: "sdtJournalPendingEntries_v1" };
+    skips: "sdtSkips_v1", skipQueue: "sdtJournalPendingEntries_v1", dips: "sdtDips_v1" };
   var ALERTS_EVENT = "sdt-alerts-changed";
   var MAX_TICKERS = 40;
   var NAME_MAX = 6;        // characters in a grade's name
   var LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-  var DAYS = 420;          // calendar days → ~288 trading days (the rules need ≥ 250)
+  // calendar days of a stock's prices → ~523 trading days: the rules need ≥ 250, and the Dip rule (2026-12-26) a 1-year high
+  // (252 bars) behind every bar it judges, SMA 200 back to when a tranche was bought, and the closes since its last exit
+  var DAYS = 760;
+  var CRYPTO_DAYS = 420;   // the coins (signals only, no Dip rule): every day is a bar
   var PARALLEL = 5;        // price requests in flight
   var FX_URL = "https://api.frankfurter.dev/v1/latest?base=USD&symbols=THB";   // ECB · free · no key · nothing of the user's goes with it
   var PM_HOLDINGS_URL = "/api/portfolio-holdings", PM_PORTFOLIO_URL = "/api/portfolio";
@@ -319,8 +323,8 @@
     var ST = engine(), out = {}, k = 0;
     function next() {
       if (k >= jobs.length) return Promise.resolve();
-      var tk = jobs[k++];
-      return getJson("/api/ohlc?symbol=" + encodeURIComponent(tk) + "&days=" + DAYS).then(function (j) {
+      var tk = jobs[k++], C = cryptoMod(), days = C && C.TICKERS.indexOf(tk) >= 0 ? CRYPTO_DAYS : DAYS;
+      return getJson("/api/ohlc?symbol=" + encodeURIComponent(tk) + "&days=" + days).then(function (j) {
         var arrived = Date.now(), fetched = j && typeof j.fetchedAt === "string" ? Date.parse(j.fetchedAt) : NaN;
         var at = isFinite(fetched) ? fetched : arrived;
         var bars = j && Array.isArray(j.bars) ? j.bars : [];
@@ -722,7 +726,7 @@
   }
 
   // ---------------------------------------------------------------- alerts (the menu's count + the page's banner)
-  var KINDS = ["SELL", "REDUCE", "BUY", "TOPUP"];
+  var KINDS = ["SELL", "REDUCE", "BUY", "TOPUP", "DIP", "DIPSELL"];   // DIP · DIPSELL: the Dip rule's (2026-12-26)
   // `last` must be a real date (2026-12-23, review bug 4: "22/12/2026" passed and alertDayOf threw on it — a blank /home)
   function isAlert(a) {
     return isObj(a) && typeof a.ticker === "string" && KINDS.indexOf(a.kind) >= 0 && typeof a.expiresAt === "number" && isFinite(a.expiresAt) &&
@@ -847,12 +851,107 @@
       var d = body.data;
       if (d != null && !(isObj(d) && Array.isArray(d.entries))) throw new Error(BAD_ANSWER);
       keepSkipsOf(d == null ? [] : d.entries);
+      keepDipsOf(d != null && Array.isArray(d.trades) ? d.trades : []);   // Dip (2026-12-26): the tranches, from the same read
       return { state: "ok", error: null };
     }).then(null, function (err) {
       var hasRes = !!err && own(err, "res");
       return { state: "error", error: hasRes ? failText(err.res, null) : failText(null, err) };
     });
   }
+  // ---------------------------------------------------------------- Dip tranches (2026-12-26)
+  // docs/superpowers/specs/2026-12-26-model7c-dip-design.md. The user: "ขายออก 100% ของไม้ Dip เมื่อเคย armed แล้วและราคา
+  // กลับมา <= SMA 200" — so every scan has to know which part of a holding is its dip tranche, and when each stock's last
+  // tranche was sold (a new one only after a close above the −35% line since: the user's "ต้องรีเซ็ตก่อน"). They come
+  // from Decision Journal's fills (SystemTradingLedger.dipsOf); whoever read the journal last keeps them here, like the
+  // skips (the full page · /signals' refreshSkips), for every page's scan.
+  //   sdtDips_v1 = { v: 1, open: { TICKER: { shares, since, costThb, held? } }, exits: { TICKER: "YYYY-MM-DD" }, soldOut: { TICKER: "YYYY-MM-DD" } }
+  //   final review (2026-12-26): held = the stock's shares the fills hold (C1 — the tranche measured as its share of the
+  //   holding) · soldOut = the day each holding was last sold off (I2 — a DIP's run counts from then)
+  function isRealDay(s) { return isYmdStr(s) && isFinite(Date.parse(s + "T00:00:00Z")); }
+  function isPosNum(v) { return typeof v === "number" && isFinite(v) && v > 0; }
+  function isMap(v) { return isObj(v) && !Array.isArray(v); }
+  // anything → { open, exits, soldOut } with only what is whole: a ticker read as typed, shares a number above 0, a real
+  // date · a cost that is not a number is unknown (null), never 0 · held only when a number above 0 (else left out)
+  function cleanDips(raw) {
+    var out = { open: {}, exits: {}, soldOut: {} };
+    if (!isMap(raw)) return out;
+    var open = isMap(raw.open) ? raw.open : {};
+    Object.keys(open).forEach(function (k) {
+      var tk = parseTicker(k), d = open[k];
+      if (!tk || !isMap(d) || !isPosNum(d.shares) || !isRealDay(d.since)) return;
+      out.open[tk] = { shares: d.shares, since: d.since, costThb: typeof d.costThb === "number" && isFinite(d.costThb) && d.costThb >= 0 ? d.costThb : null };
+      if (isPosNum(d.held)) out.open[tk].held = d.held;
+    });
+    ["exits", "soldOut"].forEach(function (part) {
+      var m = isMap(raw[part]) ? raw[part] : {};
+      Object.keys(m).forEach(function (k) { var tk = parseTicker(k); if (tk && isRealDay(m[k])) out[part][tk] = m[k]; });
+    });
+    return out;
+  }
+  function readDips() { return cleanDips(readStore(KEYS.dips)); }
+  // d = SystemTradingLedger.dipsOf's answer · → true = it changed · not an object, or none kept and none to keep = nothing written
+  function keepDips(d) {
+    if (!isMap(d)) return false;
+    var c = cleanDips(d), ls = local(), text = JSON.stringify({ v: 1, open: c.open, exits: c.exits, soldOut: c.soldOut });
+    if (!ls) return false;
+    try {
+      var was = ls.getItem(KEYS.dips);
+      if (was === text || (was == null && !Object.keys(c.open).length && !Object.keys(c.exits).length && !Object.keys(c.soldOut).length)) return false;
+      ls.setItem(KEYS.dips, text);
+    } catch (e) { return false; }
+    return true;
+  }
+  function ledgerMod() { var l = root && root.SystemTradingLedger; return l && typeof l.dipsOf === "function" ? l : null; }
+  // Decision Journal's trades, just read or just changed → the tranches kept · not a list, or no ledger on the page = nothing
+  function keepDipsOf(trades) {
+    var L = ledgerMod();
+    if (!L || !Array.isArray(trades)) return false;
+    return keepDips(L.dipsOf(trades));
+  }
+  // → the engine's input { dips: { TICKER: { weight, since } }, dipExits: { TICKER: date }, soldOut: { TICKER: date } }
+  //   o = { held (heldOf), kept (readDips' shape · left out = what this browser kept), series (the scan's), now (the scan's
+  //   scanAt), fx (USD/THB), base (what 100% is worth, in baht) }
+  //   weight = the tranche's shares × the latest close × USD/THB ÷ base × 100 — in money, not shares: AI Portfolio Manager's
+  //   quantity is never updated (system-trading-pm-write.js writes value and price) · no rate or no close = its baht cost ÷
+  //   base · never more than the stock weighs · nothing to measure with (no base · no cost and no rate) = the whole holding:
+  //   a tranche not yet armed is always the whole holding when the rules were followed (a DIP is bought only on a stock not
+  //   held, and nothing is bought while the close stays under SMA 200), so the main rule leaves it alone · only a stock held
+  //   carries one (the engine's rule)
+  //   final review (C1): the money measure stays first (it sees shares bought outside the fills; the engine's slack takes
+  //   its noise) · a tranche that tells its stock's shares (held) fills in where money cannot measure (no rate · no close),
+  //   before the cost (which drifts with the price): all of it = the stock's weight exactly · a part = that part of it ·
+  //   no weight known for the stock (none typed — the engine only assumes one) and all of it = 100, even with money
+  function dipsInput(o) {
+    o = isMap(o) ? o : {};
+    var kept = isMap(o.kept) ? cleanDips(o.kept) : readDips();
+    var held = isMap(o.held) ? o.held : {}, holdings = Array.isArray(held.holdings) ? held.holdings : [], weights = isMap(held.weights) ? held.weights : {};
+    var fx = rateOf(o.fx), base = rateOf(o.base), series = isMap(o.series) ? o.series : {}, dips = {}, exits = {}, soldOut = {};
+    Object.keys(kept.exits).forEach(function (tk) { exits[tk] = kept.exits[tk]; });
+    Object.keys(kept.soldOut).forEach(function (tk) { soldOut[tk] = kept.soldOut[tk]; });
+    holdings.forEach(function (tk) {
+      var d = kept.open[tk];
+      if (!d) return;
+      var wv = weights[tk], whole = typeof wv === "number" && isFinite(wv) && wv > 0 && wv <= 100 ? wv : null, w = null;
+      var part = isPosNum(d.held) ? Math.min(1, d.shares / d.held) : null, all = part != null && part >= 1 - 1e-9;
+      var cs = base != null && fx != null ? engine().cleanSeries(series[tk], o.now) : [], close = cs.length ? cs[cs.length - 1][1] : null;
+      if (all && whole == null) w = 100;
+      else if (close != null) w = d.shares * close * fx / base * 100;
+      else if (all) w = whole;
+      else if (part != null && whole != null) w = whole * part;
+      else if (base != null && d.costThb != null) w = d.costThb / base * 100;
+      if (!(w > 0) || !isFinite(w)) w = whole != null ? whole : 100;
+      if (whole != null && w > whole) w = whole;
+      dips[tk] = { weight: Math.min(100, w), since: d.since };
+    });
+    return { dips: dips, dipExits: exits, soldOut: soldOut };
+  }
+  // the same for a scan of `rec` with what is held (heldOf): measured in AI Portfolio Manager's Portfolio Value when that
+  // is the source, else in the capital typed — never a mix of the two (round five) · USD/THB as kept (storedFx)
+  function dipsFor(cfg, held, rec, pm) {
+    var fx = storedFx(), base = held && held.pm ? (isObj(pm) && isObj(pm.view) ? pm.view.baseValue : null) : isObj(cfg) ? cfg.capitalThb : null;
+    return dipsInput({ held: held, series: rec ? rec.series : null, now: rec ? rec.scanAt : null, fx: fx ? fx.thb : null, base: base });
+  }
+
   // the list replaces what was kept — unless that came from a NEWER scan (from = the scannedAt of the scan these were
   // worked out from · none = the oldest): a tab left open on yesterday's scan must not wipe what another tab's Load
   // Latest Data found (independent review, round six) · true = it changed, and "sdt-alerts-changed" was fired once
@@ -901,8 +1000,9 @@
   function alertsFrom(cfg, rec, pm) {
     if (!rec) return null;
     if (cfg.source === "pm" && !(isObj(pm) && pm.state === "ok")) return null;
-    var ST = engine(), held = heldOf(cfg, pm);
-    var res = ST.scan({ series: rec.series, holdings: held.holdings, weights: held.weights, outside: held.outsidePct, capital: null, now: rec.scanAt, watchlist: watchlistOf(cfg) });
+    var ST = engine(), held = heldOf(cfg, pm), dp = dipsFor(cfg, held, rec, pm);
+    var res = ST.scan({ series: rec.series, holdings: held.holdings, weights: held.weights, outside: held.outsidePct, capital: null, now: rec.scanAt, watchlist: watchlistOf(cfg),
+      dips: dp.dips, dipExits: dp.dipExits, soldOut: dp.soldOut });
     writeAlerts(ST.alertsOf(res), rec.scannedAt);
     return res;
   }
@@ -969,6 +1069,7 @@
     storedFx: storedFx, loadFx: loadFx, scanDue: scanDue, clearDue: clearDue, onRevalued: onRevalued,
     readAlerts: readAlerts, writeAlerts: writeAlerts, alertsInfo: alertsInfo,
     skipsOf: skipsOf, readSkips: readSkips, writeSkips: writeSkips, keepSkipsOf: keepSkipsOf, isSkipped: isSkipped, refreshSkips: refreshSkips,
+    readDips: readDips, keepDips: keepDips, keepDipsOf: keepDipsOf, dipsInput: dipsInput, dipsFor: dipsFor,
     copyOf: copyOf, publishConfig: publishConfig, schedulePublish: schedulePublish, readRemoteConfig: readRemoteConfig, keptRemoteConfig: keptRemoteConfig,
     ownConfig: ownConfig, lastCopy: lastCopy, conflictOf: conflictOf, pushMine: pushMine, adoptCopy: adoptCopy,
     latestFinal: latestFinal, needsScan: needsScan,
