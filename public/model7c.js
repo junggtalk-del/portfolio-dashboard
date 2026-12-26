@@ -19,10 +19,13 @@
   // group's lights, a dashed chip) · a ขาย that leaves the dip held (the server's keep: true) says the main part goes and the
   // dip stays — never ขายทั้งหมด · the rules explain both · a เติมกลับ of a stock held only as a dip (fromDip: true) says so —
   // never เคยลดไว้ครึ่งหนึ่ง (final review M3)
+  // 2026-12-26 (m7-7 · the user: "หน้า model7c เอาส่วนของผลตอบแทนออกไปก่อนดีกว่า แต่ยังไม่ต้องลบ code นะ ซ่อนไว้ก่อน"): the track
+  // record box is hidden — SHOW_TRACK false: no button, no box, a click on it ignored · its code stays as it was (true = back)
   // Never money: no ฿, no weights, no grades, never the dip's size. ES5 only.
   // ============================================================
 
-  var VERSION = "m7-6";
+  var VERSION = "m7-7";
+  var SHOW_TRACK = false;   // m7-7: the track record hidden for now (the user) — the code below is kept
   var URL = "/api/ohlc?mode=7c";
   var STALE_MS = 30 * 60 * 1000;   // a tab left open: read again when it comes back after 30 minutes
   var MO = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
@@ -202,7 +205,7 @@
     });
     out += note("m7-note-warn", "ดึงราคาไม่ได้", tickers(data.failed)) + note("m7-note-warn", "ราคาไม่อัปเดต", tickers(data.stale)) +
       note("m7-note-quiet", "ข้อมูลยังไม่ถึง 200 วัน", tickers(data.short));
-    out += trackHtml(data.track, v);
+    if (SHOW_TRACK) out += trackHtml(data.track, v);
     var quiet = tickers(data.quiet);
     if (quiet.length) {
       out += '<details class="m7-quiet"><summary>อีก ' + quiet.length + " ตัวไม่มีสัญญาณใหม่</summary><p>" + quiet.map(esc).join(" · ") + "</p></details>";
@@ -259,7 +262,7 @@
   function onTrack(box, t) {
     var b = t && t.closest ? t.closest("[data-m7]") : t;
     var v = b && b.getAttribute ? b.getAttribute("data-m7") : null;
-    if (v !== "trk" || !lastData) return;
+    if (!SHOW_TRACK || v !== "trk" || !lastData) return;
     view.open = !view.open;
     box.innerHTML = html(lastData);
     if (box.querySelector) { var again = box.querySelector('[data-m7="' + v + '"]'); if (again && again.focus) again.focus(); }

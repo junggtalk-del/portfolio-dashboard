@@ -31,8 +31,8 @@ if (!exists("model7c.html") || !exists("model7c.js")) { console.log("\n" + (pass
 var HTML = read("model7c.html");
 t("the page loads model7c.js and model7c.css with a ?v= tag · lang th · phone viewport",
   /<script src="\/model7c\.js\?v=[^"]+"><\/script>/.test(HTML) && /<link rel="stylesheet" href="\/model7c\.css\?v=[^"]+"/.test(HTML) && /<html lang="th">/.test(HTML) && /width=device-width/.test(HTML));
-t("2026-12-26: both carry the new tag 20261226-m7-6 (the Dip rule)",
-  /model7c\.js\?v=20261226-m7-6"/.test(HTML) && /model7c\.css\?v=20261226-m7-6"/.test(HTML), HTML);
+t("2026-12-26: both carry the new tag 20261226-m7-7 (m7-6 the Dip rule · m7-7 the track record hidden)",
+  /model7c\.js\?v=20261226-m7-7"/.test(HTML) && /model7c\.css\?v=20261226-m7-7"/.test(HTML), HTML);
 t("no password, lock or menu: no api-auth.js · privacy.js · app-navigation.js · portfolio-core.js", !/api-auth\.js|privacy\.js|app-navigation\.js|portfolio-core\.js/.test(HTML), HTML);
 var VJ = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8"));
 var rw = VJ.rewrites.map(function (r) { return r.source; });
@@ -43,7 +43,8 @@ t("never the banned copy (EMA12/26 · SMA200 · กฎ 1/2/3)", !/EMA12\/26 · S
 
 // ---- the module in a vm
 var calls = [];
-function load(answer) {
+// opts.track: the track record switched back on (m7-7 hides it, the code kept) — the old track checks run the kept code
+function load(answer, opts) {
   var root = { innerHTML: "", listeners: {}, addEventListener: function (k, fn) { this.listeners[k] = fn; } };
   var doc = { visibilityState: "visible", listeners: {}, getElementById: function (id) { return id === "m7Root" ? root : null; },
     addEventListener: function (k, fn) { this.listeners[k] = fn; } };
@@ -52,7 +53,9 @@ function load(answer) {
     fetch: function (url, opts) { calls.push({ url: url, opts: opts || null }); return typeof answer === "function" ? answer(url) : Promise.resolve(answer); } };
   cx.window = cx;
   vm.createContext(cx);
-  vm.runInContext(read("model7c.js"), cx, { filename: "model7c.js" });
+  var src = read("model7c.js");
+  if (opts && opts.track) src = src.replace("var SHOW_TRACK = false;", "var SHOW_TRACK = true;");
+  vm.runInContext(src, cx, { filename: "model7c.js" });
   return { M: cx.Model7c, root: root, doc: doc };
 }
 function ok(body) { return { ok: true, status: 200, json: function () { return Promise.resolve(body); } }; }
@@ -137,8 +140,8 @@ steps.push(function () {
   t("junk in → no crash, the tag escaped, an unknown kind dropped, no $ for a missing close", typeof junk === "string" && !/<b>X<\/b>/.test(junk) && !/\$NaN|\$null|\$0\.00/.test(junk), junk.slice(0, 400));
 });
 steps.push(function () {
-  console.log("== the track record: since 22 Dec only (m7-5) ==");
-  var P = load(ok(DATA));
+  console.log("== the track record: since 22 Dec only (m7-5 · hidden since m7-7: run with the switch on) ==");
+  var P = load(ok(DATA), { track: true });
   var closed = P.M.html(DATA);
   t("a button under the signals opens it: data-m7=trk · aria-expanded false · ดูผลตอบแทนของระบบ ตั้งแต่ 22 ธ.ค. · the box hidden",
     /<button[^>]*data-m7="trk"[^>]*aria-expanded="false"[^>]*>[^<]*ดูผลตอบแทนของระบบ ตั้งแต่ 22 ธ\.ค\./.test(closed) && /<section class="m7-trk"[^>]*hidden/.test(closed) &&
@@ -223,9 +226,9 @@ steps.push(function () {
   t("never ฿ in the track record", !/฿/.test(open));
 });
 steps.push(function () {
-  console.log("== the track record: clicks ==");
+  console.log("== the track record: clicks (the switch on) ==");
   calls.length = 0;
-  var P = load(ok(DATA));
+  var P = load(ok(DATA), { track: true });
   function el(v) { return { className: "", getAttribute: function (k) { return k === "data-m7" ? v : null; } }; }
   return P.M.boot().then(function () {
     t("after boot the box is closed", /<section class="m7-trk"[^>]*hidden/.test(P.root.innerHTML));
@@ -265,7 +268,7 @@ steps.push(function () {
 steps.push(function () {
   console.log("== Dip (m7-6 · 2026-12-26) ==");
   var P = load(ok(DATA));
-  t("VERSION m7-6", P.M.VERSION === "m7-6", P.M.VERSION);
+  t("VERSION m7-7", P.M.VERSION === "m7-7", P.M.VERSION);
   var D = JSON.parse(JSON.stringify(DATA));
   D.signals = [{ ticker: "CRWD", kind: "BUY", date: "2026-12-18", day: 1, close: 412.3, roc: 12.3 }, { ticker: "DDOG", kind: "DIP", date: "2026-12-18", day: 1, close: 101.5, roc: -38.2 },
     { ticker: "META", kind: "DIPSELL", date: "2026-12-17", day: 2, close: 512, roc: -9.1 }, { ticker: "AMD", kind: "SELL", date: "2026-12-16", day: 3, close: 98.77, roc: -12, keep: true }];
@@ -308,6 +311,23 @@ steps.push(function () {
   t("never the dip's size (4%) or money on the page", !/4%/.test(x) && !/฿/.test(h), x);
 });
 
+steps.push(function () {
+  // 2026-12-26 (m7-7 · the user: "หน้า model7c เอาส่วนของผลตอบแทนออกไปก่อนดีกว่า แต่ยังไม่ต้องลบ code นะ ซ่อนไว้ก่อน")
+  console.log("== m7-7: the track record hidden, its code kept ==");
+  var P = load(ok(DATA));
+  return P.M.boot().then(function () {
+    var h = P.root.innerHTML;
+    t("the page as shipped: no track record — no button (data-m7=\"trk\" · m7-trk) · no ผลตอบแทน · the signals still there (ซื้อ / ขาย groups)",
+      h.indexOf('data-m7="trk"') < 0 && h.indexOf("m7-trk") < 0 && h.indexOf("ผลตอบแทน") < 0 && /m7-group/.test(h), text(h).slice(0, 400));
+    P.root.listeners.click({ target: { getAttribute: function (k) { return k === "data-m7" ? "trk" : null; }, className: "" } });
+    t("…a click that names the track box (none drawn) does nothing", P.root.innerHTML.indexOf("ผลตอบแทน") < 0 && P.root.innerHTML.indexOf("m7-trk") < 0);
+    var src = read("model7c.js");
+    t("…the code is kept: the switch (var SHOW_TRACK = false;) · trackHtml · trackBody · the click handler", /var SHOW_TRACK = false;/.test(src) &&
+      /function trackHtml\(/.test(src) && /function trackBody\(/.test(src) && /function onTrack\(/.test(src));
+    var Q = load(ok(DATA), { track: true });
+    return Q.M.boot().then(function () { t("…the switch on → the button is back (📈 ดูผลตอบแทนของระบบ ตั้งแต่ 22 ธ.ค.)", /ดูผลตอบแทนของระบบ ตั้งแต่ 22 ธ\.ค\./.test(text(Q.root.innerHTML)), text(Q.root.innerHTML).slice(0, 300)); });
+  });
+});
 steps.reduce(function (p, fn) { return p.then(fn); }, Promise.resolve()).catch(function (e) {
   fail++;
   console.log("  FAIL  the run threw — " + (e && e.stack || e));
