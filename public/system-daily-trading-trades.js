@@ -65,7 +65,7 @@
   // 2026-12-29 sdtt-4 · Model 8: ซื้อครึ่งไม้ (HALF) and ขายครึ่งไม้ (HALFSELL) — names, skips (HALF = ไม่ซื้อ · HALFSELL = ถือต่อ),
   //   sides (HALFSELL = ขายหมด) · a HALF with no cash left hints half the grade's target (the row's halfAllocation) · a skip
   //   freezes Model 8's judgment (DecisionJournal.judge8 on the kept closes + the scan's QQQ closes)
-  var VERSION = "sdtt-4";
+  var VERSION = "sdtt-5";
   var DOC_URL = "/api/portfolio?doc=journal";
   var PENDING_KEY = "sdtJournalPending_v1";
   var PENDING_E_KEY = "sdtJournalPendingEntries_v1";   // = SystemTradingStore.KEYS.skipQueue
@@ -83,7 +83,7 @@
   var PM_URL = "/portfolio-manager";
   var OHLC_MAX_DAYS = 800;
   var TICKER_RE = /^[A-Z][A-Z0-9.-]{0,9}$/;
-  var ACTION_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", HALF: "ซื้อครึ่งไม้", HALFSELL: "ขายครึ่งไม้" };
+  var ACTION_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", HALF: "ซื้อครึ่งไม้", HALFSELL: "SELL · ครึ่งไม้" };
   var DOTS_MAX = 30;
   var LOCKED_EDIT = "ปลดล็อกก่อนแก้ไม้";
   // บันทึกว่าไม่ทำ (2026-12-18): the reasons to tap — one at a time, none required (the label is the entry's plan, a note

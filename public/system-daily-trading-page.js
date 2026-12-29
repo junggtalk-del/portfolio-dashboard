@@ -86,9 +86,9 @@
   var UNCONFIRMED = "ยังไม่ยืนยัน";
   // what a row's action is called on the page: the spec's own words, and plain Thai for the two "not bought" states
   // Model 8 (2026-12-29): HALF = the half lot bought · HALFSELL = a half lot sold whole
-  var LABEL = { SELL: "SELL", HALFSELL: "ขายครึ่งไม้", REDUCE: "REDUCE 50%", BUY: "BUY", HALF: "ซื้อครึ่งไม้", HOLD: "HOLD", WAIT: "รอเงิน", WATCH: "ไม่ครบเงื่อนไข" };
+  var LABEL = { SELL: "SELL", HALFSELL: "SELL · ครึ่งไม้", REDUCE: "REDUCE 50%", BUY: "BUY", HALF: "ซื้อครึ่งไม้", HOLD: "HOLD", WAIT: "รอเงิน", WATCH: "ไม่ครบเงื่อนไข" };
   var COUNTS = ["BUY", "HALF", "SELL", "HALFSELL", "REDUCE", "HOLD"];   // the "signals today" card
-  var COUNT_TH = { HALF: "ครึ่งไม้", HALFSELL: "ขายครึ่งไม้" };          // …its names where the action word is Thai
+  var COUNT_TH = { HALF: LABEL.HALF, HALFSELL: LABEL.HALFSELL };      // …the half lot's names, as everywhere else on the page
   var HALF_DAYS = 3;                                                     // a half lot is bought in the first 3 days of the cross
   var NO_CASH_HALF = "ระบบไม่มีเงินเหลือสำหรับครึ่งไม้นี้ — ซื้อได้ถ้าคุณเติมเงิน";
   var TOPUP = "เติมกลับ";                           // a HOLD below its grade's OK band, topped back up to the target
@@ -337,6 +337,11 @@
   function reduceDone(r) { return has(r, "reduced"); }    // a REDUCE that already weighs no more than half its grade's target
   function unjudged(r) { return has(r, "unjudged"); }     // held, signals not complete (no SMA 225 yet · no price): left as it is
   function halfLot(r) { return has(r, "half"); }          // Model 8: a held half lot while EMA 12 > EMA 26 (HOLD)
+  // why a held stock counts as a half lot (2026-12-29 — the engine cannot know how it was bought): it weighs at most 75%
+  // of its grade's target, or its weight is not known
+  function halfBasis(r) {
+    return "นับเป็นครึ่งไม้: " + (r.heldWeight == null ? "ไม่รู้น้ำหนักที่ถือ" : "ถืออยู่ " + weight(r.currentWeight) + " ไม่เกิน 75% ของ" + TARGET + " " + weight(r.cap));
+  }
   function bp(v) { return Math.round(v * 100); }          // the engine's own precision: two decimals of a percent
   // where a held weight stands against its grade's OK band ("below" · "in" · "above") — only for a weight that is KNOWN:
   // a stock counted at its target because nothing was entered has no weight to compare
@@ -386,7 +391,8 @@
       if (r.heldWeight != null) out.push("ถืออยู่ " + cur);
     }
     if (r.action === "HALFSELL") {
-      out.push("EMA 12 ลงมาใต้ EMA 26 หลังเข้าครึ่งไม้ — ขายออกทั้งหมด");
+      out.push("ครึ่งไม้: EMA 12 ลงมาใต้ EMA 26 ก่อนครบ 3 ข้อ — ขายออกทั้งหมด");
+      out.push(halfBasis(r));
       if (r.heldWeight != null) out.push("ถืออยู่ " + cur);
     }
     if (r.action === "HALF") {
@@ -411,7 +417,7 @@
       }
     }
     if (r.action === "HOLD") {
-      if (halfLot(r)) out.push("ครึ่งไม้ — ถือต่อได้ตราบที่ EMA 12 ยังเหนือ EMA 26" + (has(r, "half-below-sma") ? " · Close ยังต่ำกว่า SMA 225" : ""));
+      if (halfLot(r)) { out.push("ครึ่งไม้ — ถือต่อได้ตราบที่ EMA 12 ยังเหนือ EMA 26" + (has(r, "half-below-sma") ? " · Close ยังต่ำกว่า SMA 225" : "")); out.push(halfBasis(r)); }
       if (toppedUp(r)) { out.push(TOPUP + "จาก " + cur + " เป็น " + weight(r.weight) + " (ต่ำกว่า" + ok + ")"); out.push("ซื้อเพิ่ม " + tradeOf(r, lock)); }
       else if (has(r, "topup-no-cash")) out.push("ถืออยู่ " + cur + " ต่ำกว่า" + ok + " · ผ่านเงื่อนไข" + TOPUP + " แต่เงินจัดสรรครบแล้ว");
       else if (r.heldWeight == null) out.push(ASSUMED[k] + cap);
@@ -512,7 +518,8 @@
       if (r.heldWeight == null) { amt = "ลดให้เหลือ " + weight(r.weight); extra.push(NO_WEIGHT[pm ? 1 : 0] + " — ถ้าถือเต็ม" + TARGET + " " + cap + " คือขายออก " + sigTradeOf(r, lock)); }
       else amt = "ขายออก " + sigTradeOf(r, lock) + " → เหลือ " + weight(r.weight);
     } else if (r.action === "HALFSELL") {
-      kind = "halfsell"; badge = '<span class="sdt-badge sdt-b-halfsell">' + LABEL.HALFSELL + "</span>"; why = "ขายครึ่งไม้ — ขายออกทั้งหมด · EMA 12 ลงมาใต้ EMA 26";
+      kind = "halfsell"; badge = '<span class="sdt-badge sdt-b-halfsell">' + LABEL.HALFSELL + "</span>"; why = "ครึ่งไม้: EMA 12 ลงมาใต้ EMA 26 ก่อนครบ 3 ข้อ";
+      extra.push(halfBasis(r));
       amt = r.heldWeight == null ? "ขายทั้งหมดที่ถืออยู่" : "ขายทั้งหมด " + sigTradeOf(r, lock);
     } else if (r.action === "HALF") {
       kind = "half"; badge = '<span class="sdt-badge sdt-b-half">' + LABEL.HALF + "</span>"; why = "EMA 12 เพิ่งตัดขึ้น EMA 26 · QQQ ไม่ต่ำกว่า SMA 150 · ครึ่งไม้ = " + weight(r.cap / 2);
@@ -893,8 +900,8 @@
   }
   var RULES_HTML = '<details class="gc-card gc-neutral sdt-card sdt-rules"><summary>กติกาของ Model 8 (Daily EOD + Scale Out 50% + ครึ่งไม้)</summary>' +
     "<ul><li><b>Model 8:</b> กติกาชุดเดียวกับ Model 7C แต่ใช้ SMA 225 แทน SMA เดิมทุกข้อ และเพิ่มครึ่งไม้ — ใช้กับหุ้น · คริปโตยังใช้ Model 7C</li>" +
-    "<li><b>หุ้นที่ถืออยู่:</b> SELL เมื่อ Close ≤ SMA 225 — ขายออกทั้งหมด · REDUCE 50% เมื่อ EMA 12 ≤ EMA 26 แต่ Close ยังเหนือ SMA 225 — ลดให้เหลือครึ่งหนึ่งของ" + TARGET + " (เช่นเป้า 15% เหลือ 7.5%) ส่วนที่เหลือถือต่อ ถ้าถืออยู่ไม่เกินครึ่งแล้วไม่ต้องลดเพิ่ม · HOLD เมื่อ EMA 12 &gt; EMA 26 และ Close &gt; SMA 225 (ไม่ขายเพราะ ROC ติดลบ หรือเพราะตัวอื่นคะแนนสูงกว่า)</li>" +
-    "<li><b>ครึ่งไม้:</b> วันที่ EMA 12 ตัดขึ้นเหนือ EMA 26 และราคาปิด QQQ วันนั้นไม่ต่ำกว่า SMA 150 ของ QQQ — หุ้นที่ยังไม่ถือและยังไม่ผ่านครบ 3 ข้อ ซื้อได้ครึ่งหนึ่งของ" + TARGET + " (เช่นเกรด B 8% → 4%) ภายใน " + HALF_DAYS + " วันแรกของการตัดขึ้น · ได้เงินหลัง" + TOPUP + "และ BUY ทุกตัว (ถ้าไม่มีเงินเหลือก็ยังแจ้ง — ตัดสินใจเอง) · ถือครึ่งไม้อยู่: ถือต่อตราบที่ EMA 12 ยังเหนือ EMA 26 แม้ Close ยังต่ำกว่า SMA 225 · EMA 12 ลงมาใต้ EMA 26 = “" + LABEL.HALFSELL + "” ขายออกทั้งหมด · ถ้าผ่านครบ 3 ข้อเมื่อไร ครึ่งไม้ได้เติมจนถึง" + TARGET + " · ถือไม่เกิน 75% ของ" + TARGET + " (หรือไม่รู้น้ำหนัก) นับเป็นครึ่งไม้ · ไม่มีราคา QQQ = ไม่ขึ้นครึ่งไม้</li>" +
+    "<li><b>หุ้นที่ถืออยู่:</b> SELL เมื่อ Close ≤ SMA 225 — ขายออกทั้งหมด (เช็กข้อนี้ก่อนทุกข้อ รวมถึงครึ่งไม้) · REDUCE 50% เมื่อ EMA 12 ≤ EMA 26 แต่ Close ยังเหนือ SMA 225 — ลดให้เหลือครึ่งหนึ่งของ" + TARGET + " (เช่นเป้า 15% เหลือ 7.5%) ส่วนที่เหลือถือต่อ ถ้าถืออยู่ไม่เกินครึ่งแล้วไม่ต้องลดเพิ่ม · HOLD เมื่อ EMA 12 &gt; EMA 26 และ Close &gt; SMA 225 (ไม่ขายเพราะ ROC ติดลบ หรือเพราะตัวอื่นคะแนนสูงกว่า)</li>" +
+    "<li><b>ครึ่งไม้:</b> วันที่ EMA 12 ตัดขึ้นเหนือ EMA 26 และราคาปิด QQQ วันนั้นไม่ต่ำกว่า SMA 150 ของ QQQ — หุ้นที่ยังไม่ถือและยังไม่ผ่านครบ 3 ข้อ ซื้อได้ครึ่งหนึ่งของ" + TARGET + " (เช่นเกรด B 8% → 4%) ภายใน " + HALF_DAYS + " วันแรกของการตัดขึ้น · ได้เงินหลัง" + TOPUP + "และ BUY ทุกตัว (ถ้าไม่มีเงินเหลือก็ยังแจ้ง — ตัดสินใจเอง) · ถือครึ่งไม้อยู่: ถือต่อตราบที่ EMA 12 ยังเหนือ EMA 26 แม้ Close ยังต่ำกว่า SMA 225 · EMA 12 ลงมาใต้ EMA 26 ก่อนครบ 3 ข้อ = “" + LABEL.HALFSELL + "” ขายออกทั้งหมด (ถ้า Close ≤ SMA 225 ด้วย ขึ้นเป็น SELL ธรรมดา) · ถ้าผ่านครบ 3 ข้อเมื่อไร ครึ่งไม้ได้เติมจนถึง" + TARGET + " · ถือไม่เกิน 75% ของ" + TARGET + " (หรือไม่รู้น้ำหนัก) นับเป็นครึ่งไม้ · ไม่มีราคา QQQ = ไม่ขึ้นครึ่งไม้</li>" +
     "<li><b>" + BAND + ":</b> ค่าเริ่มต้น Grade A 10–15% · Grade B 7–10% · Grade C 3–6% ของพอร์ต ใช้กับหุ้นที่ HOLD · ถืออยู่ในช่วง = HOLD ไม่ต้องทำอะไร · ต่ำกว่าช่วงและผ่านครบ 3 ข้อ = " + TOPUP + "จนถึง" + TARGET + " · สูงกว่าช่วง = แค่แจ้งว่าเกินช่วง ไม่มีสัญญาณขาย (ระบบไม่สั่งตัดส่วนที่เกิน)</li>" +
     "<li><b>" + TOPUP + ":</b> หุ้นที่ HOLD และถือต่ำกว่า" + BAND + "ของเกรด (เช่นเคยถูก REDUCE 50%) ถ้าผ่านครบ 3 ข้อ — EMA 12 &gt; EMA 26 และ Close &gt; SMA 225 และ ROC 63 วัน &gt; 0 — และยังมีเงินเหลือ จะได้เติมจนถึง" + TARGET + "ของเกรด หรือเท่าที่เงินเหลือ · หุ้นที่ถืออยู่ได้เติมก่อนหุ้นเข้าใหม่เสมอ ไม่ว่าเกรดไหน (ในกลุ่มที่" + TOPUP + "ด้วยกันเรียงตามเกรด แล้วตาม Momentum Score) · ระบบรู้ว่าถือต่ำกว่าช่วงจากน้ำหนักที่ถือ ตัวที่ไม่มีน้ำหนักถูกนับว่าถือเต็ม" + TARGET + " · ลดหรือเติมแล้วให้แก้มูลค่าที่หน้า " + PM_NAME + " (หรือน้ำหนักที่กรอกเอง) ไม่อย่างนั้นสัญญาณเดิมจะขึ้นซ้ำ</li>" +
     "<li><b>เงินที่เหลือ:</b> 100% − น้ำหนักหลังทำตามสัญญาณของหุ้นที่ถือ (HOLD = ที่ถืออยู่ · REDUCE 50% = ครึ่งหนึ่งของ" + TARGET + " หรือเท่าที่ถืออยู่ถ้าน้อยกว่านั้น · SELL = 0) − หุ้นที่ถืออยู่นอก watchlist · ใช้น้ำหนักที่ถือจริง ตัวที่ไม่มีน้ำหนักนับตาม" + TARGET + "ของเกรด · ถ้าน้ำหนักที่ถือรวมกันเกิน 100% หน้าจะเตือน — และถ้าหลัง SELL / REDUCE 50% ยังเกินอยู่ รอบนั้นไม่มีตัวใหม่หรือ" + TOPUP + "</li>" +

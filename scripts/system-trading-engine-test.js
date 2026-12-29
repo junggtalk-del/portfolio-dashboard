@@ -784,14 +784,31 @@ var UPS = m8end(M8F.closesOf([{ bars: 600, pct: 0.15 }]));    // steady rise: qu
 })();
 
 (function () {
+  // 2026-12-29 (the user, after GOOG read "ขายครึ่งไม้" beside DDOG's SELL — both sell all): Close ≤ SMA 225 comes first.
+  // A broken half lot below SMA 225 is a plain SELL (note half-broken); its days run from the later of the SELL run's
+  // first close and the first EMA-down close, so a half lot bought below SMA 225 still gets its day-1 alert ·
+  // HALFSELL only while the close is above SMA 225 · an open half lot below SMA 225 is still a HOLD (above)
   var b = M8F.brokenAfterCross(0), s = m8end(closesOfCase(b));
-  var res = scan8({ AA: s }, { holdings: ["AA"], weights: { AA: 7.5 } }), a = row(res, "AA");
-  t("broken → HALFSELL: weight 0 · runBars = closes since the first EMA-down close · since = that date",
-    a.action === "HALFSELL" && a.weight === 0 && a.deltaWeight === -7.5 && a.runBars === s.length - b.since && a.since === s[b.since][0] && res.totals.counts.HALFSELL === 1, a);
-  t("…alertsOf: HALFSELL with model \"8\"", ST.alertsOf(res).length === 1 && ST.alertsOf(res)[0].kind === "HALFSELL" && ST.alertsOf(res)[0].model === "8");
+  var res = scan8({ AA: s }, { holdings: ["AA"], weights: { AA: 7.5 } }), a = row(res, "AA"), al = ST.alertsOf(res);
+  t("broken half lot with the close ≤ SMA 225 → SELL, not HALFSELL: weight 0 · note half-broken · counted SELL",
+    a.action === "SELL" && a.checks.sma === false && a.weight === 0 && a.deltaWeight === -7.5 && has(a, "half-broken") &&
+    res.totals.counts.SELL === 1 && res.totals.counts.HALFSELL === 0, a);
+  t("…its days run from the first EMA-down close (the close sat below SMA 225 long before): runBars · since = that date",
+    a.runBars === s.length - b.since && a.since === s[b.since][0], [a.runBars, a.since, s.length - b.since, s[b.since][0]]);
+  t("…alertsOf: one SELL alert on day 1 with model \"8\" — never a HALFSELL", al.length === 1 && al[0].kind === "SELL" && al[0].bars === 1 && al[0].model === "8", al);
   var b5 = M8F.brokenAfterCross(5), r5 = scan8({ AA: m8end(closesOfCase(b5)) }, { holdings: ["AA"], weights: { AA: 7.5 } });
-  t("…5 closes later still HALFSELL, no alert (past day 3)", row(r5, "AA").action === "HALFSELL" && row(r5, "AA").runBars === 6 && ST.alertsOf(r5).length === 0, row(r5, "AA"));
-  t("…the same lot at 14 of 15 is not a half lot: 7C logic on SMA 225 (SELL below it)", row(scan8({ AA: s }, { holdings: ["AA"], weights: { AA: 14 } }), "AA").action === "SELL");
+  t("…5 closes later still SELL (runBars 6), no alert (past day 3)", row(r5, "AA").action === "SELL" && row(r5, "AA").runBars === 6 && ST.alertsOf(r5).length === 0, row(r5, "AA"));
+  var full = row(scan8({ AA: s }, { holdings: ["AA"], weights: { AA: 14 } }), "AA");
+  t("…the same lot at 14 of 15 is not a half lot: 7C logic on SMA 225 (SELL below it, its own SELL run, no half-broken note)",
+    full.action === "SELL" && !has(full, "half-broken") && full.runBars > a.runBars, [full.action, full.notes, full.runBars]);
+  var u = M8F.brokenAboveSma(0), su = m8end(closesOfCase(u));
+  var ru = scan8({ AA: su }, { holdings: ["AA"], weights: { AA: 7.5 } }), au = row(ru, "AA");
+  t("broken half lot with the close above SMA 225 → HALFSELL: weight 0 · runBars = closes since the first EMA-down close · since = that date",
+    au.action === "HALFSELL" && au.checks.sma === true && au.weight === 0 && au.deltaWeight === -7.5 && au.runBars === su.length - u.since &&
+    au.since === su[u.since][0] && ru.totals.counts.HALFSELL === 1, au);
+  t("…alertsOf: HALFSELL with model \"8\"", ST.alertsOf(ru).length === 1 && ST.alertsOf(ru)[0].kind === "HALFSELL" && ST.alertsOf(ru)[0].model === "8", ST.alertsOf(ru));
+  var u5 = M8F.brokenAboveSma(5), ru5 = scan8({ AA: m8end(closesOfCase(u5)) }, { holdings: ["AA"], weights: { AA: 7.5 } });
+  t("…5 closes later still HALFSELL, no alert (past day 3)", row(ru5, "AA").action === "HALFSELL" && row(ru5, "AA").runBars === 6 && ST.alertsOf(ru5).length === 0, row(ru5, "AA"));
 })();
 
 (function () {

@@ -13,17 +13,17 @@
   // No returns box (not asked). Never money: no baht sign, no weights, no grades. ES5 only.
   // ============================================================
 
-  var VERSION = "m8-1";
+  var VERSION = "m8-2";
   var URL = "/api/ohlc?mode=8";
   var STALE_MS = 30 * 60 * 1000;   // a tab left open: read again when it comes back after 30 minutes
   var MO = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
   var KIND = {
     BUY: { group: "buy", chip: "ซื้อ", what: "ครบ 3 เงื่อนไข → ซื้อ" },
     TOPUP: { group: "buy", chip: "เติมกลับ", what: "เคยลดไว้ครึ่งหนึ่ง → ซื้อกลับให้เต็ม" },
-    HALF: { group: "buy", chip: "ครึ่งไม้", what: "เข้าเงื่อนไข ซื้อครึ่งไม้" },
+    HALF: { group: "buy", chip: "ซื้อครึ่งไม้", what: "เข้าเงื่อนไข ซื้อครึ่งไม้" },
     REDUCE: { group: "reduce", chip: "ลด 50%", what: "ระบบถืออยู่ → ขายครึ่งหนึ่ง" },
     SELL: { group: "sell", chip: "ขาย", what: "ระบบถืออยู่ → ขายทั้งหมด" },
-    HALFSELL: { group: "sell", chip: "ขายครึ่งไม้", what: "ขายครึ่งไม้" }
+    HALFSELL: { group: "sell", chip: "ขาย · ครึ่งไม้", what: "ครึ่งไม้: EMA12 ลงมาใต้ EMA26 ก่อนครบ 3 ข้อ → ขายทั้งหมด" }
   };
   // a kind drawn apart inside its group's colours (an extra class on the card)
   var KIND_CLASS = { TOPUP: " m8-k-topup", HALF: " m8-k-half", HALFSELL: " m8-k-halfsell" };
@@ -108,15 +108,15 @@
     // each group's three shades beside its name, a pair never split across lines
     function shades(cls) { return '<span class="m8-lights ' + cls + '" aria-hidden="true"><i class="m8-l m8-l1"></i><i class="m8-l m8-l2"></i><i class="m8-l m8-l3"></i></span>'; }
     return '<span class="m8-legend-h">ไฟบอกวันของสัญญาณ: ดวงเข้ม = วันแรก → ดวงอ่อน = วันที่ 3</span>' +
-      '<span class="m8-key">' + shades("m8-lg") + "ซื้อ / เติมกลับ / ครึ่งไม้</span>" +
+      '<span class="m8-key">' + shades("m8-lg") + "ซื้อ / เติมกลับ / ซื้อครึ่งไม้</span>" +
       '<span class="m8-key">' + shades("m8-lo") + "ลด 50%</span>" +
-      '<span class="m8-key">' + shades("m8-lr") + "ขาย / ขายครึ่งไม้</span>";
+      '<span class="m8-key">' + shades("m8-lr") + "ขาย / ขาย · ครึ่งไม้</span>";
   }
   function footHtml() {
     return '<footer class="m8-foot"><details><summary>กติกา Model 8</summary>' +
       "<p><b>ซื้อ</b> = ราคาปิดเหนือเส้นเฉลี่ย 225 วัน (SMA 225) · EMA12 อยู่เหนือ EMA26 · ราคาสูงกว่า 63 วันก่อน (ครบทั้ง 3 ข้อ)</p>" +
       "<p><b>ซื้อครึ่งไม้</b> = EMA12 เพิ่งตัดขึ้นเหนือ EMA26 แต่ยังไม่ครบ 3 ข้อ และวันที่ตัดขึ้น QQQ ปิดไม่ต่ำกว่าเส้นเฉลี่ย 150 วัน — ครบ 3 ข้อทีหลัง = ซื้อให้เต็ม</p>" +
-      "<p><b>ขายครึ่งไม้</b> = EMA12 กลับลงมาอยู่ใต้ EMA26 ก่อนครบ 3 ข้อ — ขายไม้ครึ่งนั้นทั้งหมด</p>" +
+      "<p><b>ขาย · ครึ่งไม้</b> = EMA12 กลับลงมาอยู่ใต้ EMA26 ก่อนครบ 3 ข้อ ขณะราคายังเหนือ SMA225 — ขายไม้ครึ่งนั้นทั้งหมด (ราคาต่ำกว่า SMA225 ด้วย = ขาย)</p>" +
       "<p><b>ลด 50%</b> = EMA12 ลงมาอยู่ใต้ EMA26 ทั้งที่ราคายังเหนือเส้นเฉลี่ย 225 วัน — ขายครึ่งหนึ่ง ถ้ากลับมาครบ 3 ข้อ = เติมกลับ</p>" +
       "<p><b>ขาย</b> = ราคาปิดต่ำกว่าเส้นเฉลี่ย 225 วัน — ขายทั้งหมด</p>" +
       "<p>หน้านี้ถือว่าเล่นตามระบบมาตลอด: ลด 50% หรือขาย จะขึ้นเฉพาะหุ้นที่ระบบซื้อไว้แล้ว · สัญญาณอยู่ 3 วันทำการ · ใช้ราคาปิดที่ปิดจริงแล้วเท่านั้น</p>" +

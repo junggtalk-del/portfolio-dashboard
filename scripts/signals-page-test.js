@@ -464,14 +464,18 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   function halfC(day) { return BOUNCE.slice(0, BX + day); }   // the cross is day 1
   function brokenC() { var c = halfC(3).slice(), k = 0; while (upF(c)[c.length - 1] !== false && k++ < 40) c.push(Math.round((c[c.length - 1] - 3) * 100) / 100); return c; }
   var QQQ_UP = bars(chain(100, [[288, 0.2]]));
-  function world8(tk) { return tk === "QQQ" ? QQQ_UP : tk === "AMZN" ? bars(halfC(2)) : tk === "HOOD" ? bars(brokenC()) : world(tk); }
-  var ep8 = M8x ? M8x.halfEpisode(bars(halfC(2)), QQQ_UP) : null, epH = M8x ? M8x.halfEpisode(bars(brokenC()), QQQ_UP) : null;
+  // 2026-12-29: Close ≤ SMA 225 comes first — HOOD is a half lot broken while its close is still above SMA 225 (HALFSELL);
+  // brokenC (under SMA 225) would now be a plain SELL
+  var M8F = require("./fixtures/m8-cases.js");
+  function brokenAboveC() { return M8F.brokenAboveSma(0).series.map(function (p) { return p[1]; }); }
+  function world8(tk) { return tk === "QQQ" ? QQQ_UP : tk === "AMZN" ? bars(halfC(2)) : tk === "HOOD" ? bars(brokenAboveC()) : world(tk); }
+  var ep8 = M8x ? M8x.halfEpisode(bars(halfC(2)), QQQ_UP) : null, epH = M8x ? M8x.halfEpisode(bars(brokenAboveC()), QQQ_UP) : null;
   t("Model 8 fixtures: AMZN's cross is fresh (open · day 2) · HOOD's is broken", !!ep8 && ep8.state === "open" && ep8.day === 2 && !!epH && epH.state === "broken", [BX, ep8, epH]);
   var H8 = load({ remote: COPY, series: world8 });
   await H8.P.open(H8.root);
   var h8 = H8.root.innerHTML;
   function pos8(s) { return h8.indexOf('data-tk="' + s + '"'); }
-  t("HALF row label and detail — order: SELL (META) → ขายครึ่งไม้ (HOOD) → REDUCE 50% (MSFT) → BUY (SHOP) → ซื้อครึ่งไม้ (AMZN)",
+  t("HALF row label and detail — order: SELL (META) → SELL · ครึ่งไม้ (HOOD) → REDUCE 50% (MSFT) → BUY (SHOP) → ซื้อครึ่งไม้ (AMZN)",
     pos8("META") > 0 && pos8("META") < pos8("HOOD") && pos8("HOOD") < pos8("MSFT") && pos8("MSFT") < pos8("SHOP") && pos8("SHOP") < pos8("AMZN"),
     [pos8("META"), pos8("HOOD"), pos8("MSFT"), pos8("SHOP"), pos8("AMZN")]);
   var cA = card(h8, "AMZN"), cH = card(h8, "HOOD");
@@ -479,8 +483,8 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   t("…HALF card: ซื้อครึ่งไม้ · Grade B · ยังไม่ถือ → ซื้อครึ่งไม้ 4% (half of B's 8%) · buy-side class · since the cross",
     /sg-sig sg-k-half"/.test(cA) && /sg-kind">ซื้อครึ่งไม้</.test(cA) && /Grade B/.test(cA) && /ยังไม่ถือ → ซื้อครึ่งไม้ 4%/.test(text(cA)) &&
       !!ep8 && text(cA).indexOf("เงื่อนไขครบตั้งแต่ " + dm(ep8.cross)) >= 0 && /aria-label="วันที่ [123] จาก 3"/.test(cA), text(cA));
-  t("…HALFSELL card: ขายครึ่งไม้ · Grade C · ถืออยู่ 2% → ขายหมด · sell-side class · since EMA turned down",
-    /sg-sig sg-k-halfsell"/.test(cH) && /sg-kind">ขายครึ่งไม้</.test(cH) && /Grade C/.test(cH) && /ถืออยู่ 2% → ขายหมด/.test(text(cH)) &&
+  t("…HALFSELL card: SELL · ครึ่งไม้ · Grade C · ถืออยู่ 2% → ขายหมด · sell-side class · since EMA turned down",
+    /sg-sig sg-k-halfsell"/.test(cH) && /sg-kind">SELL · ครึ่งไม้</.test(cH) && /Grade C/.test(cH) && /ถืออยู่ 2% → ขายหมด/.test(text(cH)) &&
       !!epH && text(cH).indexOf("เงื่อนไขครบตั้งแต่ " + dm(epH.since)) >= 0, text(cH));
   var al8 = JSON.parse(H8.store.sdtAlerts_v1 || "null");
   t("…the alerts written: AMZN HALF (since the cross) and HOOD HALFSELL beside the others",
@@ -507,7 +511,7 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   var html = read("signals.html");
   var order = ["/api-auth.js?v=", "/big-cache.js?v=", "/technical-indicators.js?v=", "/model8-rules.js?v=", "/system-trading-engine.js?v=", "/system-trading-crypto.js?v=", "/foreign-sleeve.js?v=", "/system-trading-pm.js?v=", "/system-trading-store.js?v=", "/signals-page.js?v="].map(function (s) { return html.indexOf(s); });
   t("signals.html loads api-auth (the password) → big-cache → indicators → model8-rules (2026-12-29) → engine → system-trading-crypto (2026-12-18) → foreign-sleeve → pm → store → page", order.every(function (v, i, a) { return v > 0 && (i === 0 || v > a[i - 1]); }), order);
-  t("…signals-page.js and signals.css carry the new tags (sg-7 / sg-3, 2026-12-29: Model 8)", /\/signals-page\.js\?v=20261229-sg-7"/.test(html) && /\/signals\.css\?v=20261229-sg-3"/.test(html));
+  t("…signals-page.js and signals.css carry the new tags (sg-8 / sg-3, 2026-12-29: Model 8 · SELL · ครึ่งไม้)", /\/signals-page\.js\?v=20261229-sg-8"/.test(html) && /\/signals\.css\?v=20261229-sg-3"/.test(html));
   t("…the page's title says Model 8", /<title>สัญญาณ Model 8 · /.test(html) && html.indexOf("Model 7C") < 0, (/<title>[^<]*/.exec(html) || [])[0]);
   // final review M1 (re-graded: the name under the phone's home-screen icon) — Model 8, not 7C
   t("…the home-screen name (apple-mobile-web-app-title) says M8, not 7C", /name="apple-mobile-web-app-title" content="สัญญาณ M8"/.test(html) && !/content="[^"]*7C[^"]*"/.test(html), (/apple-mobile-web-app-title" content="[^"]*"/.exec(html) || [])[0]);

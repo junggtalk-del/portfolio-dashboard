@@ -27,7 +27,7 @@
   var M7C_MODEL = "m7c";        // ป้ายของ rules / verdict ที่ Model 7C ตัดสิน (2026-12-18)
   var M7C_VERSION = "m7c-1";
   var M8_MODEL = "m8";         // ป้ายของ rules / verdict ที่ Model 8 ตัดสิน (2026-12-29 · บันทึกใหม่)
-  var M8_VERSION = "m8-1";
+  var M8_VERSION = "m8-2";      // 2026-12-29 m8-2: a broken half lot under SMA 225 = sell (Close ≤ SMA 225 first)
   var HORIZONS = [7, 30, 90];
   var FLAT_BAND_PCT = 2;     // |pct| <= 2 = ทรงตัว (ผู้ใช้ยืนยัน 2026-10-26 "ขยับ ±2% ถือว่าทรงตัว" · เดิม 1)
   var MIN_STAT_N = 3;
@@ -480,7 +480,8 @@
     res.half = h && typeof h === "object" ? h : null;
     var hs = res.half ? res.half.state : null;
     if (hs === "qqq-unknown") { res.state = "unjudged"; res.reason = "qqq-unknown"; }
-    else if (hs === "broken") res.state = "halfsell";
+    // Close ≤ SMA 225 comes first, as in the engine (2026-12-29 m8-2): a broken half lot under SMA 225 is a sell
+    else if (hs === "broken") res.state = runs.sell ? "sell" : "halfsell";
     else if (hs === "open") res.state = res.half.day <= R8.HALF_DAYS ? "half" : "half-hold";
     else if (runs.sell) res.state = "sell";
     else if (runs.reduce) res.state = "reduce";
@@ -509,7 +510,7 @@
       case "hold": return "เหนือ SMA225 · EMA12 เหนือ EMA26 · ROC 63 วันไม่เป็นบวก → HOLD";
       case "half": return "EMA12 เพิ่งตัดขึ้น EMA26 · QQQ เหนือ SMA150 → เข้าเงื่อนไขซื้อครึ่งไม้";
       case "half-hold": return "ครึ่งไม้ยังถือได้ (EMA12 ยังเหนือ EMA26)";
-      case "halfsell": return "EMA12 ลงมาใต้ EMA26 → ขายครึ่งไม้";
+      case "halfsell": return "EMA12 ลงมาใต้ EMA26 ก่อนครบ 3 ข้อ → SELL · ครึ่งไม้ ขายทั้งหมด";
       default: return Object.prototype.hasOwnProperty.call(M8_UNJUDGED_WHY, r.reason) ? M8_UNJUDGED_WHY[r.reason] : "ข้อมูลไม่พอให้ Model 8 ตัดสิน";
     }
   }

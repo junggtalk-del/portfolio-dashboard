@@ -34,8 +34,8 @@ function morningAfter(d) { return new Date(Date.parse(d + "T00:00:00Z") + DAY + 
 var NOW = Date.parse("2026-12-19T03:00:00Z");   // Friday's close is final
 
 console.log("== the module ==");
-t("lib/public-8-signals.js loads · VERSION p8-1 · KINDS BUY TOPUP HALF REDUCE SELL HALFSELL · ALERT_DAYS 3 · no track record",
-  L.VERSION === "p8-1" && same(L.KINDS, ["BUY", "TOPUP", "HALF", "REDUCE", "SELL", "HALFSELL"]) && L.ALERT_DAYS === 3 &&
+t("lib/public-8-signals.js loads · VERSION p8-2 · KINDS BUY TOPUP HALF REDUCE SELL HALFSELL · ALERT_DAYS 3 · no track record",
+  L.VERSION === "p8-2" && same(L.KINDS, ["BUY", "TOPUP", "HALF", "REDUCE", "SELL", "HALFSELL"]) && L.ALERT_DAYS === 3 &&
   L.trackRecord === undefined && L.simulate === undefined, { v: L.VERSION, k: L.KINDS });
 var SRC8 = fs.readFileSync(path.join(__dirname, "..", "lib", "public-8-signals.js"), "utf8");
 t("history = the last 1000 days, sliding with today (2026-12-29 → 2024-04-03) · the fetch uses it",
@@ -103,10 +103,22 @@ for (var c = hx + 5; c < HN; c++) if (be12[c] <= be26[c]) { bx = c; break; }
 var BQ = pairs(HD, QUP);
 function brokenAt(k) { return L.rowOf("BBB", pairs(HD.slice(0, k + 1), bc.slice(0, k + 1)), BQ.slice(0, k + 1)); }
 var BR1 = brokenAt(bx), BR3 = brokenAt(bx + 2), BR0 = brokenAt(bx - 1);
-t("HALFSELL shows from the EMA-down day: the day before it is still HALF-open (no HALFSELL) · on it → HALFSELL day 1 · two closes later day 3",
-  bx > hx + 5 && !!BR1.event && BR1.event.kind === "HALFSELL" && BR1.event.date === HD[bx] && BR1.eventBars === 1 &&
-  !!BR3.event && BR3.event.kind === "HALFSELL" && BR3.eventBars === 3 && !!BR0.event && BR0.event.kind === "HALF",
+// 2026-12-29 (the user, after GOOG read "ขายครึ่งไม้" beside DDOG's SELL): Close ≤ SMA 225 comes first, as in the engine —
+// a broken episode below SMA 225 is a SELL (ขาย) from the later of its SELL run's first close and its EMA-down close
+var bsma = T.calculateSMA(bc, 225);
+t("a broken episode below SMA 225 → SELL, not HALFSELL, from the EMA-down day: the day before still HALF-open · on it → SELL day 1 · two closes later day 3",
+  bx > hx + 5 && bc[bx] <= bsma[bx] && !!BR1.event && BR1.event.kind === "SELL" && BR1.event.date === HD[bx] && BR1.eventBars === 1 &&
+  !!BR3.event && BR3.event.kind === "SELL" && BR3.eventBars === 3 && !!BR0.event && BR0.event.kind === "HALF",
   { bx: bx, b1: BR1.event, b3: [BR3.event, BR3.eventBars], b0: BR0.event });
+var M8F = require("./fixtures/m8-cases.js");
+var UA = M8F.brokenAboveSma(0), UR = L.rowOf("UUU", UA.series, M8F.qqqUp(UA.series.length));
+t("a broken episode with the close above SMA 225 → HALFSELL (ขายครึ่งไม้ห้ามหาย) on its EMA-down close, day 1",
+  UR.zone === "REDUCE" && !!UR.event && UR.event.kind === "HALFSELL" && UR.event.date === UA.series[UA.since][0] && UR.eventBars === 1, [UR.zone, UR.event, UR.eventBars]);
+var dc = UA.series.map(function (p) { return p[1]; }), kx = -1;
+for (var g = 0; g < 60 && kx < 0; g++) { dc.push(dc[dc.length - 1] * 0.97); var ds = T.calculateSMA(dc, 225); if (dc[dc.length - 1] <= ds[dc.length - 1]) kx = dc.length - 1; }
+var DS = M8F.zip(dc), DR = L.rowOf("UUU", DS, M8F.qqqUp(DS.length));
+t("…then the close falls under SMA 225 after it → SELL from that close (the later of the two), day 1",
+  kx > UA.since && !!DR.event && DR.event.kind === "SELL" && DR.event.date === DS[kx][0] && DR.eventBars === 1, { kx: kx, ev: DR.event, bars: DR.eventBars });
 t("newestOf: the newer event wins · a tie on the same date → the half event",
   typeof L.newestOf === "function" &&
   same(L.newestOf({ date: "2026-12-17", kind: "REDUCE" }, { date: "2026-12-17", kind: "HALFSELL" }), { date: "2026-12-17", kind: "HALFSELL" }) &&
@@ -151,7 +163,7 @@ steps.push(function () {
   var res = fakeRes();
   return H.eight({ url: "/api/ohlc?mode=8", headers: {} }, res, deps).then(function () {
     var body = JSON.parse(res.body);
-    t("200 with no password · ok · version p8-1 · asOf 18 Dec · AAA ขาย day 1 · BBB quiet · qqqOk true", res.statusCode === 200 && body.ok === true && body.version === "p8-1" &&
+    t("200 with no password · ok · version p8-2 · asOf 18 Dec · AAA ขาย day 1 · BBB quiet · qqqOk true", res.statusCode === 200 && body.ok === true && body.version === "p8-2" &&
       body.asOf === LAST && body.signals.length === 1 && body.signals[0].kind === "SELL" && same(body.quiet, ["BBB"]) && body.qqqOk === true, body);
     t("fetched AAA, BBB and QQQ once (for the half lot) — not the held one, not QQQM", same(asked.slice().sort(), ["AAA", "BBB", "QQQ"]), asked);
     t("no track record in the answer · never holdings, weights, grades or the held ticker", !("track" in body) && !/ZZHELD|weights|holdings|gradeOf|grades|12\.5/.test(res.body), res.body);

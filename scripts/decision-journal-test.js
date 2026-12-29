@@ -1248,25 +1248,30 @@ console.log("== M8 judge8 / verdict8 ==");
       watchlist: Object.prototype.hasOwnProperty.call(o, "watchlist") ? o.watchlist : WL,
       qqqBars: Object.prototype.hasOwnProperty.call(o, "qqq") ? o.qqq : QUP });
   }
-  t("judge8 / verdict8 exported · M8_MODEL m8 · M8_VERSION m8-1", typeof E.judge8 === "function" && typeof E.verdict8 === "function" &&
-    E.M8_MODEL === "m8" && E.M8_VERSION === "m8-1");
+  t("judge8 / verdict8 exported · M8_MODEL m8 · M8_VERSION m8-2", typeof E.judge8 === "function" && typeof E.verdict8 === "function" &&
+    E.M8_MODEL === "m8" && E.M8_VERSION === "m8-2");
   if (typeof E.judge8 !== "function" || typeof E.verdict8 !== "function") return;
 
   // the fixtures, checked against Model8Rules directly
   var c2 = M.crossBelowSma(1), c5 = M.crossBelowSma(4), br = M.brokenAfterCross(0), a3 = M.allThreeDay2(3), rn = M.crossAboveSmaRocNeg(1);
   var half = J8(c2.series);
   var ref = M8.indicatorsOf(c2.series);
-  t("judge8 half on day 2: a fresh cross below SMA 225, QQQ up → state half · half.state open day 2 · model m8 / m8-1",
+  t("judge8 half on day 2: a fresh cross below SMA 225, QQQ up → state half · half.state open day 2 · model m8 / m8-2",
     half.ok === true && half.state === "half" && !!half.half && half.half.state === "open" && half.half.day === 2 && half.model === "m8" &&
-    half.version === "m8-1" && half.reason === null && half.inList === true && half.grade === "A", half);
+    half.version === "m8-2" && half.reason === null && half.inList === true && half.grade === "A", half);
   t("…numbers from Model8Rules on the same cut: sma = SMA 225 · smaN 225 · close below it (aboveSma false)",
     half.sma === ref.sma && half.smaN === 225 && half.close === ref.close && half.ema12 === ref.ema12 && half.roc63 === ref.roc63 &&
     half.aboveSma === false && half.emaUp === true && half.bars === c2.series.length && half.asOfDate === lastD(c2.series), [half.sma, ref.sma]);
   var hh = J8(c5.series);
   t("judge8 half-hold on day 5: the episode still open past day 3 → half-hold", hh.state === "half-hold" && hh.half.state === "open" && hh.half.day === 5, hh.half);
   var hs = J8(br.series);
-  t("judge8 halfsell: EMA 12 back under EMA 26 after the cross → halfsell · half.state broken", hs.state === "halfsell" && hs.half.state === "broken" &&
-    hs.half.since === br.series[br.since][0], hs.half);
+  // 2026-12-29 (the user, after GOOG read "ขายครึ่งไม้" beside DDOG's SELL): Close ≤ SMA 225 comes first, as in the engine
+  t("judge8 broken half lot with the close ≤ SMA 225 → sell, not halfsell (Close ≤ SMA 225 first) · half.state broken",
+    hs.state === "sell" && hs.aboveSma === false && hs.half.state === "broken" && hs.half.since === br.series[br.since][0], [hs.state, hs.half]);
+  var ab = M.brokenAboveSma(0), hsa = J8(ab.series);
+  t("judge8 halfsell: EMA 12 back under EMA 26 after the cross while the close is above SMA 225 → halfsell · half.state broken",
+    hsa.state === "halfsell" && hsa.aboveSma === true && hsa.half.state === "broken" && hsa.half.since === ab.series[ab.since][0], [hsa.state, hsa.half]);
+  t("judge8 version m8-2 (the rule order changed on 2026-12-29)", hsa.version === "m8-2" && E.M8_VERSION === "m8-2", [hsa.version, E.M8_VERSION]);
   var qu = J8(c2.series, { qqq: [] });
   t("judge8 qqq-unknown: no QQQ closes on the cross day → unjudged · reason qqq-unknown · numbers still reported",
     qu.state === "unjudged" && qu.reason === "qqq-unknown" && qu.half && qu.half.state === "qqq-unknown" && qu.sma === ref.sma, [qu.state, qu.reason, qu.half]);
@@ -1303,7 +1308,7 @@ console.log("== M8 judge8 / verdict8 ==");
     ["entry", en, "per-rule", "sma,ema,roc", "", "against", "", "uptrend", "buy"],
     ["half", half, "per-rule", "half", "", "against", "", "half", "buy"],
     ["half-hold", hh, "against", "", null, "against", "", "half", "none"],
-    ["halfsell", hs, "against", "", null, "per-rule", "halfsell", "", "sell"],
+    ["halfsell", hsa, "against", "", null, "per-rule", "halfsell", "", "sell"],
     ["sell", sl, "against", "", null, "per-rule", "sell", "", "sell"],
     ["reduce", rd, "against", "", null, "per-rule", "reduce", "", "sell"],
     ["hold", hd, "against", "", null, "against", "", "uptrend", "none"]
@@ -1321,10 +1326,10 @@ console.log("== M8 judge8 / verdict8 ==");
   t("verdict8 why: half · half-hold · halfsell · qqq-unknown · short · SELL says SMA225",
     V("buy", half).why === "EMA12 เพิ่งตัดขึ้น EMA26 · QQQ เหนือ SMA150 → เข้าเงื่อนไขซื้อครึ่งไม้" &&
     V("buy", hh).why === "ครึ่งไม้ยังถือได้ (EMA12 ยังเหนือ EMA26)" &&
-    V("sell", hs).why === "EMA12 ลงมาใต้ EMA26 → ขายครึ่งไม้" &&
+    V("sell", hsa).why === "EMA12 ลงมาใต้ EMA26 ก่อนครบ 3 ข้อ → SELL · ครึ่งไม้ ขายทั้งหมด" && V("sell", hs).why === "หลุด SMA225 → SELL" &&
     V("buy", qu).why === "ไม่มีราคา QQQ วันนั้น ตัดสินครึ่งไม้ไม่ได้" &&
     V("buy", sh).why === "ราคาย้อนหลังไม่ถึง 225 วัน คิด SMA225 ไม่ได้" &&
-    V("sell", sl).why === "หลุด SMA225 → SELL", [V("buy", half).why, V("buy", hh).why, V("sell", hs).why, V("buy", qu).why, V("buy", sh).why, V("sell", sl).why]);
+    V("sell", sl).why === "หลุด SMA225 → SELL", [V("buy", half).why, V("buy", hh).why, V("sell", hsa).why, V("sell", hs).why, V("buy", qu).why, V("buy", sh).why, V("sell", sl).why]);
   t("verdict8: unjudged → unknown · outside → outside · list-unknown says Model 8 · garbage → unknown, no throw",
     V("buy", qu).compliance === "unknown" && V("sell", out).compliance === "outside" && V("buy", out).why === "ไม่อยู่ในรายชื่อ Model 8" &&
     V("buy", lu).why === "อ่านรายชื่อ Model 8 ไม่ได้" && V("buy", null).compliance === "unknown" && V("buy", null).model === "m8");

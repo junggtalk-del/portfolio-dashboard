@@ -30,7 +30,7 @@
   // Browser only: window.SystemDailyTradingVs. ES5.
   // ============================================================
 
-  var VERSION = "sdtv-3";
+  var VERSION = "sdtv-4";
   var BENCH = "QQQM";
   var DOC_URL = "/api/portfolio?doc=sdtport";
   var PENDING_KEY = "sdtPortPending_v1";
@@ -54,7 +54,7 @@
   var CASH_KEPT = "หน้า PM ยังไม่ได้กรอกเงินสด — พอร์ตจริงใช้เงินสดล่าสุดที่บันทึก + เงินเข้า / ออก";
   var NO_USD = "ไม่มีราคา USD — ใช้มูลค่าจากหน้า PM";
   var SIDE_TH = { buy: "ซื้อ", sell: "ขาย" };
-  var WHY_TH = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", HALF: "ซื้อครึ่งไม้", HALFSELL: "ขายครึ่งไม้" };
+  var WHY_TH = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", HALF: "ซื้อครึ่งไม้", HALFSELL: "SELL · ครึ่งไม้" };
 
   function P() { return window.SystemTradingPort; }
   function E() { return window.SystemTrading; }

@@ -120,7 +120,7 @@ t("no baht anywhere, and no title / aria-label carrying ฿", h.indexOf("฿") <
 
 // ---- states ----
 var none = A.C.html({ items: [], from: 0, scanned: false }, NOW);
-t("never scanned in this browser → neutral card telling how to get a scan", /gc-neutral/.test(none) && /ยังไม่เคยสแกน/.test(none) && /Load Latest Data/.test(none) && none.indexOf("<li") < 0, none);
+t("never scanned in this browser → neutral card telling how to get a scan", /gc-neutral/.test(none) && /ยังไม่มีผลสแกน Model 8 ในเบราว์เซอร์นี้/.test(none) && /Load Latest Data/.test(none) && none.indexOf("<li") < 0, none);
 var quiet = A.C.html({ items: [], from: D("2026-12-16T00:12:00Z"), scanned: true }, NOW);
 t("scanned, no live signal → calm neutral line + the scan's time", /gc-neutral/.test(quiet) && /ไม่มีสัญญาณใหม่ใน 3 วันทำการ/.test(quiet) && /16 ธ\.ค\./.test(quiet) && quiet.indexOf("<li") < 0, quiet);
 var buys = A.C.html({ items: [alert({ ticker: "PLTR", kind: "BUY" })], from: NOW - 1000, scanned: true }, NOW);
@@ -146,9 +146,9 @@ t("…the line under the heading says the coins count every day — and that the
 // lists the coin and says the stocks were never scanned; with no coin alert either, it is the never-scanned card
 var onlyCoin = A.C.html({ items: [FRI_SELL], from: 0, scanned: false, cryptoFrom: D("2026-12-19T00:10:00Z") }, D("2026-12-20T03:00:00Z"));
 t("only the coins scanned, BTC SELL live: the coin is listed · the stocks are said never scanned (no 'no new signal', no stocks' scan time)",
-  />BTC</.test(onlyCoin) && /หุ้นยังไม่เคยสแกนในเบราว์เซอร์นี้/.test(onlyCoin) && !/ไม่มีสัญญาณใหม่/.test(onlyCoin), onlyCoin);
+  />BTC</.test(onlyCoin) && /หุ้นยังไม่มีผลสแกน Model 8 ในเบราว์เซอร์นี้/.test(onlyCoin) && !/ไม่มีสัญญาณใหม่/.test(onlyCoin), onlyCoin);
 var coinsQuiet = A.C.html({ items: [], from: 0, scanned: false, cryptoFrom: D("2026-12-19T00:10:00Z") }, D("2026-12-20T03:00:00Z"));
-t("…no coin alert either → the never-scanned card (not ไม่มีสัญญาณใหม่)", /ยังไม่เคยสแกน/.test(coinsQuiet) && !/ไม่มีสัญญาณใหม่/.test(coinsQuiet), coinsQuiet);
+t("…no coin alert either → the never-scanned card (not ไม่มีสัญญาณใหม่)", /ยังไม่มีผลสแกน Model 8 ในเบราว์เซอร์นี้/.test(coinsQuiet) && !/ไม่มีสัญญาณใหม่/.test(coinsQuiet), coinsQuiet);
 var mixed = A.C.html({ items: [FRI_SELL], from: D("2026-12-15T00:12:00Z"), scanned: true, cryptoFrom: D("2026-12-19T00:10:00Z") }, D("2026-12-20T03:00:00Z"));
 t("…stocks judged 15 ธ.ค., coins 19 ธ.ค.: the stocks' scan time stays theirs · the coins' named apart", /จากผลสแกน 15 ธ\.ค\./.test(mixed) && /คริปโต 19 ธ\.ค\./.test(mixed), mixed);
 
@@ -170,7 +170,7 @@ t("…and stays put (one card, one other)", A.mc.children.length === 2);
 A.store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [{ ticker: "AMZN", kind: "SELL", grade: "B", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOW + 3 * 864e5, unconfirmed: false }], from: NOW });
 A.fireWin("sdt-alerts-changed");
 t("Model 8: a list kept from 7C (a 7C SELL AMZN, no model mark) → not drawn as Model 8: no AMZN, never \"no new signal\" — asks for a scan",
-  A.card().indexOf(">AMZN<") < 0 && /ยังไม่เคยสแกนในเบราว์เซอร์นี้/.test(A.card()) && !/ไม่มีสัญญาณใหม่/.test(A.card()), A.card());
+  A.card().indexOf(">AMZN<") < 0 && /ยังไม่มีผลสแกน Model 8 ในเบราว์เซอร์นี้/.test(A.card()) && !/ไม่มีสัญญาณใหม่/.test(A.card()), A.card());
 
 // ---- redraws ----
 A.store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [alert({ ticker: "NVDA", kind: "BUY", grade: "C" })], from: NOW, model: "8" });
@@ -233,9 +233,9 @@ var H8 = A.C.html({ items: [
   alert({ ticker: "AAA", kind: "HALF", model: "8" }), alert({ ticker: "BBB", kind: "BUY", model: "8" }), alert({ ticker: "CCC", kind: "TOPUP", model: "8" }),
   alert({ ticker: "DDD", kind: "HALFSELL", model: "8" }), alert({ ticker: "EEE", kind: "REDUCE", model: "8" }), alert({ ticker: "FFF", kind: "SELL", model: "8" })
 ], from: NOW - 1000, scanned: true }, NOW);
-t("HALF and HALFSELL label and order: SELL → ขายครึ่งไม้ → REDUCE 50% → BUY → ซื้อครึ่งไม้ → เติมกลับ · their own kind classes",
+t("HALF and HALFSELL label and order: SELL → SELL · ครึ่งไม้ → REDUCE 50% → BUY → ซื้อครึ่งไม้ → เติมกลับ · their own kind classes",
   [">FFF<", ">DDD<", ">EEE<", ">BBB<", ">AAA<", ">CCC<"].every(function (k, i, a) { return pos(H8, k) > 0 && (i === 0 || pos(H8, k) > pos(H8, a[i - 1])); }) &&
-    /<li class="hs-item hs-k-halfsell"><span class="hs-badge">ขายครึ่งไม้</.test(H8) && /<li class="hs-item hs-k-half"><span class="hs-badge">ซื้อครึ่งไม้</.test(H8) && /6 สัญญาณ/.test(H8), H8);
+    /<li class="hs-item hs-k-halfsell"><span class="hs-badge">SELL · ครึ่งไม้</.test(H8) && /<li class="hs-item hs-k-half"><span class="hs-badge">ซื้อครึ่งไม้</.test(H8) && /6 สัญญาณ/.test(H8), H8);
 var HS1 = A.C.html({ items: [alert({ ticker: "DDD", kind: "HALFSELL", model: "8" })], from: NOW - 1000, scanned: true }, NOW);
 var HB1 = A.C.html({ items: [alert({ ticker: "AAA", kind: "HALF", model: "8" })], from: NOW - 1000, scanned: true }, NOW);
 t("…a ขายครึ่งไม้ alone is a sell (the red card) · a ซื้อครึ่งไม้ alone is a buy (the calm card)", /class="hs-card gc-card gc-danger/.test(HS1) && /class="hs-card gc-card gc-calm/.test(HB1), [HS1.slice(0, 120), HB1.slice(0, 120)]);
@@ -249,7 +249,7 @@ t("nav: SDT_ALERT_KINDS includes HALF and HALFSELL (the menu badge counts the ha
 var pairs8 = list ? (list[1].match(/\["\w+", "[^"]+"\]/g) || []).map(function (s) { return JSON.parse(s)[0]; }) : [];
 t("nav: SDT_SCRIPTS loads model8-rules.js before the engine (the background scan runs Model 8)", pairs8.indexOf("Model8Rules") >= 0 && pairs8.indexOf("Model8Rules") < pairs8.indexOf("SystemTrading"), pairs8);
 t("nav: the System Daily Trading page's subtitle says Model 8", /"\/system-daily-trading": \{ category: "Portfolio", title: "[^"]+", subtitle: "Model 8 · /.test(nav), (/"\/system-daily-trading": \{[^}]*\}/.exec(nav) || [""])[0]);
-t("home.html loads the card at 20261229-hs-5 and its stylesheet at 20261229-hs-3 (the half lot)", home.indexOf('/home-sdt-card.js?v=20261229-hs-5"') >= 0 && home.indexOf('/home-sdt-card.css?v=20261229-hs-3"') >= 0);
+t("home.html loads the card at 20261229-hs-6 (SELL · ครึ่งไม้ · no Model 8 scan yet) and its stylesheet at 20261229-hs-3 (the half lot)", home.indexOf('/home-sdt-card.js?v=20261229-hs-6"') >= 0 && home.indexOf('/home-sdt-card.css?v=20261229-hs-3"') >= 0);
 
 console.log((pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);

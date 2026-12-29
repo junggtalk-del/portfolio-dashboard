@@ -613,9 +613,9 @@ section("method copy reads engine constants (Task 8 · Model 7C 2026-12-18 · Mo
   P.render();
   var D = win.DecisionJournal;
   var m = sec("djMethod");
-  t("method explains Model 8: ENTRY · SELL · REDUCE 50% · HOLD from SMA225 · EMA12/EMA26 · ROC 63 วัน · ซื้อครึ่งไม้ / ขายครึ่งไม้",
+  t("method explains Model 8: ENTRY · SELL · REDUCE 50% · HOLD from SMA225 · EMA12/EMA26 · ROC 63 วัน · ซื้อครึ่งไม้ / SELL · ครึ่งไม้",
     /Model 8/.test(m) && /ENTRY/.test(m) && /SELL/.test(m) && /REDUCE 50%/.test(m) && /HOLD/.test(m) &&
-    /SMA225/.test(m) && /EMA12/.test(m) && /EMA26/.test(m) && /ROC 63 วัน/.test(m) && /ซื้อครึ่งไม้/.test(m) && /ขายครึ่งไม้/.test(m));
+    /SMA225/.test(m) && /EMA12/.test(m) && /EMA26/.test(m) && /ROC 63 วัน/.test(m) && /ซื้อครึ่งไม้/.test(m) && /SELL · ครึ่งไม้/.test(m) && !/ขายครึ่งไม้/.test(m));
   t("method shows flat band ±FLAT_BAND_PCT% for both prediction and action result",
     m.indexOf("±" + D.FLAT_BAND_PCT + "%") >= 0 && D.FLAT_BAND_PCT === 2 && /คาดถูก/.test(m) && /ผลของ/.test(m));
   t("method shows the minimum history Model8Rules.SMA_N แท่ง", m.indexOf(win.Model8Rules.SMA_N + " แท่ง") >= 0 && win.Model8Rules.SMA_N === 225);
@@ -698,11 +698,11 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     var re = /<script src="([^"]+)"/g, m, out = [];
     while ((m = re.exec(body)) !== null) out.push(m[1]);
     return out.join("|") === ["/technical-indicators.js?v=20260617-action-priority",
-      "/model8-rules.js?v=20261229-r15-sdt-8",
-      "/system-trading-engine.js?v=20261229-r15-sdt-8", "/system-trading-store.js?v=20261229-r15-sdt-8",
-      "/decision-journal-engine.js?v=20261229-dj-12",
-      "/decision-journal-page.js?v=20261229-dj-14", "/big-cache.js?v=20261110-bc-2",
-      "/app-navigation.js?v=20261229-nav-54"].join("|");
+      "/model8-rules.js?v=20261229-r16-sdt-8",
+      "/system-trading-engine.js?v=20261229-r16-sdt-8", "/system-trading-store.js?v=20261229-r16-sdt-8",
+      "/decision-journal-engine.js?v=20261229-dj-15",
+      "/decision-journal-page.js?v=20261229-dj-15", "/big-cache.js?v=20261110-bc-2",
+      "/app-navigation.js?v=20261229-nav-55"].join("|");
   })(), dj.slice(dj.indexOf("<body")).match(/<script src="[^"]+"/g));
   t("lang th + viewport", /<html lang="th">/.test(dj) && /name="viewport"[^>]*width=device-width/.test(dj));
 
@@ -863,9 +863,10 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     //   ลบหน้า Backtest Lab — html ที่โหลดเมนู / privacy.js เหลือ 15 ไฟล์
     // nav-54 (2026-12-29): Model 8 — ป้ายบนเมนูนับ HALF / HALFSELL (ไม่มี DIP / DIPSELL แล้ว) · SDT_SCRIPTS โหลด model8-rules.js ·
     //   แท็ก 20261229-r15-sdt-8 · คำอธิบายหน้า System Daily Trading = Model 8 · SMA 225
-    t("every HTML that references app-navigation.js uses 20261229-nav-54",
-      navRefs.length >= 15 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261229-nav-54"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261229-nav-54")/.test(readPub(f)); }),
-      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261229-nav-54"/.test(readPub(f)); }));
+    // nav-55 (2026-12-29): SDT_SCRIPTS แท็ก 20261229-r16-sdt-8 — Close ≤ SMA 225 = SELL ก่อนครึ่งไม้ · ป้าย "SELL · ครึ่งไม้"
+    t("every HTML that references app-navigation.js uses 20261229-nav-55",
+      navRefs.length >= 15 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261229-nav-55"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261229-nav-55")/.test(readPub(f)); }),
+      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261229-nav-55"/.test(readPub(f)); }));
     t("every HTML that references privacy.js uses 20261025-pv-2",
       pvRefs.length >= 15 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
       pvRefs.filter(function (f) { return !/privacy\.js\?v=20261025-pv-2"/.test(readPub(f)); }));
@@ -994,7 +995,7 @@ section("form + preview + save (Task 9)", function () {
     var e = body.entries[0];
     t("merged doc keeps fixture entries + new one", body.entries.length === 3 && body.trades.length === 2);
     t("new entry frozen fields", e.symbol === "NVDA" && e.date === "2026-10-24" && e.context.feelings.join() === "fear" &&
-      e.view.direction === "down" && e.view.horizonDays === 30 && e.action.kind === "sell" && e.rules.model === "m8" && e.rules.version === "m8-1" &&
+      e.view.direction === "down" && e.view.horizonDays === 30 && e.action.kind === "sell" && e.rules.model === "m8" && e.rules.version === "m8-2" &&
       e.rules.asOfDate === "2026-10-23" && e.verdict.compliance === "against" && e.review.reviewedAt === null, e);
     t("entry stamps, id and the rest of the §5.1 shape",
       /^e_[0-9a-z]{8}$/.test(e.id) && isIso(e.createdAt) && e.updatedAt === e.createdAt && e.deletedAt === null && e.label === "" &&
@@ -3942,8 +3943,8 @@ section("Copy: the old three rules are gone from every page (Model 7C 2026-12-18
   t("no กฎ 1/2/3 · ย่อ ≥20 · EMA12/26 · SMA200 · ศึกษามาดี · กฎ 3 ข้อ in public/*.html|js", hits.length === 0, hits);
   var sdt = readPub("system-daily-trading.html");
   // dj-12 (2026-12-29): Model 8 — judge8 / verdict8 in the journal engine
-  t("System Daily Trading loads the same journal engine tag as the journal (20261229-dj-12)",
-    /\/decision-journal-engine\.js\?v=20261229-dj-12"/.test(sdt) && /\/decision-journal-engine\.js\?v=20261229-dj-12"/.test(DJ_HTML));
+  t("System Daily Trading loads the same journal engine tag as the journal (20261229-dj-15 · SELL before the broken half lot)",
+    /\/decision-journal-engine\.js\?v=20261229-dj-15"/.test(sdt) && /\/decision-journal-engine\.js\?v=20261229-dj-15"/.test(DJ_HTML));
 });
 
 // ============================================================
@@ -4019,8 +4020,8 @@ section("Model 8: new judgments · old verdicts kept (2026-12-29)", function () 
     p1 = puts.length;
     return freshLogPage();
   }).then(function () {
-    t("half state tag text: half → ซื้อครึ่งไม้ · half-hold → ถือครึ่งไม้ · halfsell → ขายครึ่งไม้",
-      /class="dj-rchip [^"]*">ซื้อครึ่งไม้</.test(cardOf("e_h1")) && /class="dj-rchip [^"]*">ถือครึ่งไม้</.test(cardOf("e_h2")) && /class="dj-rchip [^"]*">ขายครึ่งไม้</.test(cardOf("e_h3")),
+    t("half state tag text: half → ซื้อครึ่งไม้ · half-hold → ถือครึ่งไม้ · halfsell → SELL · ครึ่งไม้",
+      /class="dj-rchip [^"]*">ซื้อครึ่งไม้</.test(cardOf("e_h1")) && /class="dj-rchip [^"]*">ถือครึ่งไม้</.test(cardOf("e_h2")) && /class="dj-rchip [^"]*">SELL · ครึ่งไม้</.test(cardOf("e_h3")),
       [textOf(cardOf("e_h1")).slice(0, 300), textOf(cardOf("e_h2")).slice(0, 300), textOf(cardOf("e_h3")).slice(0, 300)]);
     t("…a buy on a half signal is ตามกฎ · a sell on halfsell is ตามกฎ (verdict8)", /class="dj-pill is-good">ตามกฎ</.test(cardOf("e_h1")) && /class="dj-pill is-good">ตามกฎ</.test(cardOf("e_h3")));
     t("…the m8 cards say Model 8 บอกว่า with SMA225 chips", ["e_h1", "e_h2", "e_h3"].every(function (id) { return /Model 8 บอกว่า/.test(cardOf(id)) && /SMA225/.test(cardOf(id)) && !/SMA200/.test(cardOf(id)); }));
@@ -4073,8 +4074,8 @@ section("Model 8: new judgments · old verdicts kept (2026-12-29)", function () 
     p3 = puts.length;
     return freshLogPage().then(function (r) { restoreFetch(); return r; }, function (err) { restoreFetch(); throw err; });
   }).then(function () {
-    t("QQQ unreadable: the entry whose Model 8 judgment needs QQQ is not written (no PUT) — its chip: ยังตัดสินใหม่ไม่ได้ — ดึงราคา QQQ ไม่ได้",
-      puts.length === p3 && /ยังตัดสินใหม่ไม่ได้ — ดึงราคา QQQ ไม่ได้/.test(cardOf("e_lu")), [puts.length - p3, textOf(cardOf("e_lu")).slice(0, 300)]);
+    t("QQQ unreadable: the entry whose Model 8 judgment needs QQQ is not written (no PUT) — its chip: ยังตัดสินใหม่ไม่ได้ — ยังไม่มีราคา QQQ ถึงวันที่ใช้ตัดสินครึ่งไม้",
+      puts.length === p3 && /ยังตัดสินใหม่ไม่ได้ — ยังไม่มีราคา QQQ ถึงวันที่ใช้ตัดสินครึ่งไม้/.test(cardOf("e_lu")) && !/ดึงราคา QQQ ไม่ได้/.test(cardOf("e_lu")), [puts.length - p3, textOf(cardOf("e_lu")).slice(0, 300)]);
     echoPut = false;
     P.render();
     var m = sec("djMethod");

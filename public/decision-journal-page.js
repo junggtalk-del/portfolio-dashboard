@@ -1791,7 +1791,7 @@
   // บันทึกว่าไม่ทำ จากหน้า System Daily Trading (2026-12-18 · ผู้ใช้: "เผื่ออยากจะถือ หรือ อยากจะไม่ทำตามกฎ"): entry ที่มี
   //   source "sdt" + signal ที่ตอบ — ป้ายบอกตรง ๆ ว่าไม่ได้ทำตามสัญญาณอะไร (ไม่ใช่ "ไม่เกี่ยว") + ชิป System Trading ·
   //   สถิติไม่เปลี่ยน (ถือต่อ / ไม่ทำอะไร = n/a เหมือนเดิม) · ลบที่นี่ = การ์ดสัญญาณกลับมาที่หน้านั้น
-  var SDT_SIGNAL_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", HALF: "ซื้อครึ่งไม้", HALFSELL: "ขายครึ่งไม้" };
+  var SDT_SIGNAL_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", HALF: "ซื้อครึ่งไม้", HALFSELL: "SELL · ครึ่งไม้" };
   function sdtSkipOf(e) {
     var g = e && e.source === "sdt" ? obj(e.signal) : {};
     return Object.prototype.hasOwnProperty.call(SDT_SIGNAL_NAME, g.kind) ? SDT_SIGNAL_NAME[g.kind] : null;
@@ -1809,7 +1809,7 @@
     var why = sym !== null && Object.prototype.hasOwnProperty.call(obj(state.rejudge.failed), sym) ? state.rejudge.failed[sym] : null;
     if (why === "fetch") return "ยังตัดสินใหม่ไม่ได้ — ดึงราคาไม่ได้";
     if (why === "ref") return "ยังตัดสินใหม่ไม่ได้ — ราคาที่ได้ไม่ถึงวันของบันทึก (ราคาอ้างอิงเดิมยังอยู่)";
-    if (why === "qqq") return "ยังตัดสินใหม่ไม่ได้ — ดึงราคา QQQ ไม่ได้";
+    if (why === "qqq") return "ยังตัดสินใหม่ไม่ได้ — ยังไม่มีราคา QQQ ถึงวันที่ใช้ตัดสินครึ่งไม้";
     if (why === "list") return "ยังตัดสินใหม่ไม่ได้ — อ่านรายชื่อ Model 8 ไม่ได้";
     if (why === "split") return "ยังตัดสินใหม่ไม่ได้ — ค่าตั้ง Model 8 สองชุดไม่ตรงกัน (เลือกที่หน้า System Daily Trading)";
     return "รอตัดสินใหม่ด้วย Model 8";
@@ -3058,7 +3058,7 @@
     entry: M7C_STATE_VIEW.entry, sell: M7C_STATE_VIEW.sell, reduce: M7C_STATE_VIEW.reduce, hold: M7C_STATE_VIEW.hold,
     half: { cls: "is-good", tag: "ซื้อครึ่งไม้", text: "ซื้อครึ่งไม้ — EMA12 เพิ่งตัดขึ้น EMA26 และ QQQ ไม่ต่ำกว่าเส้นเฉลี่ย" },
     "half-hold": { cls: "is-muted", tag: "ถือครึ่งไม้", text: "ถือครึ่งไม้ — EMA12 ยังเหนือ EMA26 (เลยวันซื้อครึ่งไม้แล้ว ไม่ซื้อเพิ่ม)" },
-    halfsell: { cls: "is-bad", tag: "ขายครึ่งไม้", text: "ขายครึ่งไม้ — EMA12 ลงมาใต้ EMA26 ก่อนครบ 3 ข้อ ขายครึ่งไม้ที่ถือทั้งหมด" },
+    halfsell: { cls: "is-bad", tag: "SELL · ครึ่งไม้", text: "SELL · ครึ่งไม้ — EMA12 ลงมาใต้ EMA26 ก่อนครบ 3 ข้อ ขายที่ถือทั้งหมด" },
     outside: { cls: "is-muted", tag: "นอกรายชื่อ", text: "ไม่อยู่ในรายชื่อ Model 8 — ไม่ตัดสิน" },
     unjudged: M7C_STATE_VIEW.unjudged
   };
@@ -3111,7 +3111,7 @@
       ruleRow("EMA12 เหนือ EMA26", s2, pill(condCls("ema", verdict), condText(rules.emaUp)), "EMA12 ลงมาไม่เกิน EMA26 ขณะยังเหนือ " + sma + " = REDUCE 50%") +
       ruleRow("ROC 63 วันเป็นบวก", s3, pill(condCls("roc", verdict), condText(rules.rocUp)), "ผ่านครบทั้ง 3 ข้อ = ENTRY ซื้อเข้ากฎ") +
       (hc ? ruleRow("ครึ่งไม้", hc.text, pill(condCls("half", verdict), hc.pill), "EMA12 เพิ่งตัดขึ้น EMA26 (" + esc(m8Const("HALF_DAYS")) + " วันแรก) และ QQQ ไม่ต่ำกว่า SMA" +
-        esc(m8Const("QQQ_SMA_N")) + " = ซื้อครึ่งไม้ · ลงมาใต้ EMA26 ก่อนครบ 3 ข้อ = ขายครึ่งไม้") : "") +
+        esc(m8Const("QQQ_SMA_N")) + " = ซื้อครึ่งไม้ · ลงมาใต้ EMA26 ก่อนครบ 3 ข้อ = SELL · ครึ่งไม้ (ขายทั้งหมด)") : "") +
       "</ul>";
   }
   function stateLine(rules) {
@@ -3264,7 +3264,7 @@
       "<li><b>ENTRY ซื้อเข้ากฎ</b> — ราคาปิดเหนือ " + sma + " และ EMA12 เหนือ EMA26 และ ROC 63 วันเป็นบวก ครบทั้ง 3 ข้อ</li>" +
       "<li><b>ซื้อครึ่งไม้</b> — EMA12 เพิ่งตัดขึ้น EMA26 (" + esc(m8Const("HALF_DAYS")) + " วันแรก) ยังไม่ครบ 3 ข้อ และวันที่ตัดขึ้น QQQ ปิดไม่ต่ำกว่า SMA" +
         esc(m8Const("QQQ_SMA_N")) + " · ครบ 3 ข้อทีหลัง = เติมเป็นเต็มไม้</li>" +
-      "<li><b>ขายครึ่งไม้</b> — EMA12 ลงมาใต้ EMA26 ก่อนครบ 3 ข้อ: ขายครึ่งไม้ที่ถือทั้งหมด</li>" +
+      "<li><b>SELL · ครึ่งไม้</b> — EMA12 ลงมาใต้ EMA26 ก่อนครบ 3 ข้อ ขณะราคายังเหนือ " + sma + ": ขายที่ถือทั้งหมด (ราคาไม่เกิน " + sma + " ด้วย = SELL)</li>" +
       "<li><b>SELL ขายทั้งหมด</b> — ราคาปิดไม่เกิน " + sma + "</li>" +
       "<li><b>REDUCE 50%</b> — EMA12 ลงมาไม่เกิน EMA26 ขณะราคายังเหนือ " + sma + "</li>" +
       "<li><b>HOLD</b> — เหนือ " + sma + " และ EMA12 เหนือ EMA26 แต่ ROC 63 วันยังไม่เป็นบวก: ถือต่อ ไม่ซื้อเพิ่ม</li>" +
@@ -3275,8 +3275,8 @@
       "<h3>ตามกฎ / แหกกฎ</h3>" +
       "<ul>" +
       "<li>คิดตอนกดบันทึก แล้วล็อกไว้ แก้ย้อนหลังไม่ได้</li>" +
-      "<li><b>ซื้อ</b>: ตามกฎ = Model 8 บอก ENTRY หรือซื้อครึ่งไม้ · ซื้อตอน SELL / REDUCE / HOLD / ขายครึ่งไม้ / ถือครึ่งไม้ = แหกกฎ</li>" +
-      "<li><b>ขาย</b>: ตามกฎ = Model 8 บอก SELL / REDUCE / ขายครึ่งไม้ · ขายตอนยังเป็นขาขึ้น (ENTRY / HOLD / ครึ่งไม้ที่ยังถือได้) = แหกกฎ</li>" +
+      "<li><b>ซื้อ</b>: ตามกฎ = Model 8 บอก ENTRY หรือซื้อครึ่งไม้ · ซื้อตอน SELL / REDUCE / HOLD / SELL · ครึ่งไม้ / ถือครึ่งไม้ = แหกกฎ</li>" +
+      "<li><b>ขาย</b>: ตามกฎ = Model 8 บอก SELL / REDUCE / SELL · ครึ่งไม้ · ขายตอนยังเป็นขาขึ้น (ENTRY / HOLD / ครึ่งไม้ที่ยังถือได้) = แหกกฎ</li>" +
       "<li>ถือต่อ / ไม่ทำอะไร = ไม่ตัดสิน แต่เก็บไว้ว่า Model 8 บอกอะไรในวันนั้น</li>" +
       "<li>ราคาย้อนหลังไม่ถึง " + esc(m8Const("SMA_N")) + " แท่ง อ่านรายชื่อ Model 8 ไม่ได้ หรือไม่มีราคา QQQ ในวันที่ต้องใช้ = ตัดสินไม่ได้ (บันทึกได้ แต่ไม่นับเป็นตามกฎหรือแหกกฎ)</li>" +
       "<li>บันทึกที่ยังตัดสินไม่ได้ (ไม่รู้รายชื่อ · ไม่มีราคา QQQ) ถูกตัดสินใหม่ด้วย Model 8 จากราคาที่รู้ได้ตอนเขียนบันทึกนั้น แล้วล็อกไว้</li>" +

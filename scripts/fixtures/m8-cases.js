@@ -79,10 +79,23 @@ function brokenAfterCross(extra) {
   for (let k = 0; k < (extra || 0); k++) closes.push(closes[closes.length - 1] * 0.99);
   return { series: zip(closes), cross: c.cross, since };
 }
+// a broken half lot whose close stays ABOVE SMA 225 (2026-12-29): crossAboveSmaRocNeg(2), then −3% a close until EMA 12 ≤
+//   EMA 26 (`since`), then `extra` flat closes (EMA 12 stays under EMA 26, the close stays above SMA 225)
+function brokenAboveSma(extra) {
+  const c = crossAboveSmaRocNeg(2);
+  const closes = c.series.map((p) => p[1]);
+  let since = -1;
+  for (let k = 0; k < 40 && since < 0; k++) {
+    closes.push(closes[closes.length - 1] * 0.97);
+    since = firstDownAfter(closes, c.cross);
+  }
+  for (let k = 0; k < (extra || 0); k++) closes.push(closes[closes.length - 1]);
+  return { series: zip(closes), cross: c.cross, since };
+}
 // QQQ on the same weekdays: rising (close above SMA 150) · falling (below) · flat (close = SMA 150)
 function qqqUp(n, start) { return rampThen([{ bars: n, pct: 0.1 }], start, 300); }
 function qqqDown(n, start) { return rampThen([{ bars: n, pct: -0.1 }], start, 300); }
 function qqqFlat(n, start) { return rampThen([{ bars: n, pct: 0 }], start, 300); }
 
 module.exports = { weekdays, closesOf, zip, rampThen, emaUp, crossFrom, firstDownAfter,
-  crossBelowSma, crossAboveSmaRocNeg, allThreeDay2, brokenAfterCross, qqqUp, qqqDown, qqqFlat };
+  crossBelowSma, crossAboveSmaRocNeg, allThreeDay2, brokenAfterCross, brokenAboveSma, qqqUp, qqqDown, qqqFlat };

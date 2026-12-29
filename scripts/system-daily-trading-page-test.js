@@ -606,9 +606,9 @@ t("…the board marks them too (TSLA's tile) and leaves the others alone (META's
 t("a failed ticker that displaces nobody (CBRS in the demo) → no \"ยังไม่ยืนยัน\" anywhere", P.resultsHtml(RES, { filter: "ALL", failed: ["CBRS"] }).indexOf("ยังไม่ยืนยัน") < 0);
 
 console.log("== filter by action ==");
-t("filter buttons carry the counts: ทั้งหมด 19 · SELL 1 · REDUCE 50% 0 · BUY 2 · HOLD 1 · ซื้อครึ่งไม้ 0 · ขายครึ่งไม้ 0 · รอเงิน 0 · ไม่ครบเงื่อนไข 15 — the active one is pressed",
+t("filter buttons carry the counts: ทั้งหมด 19 · SELL 1 · REDUCE 50% 0 · BUY 2 · HOLD 1 · ซื้อครึ่งไม้ 0 · SELL · ครึ่งไม้ 0 · รอเงิน 0 · ไม่ครบเงื่อนไข 15 — the active one is pressed",
   /data-filter="ALL" aria-pressed="true">ทั้งหมด <b>19<\/b>/.test(RH) && /data-filter="SELL" aria-pressed="false">SELL <b>1<\/b>/.test(RH) && /data-filter="REDUCE" aria-pressed="false">REDUCE 50% <b>0<\/b>/.test(RH) && /data-filter="BUY" aria-pressed="false">BUY <b>2<\/b>/.test(RH) && /data-filter="HOLD" aria-pressed="false">HOLD <b>1<\/b>/.test(RH) &&
-  /data-filter="WAIT" aria-pressed="false">รอเงิน <b>0<\/b>/.test(RH) && /data-filter="WATCH" aria-pressed="false">ไม่ครบเงื่อนไข <b>15<\/b>/.test(RH) && /data-filter="HALF" aria-pressed="false">ซื้อครึ่งไม้ <b>0<\/b>/.test(RH) && /data-filter="HALFSELL" aria-pressed="false">ขายครึ่งไม้ <b>0<\/b>/.test(RH) && count(RH, /class="sdt-filter /g) === 9);
+  /data-filter="WAIT" aria-pressed="false">รอเงิน <b>0<\/b>/.test(RH) && /data-filter="WATCH" aria-pressed="false">ไม่ครบเงื่อนไข <b>15<\/b>/.test(RH) && /data-filter="HALF" aria-pressed="false">ซื้อครึ่งไม้ <b>0<\/b>/.test(RH) && /data-filter="HALFSELL" aria-pressed="false">SELL · ครึ่งไม้ <b>0<\/b>/.test(RH) && count(RH, /class="sdt-filter /g) === 9);
 var FB = P.resultsHtml(RES, { filter: "BUY" });
 t("filter BUY → only the 2 BUY rows (no cash row) · the BUY button is pressed · the cards do not change", count(FB, /<tr class="sdt-row /g) === 2 && rowOf(FB, "SHOP") !== "" && rowOf(FB, "NVDA") !== "" && /data-filter="BUY" aria-pressed="true"/.test(FB) && /Total Invested in Stocks/.test(FB));
 t("filter รอเงิน → the 10 stocks that pass but found no cash", count(P.resultsHtml(full, { filter: "WAIT" }), /<tr class="sdt-row sdt-wait"/g) === 10 && count(P.resultsHtml(full, { filter: "WAIT" }), /<tr class="sdt-row /g) === 10);
@@ -2744,7 +2744,7 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   var iPort = html.indexOf("/system-trading-port.js?v="), iVs = html.indexOf("/system-daily-trading-vs.js?v=");
   var portTag = /system-trading-port\.js\?v=([\w-]+)/.exec(html), vsTag = /system-daily-trading-vs\.js\?v=([\w-]+)/.exec(html);
   t("2026-12-19: system-trading-port.js → system-daily-trading-vs.js load after the trades card and before the page · each tag ends with its module's own version · the menu's background scan does not load them",
-    iPort > iTT && iVs > iPort && iP > iVs && !!portTag && /-sdtp-5$/.test(portTag[1]) && !!vsTag && /-sdtv-3$/.test(vsTag[1]) &&
+    iPort > iTT && iVs > iPort && iP > iVs && !!portTag && /-sdtp-5$/.test(portTag[1]) && !!vsTag && /-sdtv-4$/.test(vsTag[1]) &&
       !/system-trading-port|system-daily-trading-vs/.test(sdtList ? sdtList[1] : ""), [iTT, iPort, iVs, iP]);
   t("…the page's six files moved on from 20261218-r10-sdt-7 together (the page script changed) — no html still loads an r10 copy",
     tags[0] !== "20261218-r10-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r10-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r10-sdt-7") >= 0; })]);
@@ -2761,7 +2761,10 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
     tags[0] !== "20261224-r13-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r13-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r13-sdt-7") >= 0; })]);
   // 2026-12-29 (r15 · Model 8): the engine (sdt-8), the store, the page and the stylesheet changed · model8-rules.js joins them
   t("…and on from 20261224-r14-sdt-7 together (2026-12-29 · r15 · Model 8) — no html still loads an r14 copy",
-    tags[0] === "20261229-r15-sdt-8" && htmls0().every(function (f) { return read(f).indexOf("r14-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r14-sdt-7") >= 0; })]);
+    tags[0] !== "20261224-r14-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r14-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r14-sdt-7") >= 0; })]);
+  // 2026-12-29 (r16): the engine (Close ≤ SMA 225 = SELL before the broken half lot) and the page (SELL · ครึ่งไม้) changed
+  t("…and on from 20261229-r15-sdt-8 together (2026-12-29 · r16) — no html still loads an r15 copy",
+    tags[0] === "20261229-r16-sdt-8" && htmls0().every(function (f) { return read(f).indexOf("r15-sdt-8") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r15-sdt-8") >= 0; })]);
   var engPages = htmls0().filter(function (f) { return read(f).indexOf("/system-trading-engine.js?v=") >= 0; });
   t("2026-12-29: every page that loads the engine (" + engPages.join(" · ") + ") loads model8-rules.js after the indicators and right before the engine, with the engine's tag — the engine will not scan without it",
     engPages.length === 4 && engPages.every(function (f) { var h = read(f), a = h.indexOf('/model8-rules.js?v=' + tags[0] + '"'), b = h.indexOf('/system-trading-engine.js?v=' + tags[0] + '"'), i = h.indexOf("/technical-indicators.js?v="); return i > 0 && a > i && b > a && h.slice(a, b).split("<script").length === 2; }),
@@ -2780,8 +2783,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("vercel.json: /system-daily-trading → /system-daily-trading.html, before the SPA catch-all (which stays last)",
     (vj.rewrites || []).some(function (r) { return r.source === "/system-daily-trading" && r.destination === "/system-daily-trading.html"; }) && rw.indexOf("/system-daily-trading") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-4));
   var htmls = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); });
-  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45|20261218-nav-46|20261219-nav-47|20261223-nav-48|20261224-nav-49|20261224-nav-50|20261224-nav-51|20261224-nav-52|20261225-nav-53)"/.test(read(f)); });
-  t("every page loads the new menu (no nav-39 … nav-53 left · 2026-12-29 nav-54: Model 8 — menu badge counts HALF / HALFSELL, model8-rules.js in SDT_SCRIPTS)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261229-nav-54") >= 0; }), old);
+  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45|20261218-nav-46|20261219-nav-47|20261223-nav-48|20261224-nav-49|20261224-nav-50|20261224-nav-51|20261224-nav-52|20261225-nav-53|20261229-nav-54)"/.test(read(f)); });
+  t("every page loads the new menu (no nav-39 … nav-54 left · 2026-12-29 nav-55: SDT_SCRIPTS at r16 — SELL before the broken half lot)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261229-nav-55") >= 0; }), old);
   var css = read("system-daily-trading.css");
   // is there a rule that names exactly this selector (alone or in a list) and whose declarations match?
   function ruleWith(sheet, sel, re) {
@@ -3398,13 +3401,18 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   function halfCloses(day) { return BOUNCE.slice(0, BX + day); }   // the cross is day 1
   function brokenCloses() { var c = halfCloses(3).slice(), k = 0; while (upFlags(c)[c.length - 1] !== false && k++ < 40) c.push(Math.round((c[c.length - 1] - 3) * 100) / 100); return c; }
   var QQQ_UP = bars(chain(100, [[288, 0.2]]));
-  function m8Series(tk) { return tk === "QQQ" ? QQQ_UP : tk === "AMZN" || tk === "DDOG" ? bars(halfCloses(2)) : tk === "LLY" ? bars(brokenCloses()) : demoSeries(tk); }
-  var epA = M8v ? M8v.halfEpisode(bars(halfCloses(2)), QQQ_UP) : null, epL = M8v ? M8v.halfEpisode(bars(brokenCloses()), QQQ_UP) : null;
-  t("Model 8 fixtures: the bounce's cross is fresh (day 2 · open) under SMA 225 · the falling one is broken", !!epA && epA.state === "open" && epA.day === 2 && !!epL && epL.state === "broken", [BX, epA, epL]);
-  var R8 = ST.scan({ series: world(m8Series), holdings: ["META", "PLTR", "LLY", "DDOG"], weights: { LLY: 4, DDOG: 4 }, capital: 10000, now: NOW, model: "8", qqq: QQQ_UP });
+  // 2026-12-29: LLY = a half lot broken while its close is still above SMA 225 (HALFSELL) · GOOG = one broken below it —
+  // Close ≤ SMA 225 comes first, so GOOG is a plain SELL (the user's GOOG read "ขายครึ่งไม้" beside DDOG's SELL)
+  var M8F = require("./fixtures/m8-cases.js");
+  function brokenAbove() { return M8F.brokenAboveSma(0).series.map(function (p) { return p[1]; }); }
+  function m8Series(tk) { return tk === "QQQ" ? QQQ_UP : tk === "AMZN" || tk === "DDOG" ? bars(halfCloses(2)) : tk === "LLY" ? bars(brokenAbove()) : tk === "GOOG" ? bars(brokenCloses()) : demoSeries(tk); }
+  var epA = M8v ? M8v.halfEpisode(bars(halfCloses(2)), QQQ_UP) : null, epL = M8v ? M8v.halfEpisode(bars(brokenAbove()), QQQ_UP) : null, epG = M8v ? M8v.halfEpisode(bars(brokenCloses()), QQQ_UP) : null;
+  t("Model 8 fixtures: the bounce's cross is fresh (day 2 · open) under SMA 225 · the two falling ones are broken", !!epA && epA.state === "open" && epA.day === 2 && !!epL && epL.state === "broken" && !!epG && epG.state === "broken", [BX, epA, epL, epG]);
+  var R8 = ST.scan({ series: world(m8Series), holdings: ["META", "PLTR", "LLY", "DDOG", "GOOG"], weights: { LLY: 4, DDOG: 4, GOOG: 4 }, capital: 10000, now: NOW, model: "8", qqq: QQQ_UP });
   var H8 = P.resultsHtml(R8, { filter: "ALL" });
-  t("…the engine says AMZN HALF · LLY HALFSELL · DDOG a held half lot (HOLD, note half)", rowIn(R8, "AMZN").action === "HALF" && rowIn(R8, "LLY").action === "HALFSELL" &&
-    rowIn(R8, "DDOG").action === "HOLD" && rowIn(R8, "DDOG").notes.indexOf("half") >= 0, [rowIn(R8, "AMZN").action, rowIn(R8, "LLY").action, rowIn(R8, "DDOG").notes]);
+  t("…the engine says AMZN HALF · LLY HALFSELL (above SMA 225) · GOOG SELL (below it, note half-broken) · DDOG a held half lot (HOLD, note half)", rowIn(R8, "AMZN").action === "HALF" && rowIn(R8, "LLY").action === "HALFSELL" &&
+    rowIn(R8, "LLY").checks.sma === true && rowIn(R8, "GOOG").action === "SELL" && rowIn(R8, "GOOG").notes.indexOf("half-broken") >= 0 &&
+    rowIn(R8, "DDOG").action === "HOLD" && rowIn(R8, "DDOG").notes.indexOf("half") >= 0, [rowIn(R8, "AMZN").action, rowIn(R8, "LLY").action, rowIn(R8, "GOOG").action, rowIn(R8, "GOOG").notes, rowIn(R8, "DDOG").notes]);
   t("labels: the table's column says vs SMA 225 (%) · a row's checks say SMA 225 · the board's legend SMA 225 = Close > SMA 225",
     /<th class="gc-cell-num">vs SMA 225 \(%\)<\/th>/.test(H8) && /sdt-ck sdt-ck-[ynu]">SMA 225 /.test(H8) && /SMA 225 = Close &gt; SMA 225/.test(H8), H8.slice(H8.indexOf("<thead>"), H8.indexOf("<thead>") + 300));
   t("…a SELL says Close ≤ SMA 225 (its tile and its row)", /SELL · Close ≤ SMA 225/.test(tileOf(H8, "META")) && /Close ≤ SMA 225 — ขายออกทั้งหมด/.test(rowOf(H8, "META")), tileOf(H8, "META"));
@@ -3417,9 +3425,9 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   var noCx = rulesCard.replace(/<li><b>คริปโต[\s\S]*?<\/li>/, "");
   t("labels: no SMA 200 left on the page outside the coins (results · rules but its coins paragraph · config)", !/SMA ?200/.test(H8 + noCx + cfg8),
     (H8 + noCx + cfg8).match(/.{60}SMA ?200.{30}/g));
-  t("labels: the filter row has ซื้อครึ่งไม้ and ขายครึ่งไม้ (with their counts) · the counts card has HALF and HALFSELL",
-    /data-filter="HALF" aria-pressed="false">ซื้อครึ่งไม้ <b>1<\/b>/.test(H8) && /data-filter="HALFSELL" aria-pressed="false">ขายครึ่งไม้ <b>1<\/b>/.test(H8) &&
-    /data-count="HALF">1</.test(H8) && /data-count="HALFSELL">1</.test(H8), H8.slice(H8.indexOf("sdt-filters"), H8.indexOf("sdt-filters") + 900));
+  t("labels: the filter row has ซื้อครึ่งไม้ and SELL · ครึ่งไม้ (with their counts) · the counts card has HALF and HALFSELL under the same names",
+    /data-filter="HALF" aria-pressed="false">ซื้อครึ่งไม้ <b>1<\/b>/.test(H8) && /data-filter="HALFSELL" aria-pressed="false">SELL · ครึ่งไม้ <b>1<\/b>/.test(H8) &&
+    /data-count="HALF">1</.test(H8) && /data-count="HALFSELL">1</.test(H8) && /<span>ซื้อครึ่งไม้<\/span><b[^>]*data-count="HALF"/.test(H8) && /<span>SELL · ครึ่งไม้<\/span><b[^>]*data-count="HALFSELL"/.test(H8), H8.slice(H8.indexOf("sdt-filters"), H8.indexOf("sdt-filters") + 900));
   var sA = sigOf(H8, "AMZN");
   t("HALF tile: a buy-side signal labelled ซื้อครึ่งไม้ with its weight (4% = half of B's 8%) and its amount", /sdt-sig sdt-sig-half/.test(sA) && /sdt-b-half">ซื้อครึ่งไม้</.test(sA) &&
     /ซื้อ 4% ≈ ฿400/.test(sA) && sigOf(H8, "AMZN") !== "" && (function () { var i = H8.indexOf('data-side="buy"'), j = H8.indexOf('data-signal="AMZN"'); return i > 0 && j > i; })(), sA);
@@ -3428,11 +3436,27 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("…no cash left: the tile still shows (the user decides) and says ระบบไม่มีเงินเหลือสำหรับครึ่งไม้นี้ — ซื้อได้ถ้าคุณเติมเงิน",
     rowIn(R8n, "AMZN").action === "HALF" && /ระบบไม่มีเงินเหลือสำหรับครึ่งไม้นี้ — ซื้อได้ถ้าคุณเติมเงิน/.test(sAn), [rowIn(R8n, "AMZN").notes, sAn]);
   var sL = sigOf(H8, "LLY");
-  t("HALFSELL tile: a sell-side signal ขายครึ่งไม้ — ขายออกทั้งหมด", /sdt-sig sdt-sig-halfsell/.test(sL) && /sdt-b-halfsell">ขายครึ่งไม้</.test(sL) && /ขายครึ่งไม้ — ขายออกทั้งหมด/.test(sL) &&
+  t("HALFSELL tile: a sell-side signal SELL · ครึ่งไม้ · ขายทั้งหมด · why: EMA 12 under EMA 26 before all three · why it counts as a half lot (4% ≤ 75% of the target)",
+    /sdt-sig sdt-sig-halfsell/.test(sL) && /sdt-b-halfsell">SELL · ครึ่งไม้</.test(sL) && /sdt-sig-amt">ขายทั้งหมด /.test(sL) &&
+    /ครึ่งไม้: EMA 12 ลงมาใต้ EMA 26 ก่อนครบ 3 ข้อ/.test(sL) && /นับเป็นครึ่งไม้: ถืออยู่ 4% ไม่เกิน 75% ของน้ำหนักเป้า \d+%/.test(sL) &&
     (function () { var i = H8.indexOf('data-side="sell"'), j = H8.indexOf('data-signal="LLY"'), k = H8.indexOf('data-side="buy"'); return i > 0 && j > i && j < k; })(), sL);
   t("held half chip: DDOG's row (a held half lot, HOLD) carries the chip ครึ่งไม้", /<span class="sdt-chip-half">ครึ่งไม้<\/span>/.test(rowOf(H8, "DDOG")) && rowOf(H8, "PLTR").indexOf("sdt-chip-half") < 0, rowOf(H8, "DDOG").slice(0, 400));
   var AL8 = P.alertHtml([{ ticker: "AMZN", grade: "B", kind: "HALF", model: "8", since: "2026-12-13", day: 2 }, { ticker: "LLY", grade: "B", kind: "HALFSELL", model: "8", since: "2026-12-14", day: 1 }], []);
-  t("banner: an alert HALF reads ซื้อครึ่งไม้ · HALFSELL ขายครึ่งไม้ (badges of their own)", /sdt-b-half">ซื้อครึ่งไม้</.test(AL8) && /sdt-b-halfsell">ขายครึ่งไม้</.test(AL8), AL8);
+  t("banner: an alert HALF reads ซื้อครึ่งไม้ · HALFSELL SELL · ครึ่งไม้ (badges of their own)", /sdt-b-half">ซื้อครึ่งไม้</.test(AL8) && /sdt-b-halfsell">SELL · ครึ่งไม้</.test(AL8), AL8);
+  var sG = sigOf(H8, "GOOG");
+  t("GOOG (a half lot broken below SMA 225): the same SELL tile as any stock under SMA 225 — SELL · ขายทั้งหมด · Close ≤ SMA 225 · no ครึ่งไม้ word on it",
+    /sdt-sig sdt-sig-sell"/.test(sG) && /sdt-b-sell">SELL</.test(sG) && /sdt-sig-amt">ขายทั้งหมด /.test(sG) && /sdt-sig-why">Close ≤ SMA 225</.test(sG) && sG.indexOf("ครึ่งไม้") < 0, sG);
+  t("DDOG's row (a held half lot, HOLD) says why it counts as one: ถืออยู่ 4% ไม่เกิน 75% ของน้ำหนักเป้า", /นับเป็นครึ่งไม้: ถืออยู่ 4% ไม่เกิน 75% ของน้ำหนักเป้า \d+%/.test(rowOf(H8, "DDOG")), rowOf(H8, "DDOG").slice(0, 900));
+  // 2026-12-29 (the user: "GOOG บอกขายครึ่งไม้ แต่ด้านล่างบอกขายทั้งหมด จะเอายังไงกันแน่"): read as "sell half" — no page
+  // says ขายครึ่งไม้ any more (the half lot sold whole is SELL · ครึ่งไม้ · /model8: ขาย · ครึ่งไม้). Comments left out.
+  var banHits = [], pubDir = path.join(__dirname, "..", "public");
+  fs.readdirSync(pubDir).filter(function (n) { return /\.(js|html)$/.test(n); }).forEach(function (n) {
+    fs.readFileSync(path.join(pubDir, n), "utf8").split("\n").forEach(function (line, i) {
+      var code = line.replace(/^\s*\/\/.*$/, "").replace(/\s\/\/\s.*$/, "").replace(/<!--.*?-->/g, "");
+      if (/ขายครึ่งไม้/.test(code)) banHits.push(n + ":" + (i + 1));
+    });
+  });
+  t("no page shows ขายครึ่งไม้ (read as “sell half”) — every string in public/*.js and *.html", banHits.length === 0, banHits);
   t("no ฿ in a title or an aria-label of the Model 8 results", !/(title|aria-label)="[^"]*฿/.test(H8 + AL8 + P.resultsHtml(R8n, { filter: "ALL" })));
 
   // the page's own scan hands the engine Model 8 and the scan's QQQ closes
@@ -3501,8 +3525,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   await tick();
   var hsLog = pick(rhs, ".sdt-sig-log", "data-log", "LLY");
   if (hsLog) hsLog.fire("click");
-  t("HALFSELL prefill is ขายหมด: LLY's ขายครึ่งไม้ → บันทึกว่าทำแล้ว opens a sell of all the record holds (1 share) · the signal line says ขายครึ่งไม้",
-    !!hsLog && rhs.querySelector("#sdtTrTicker").value === "LLY" && rhs.querySelector("#sdtTrSide").value === "sellall" && /จากสัญญาณ <b>ขายครึ่งไม้<\/b>/.test(formOf(rhs)), formOf(rhs).slice(0, 600));
+  t("HALFSELL prefill is ขายหมด: LLY's SELL · ครึ่งไม้ → บันทึกว่าทำแล้ว opens a sell of all the record holds (1 share) · the signal line says SELL · ครึ่งไม้",
+    !!hsLog && rhs.querySelector("#sdtTrTicker").value === "LLY" && rhs.querySelector("#sdtTrSide").value === "sellall" && /จากสัญญาณ <b>SELL · ครึ่งไม้<\/b>/.test(formOf(rhs)), formOf(rhs).slice(0, 600));
   if (hsLog) {
     m8set(rhs, "#sdtTrThb", "400").fire("input");
     rhs.querySelector(".sdt-trf-save").fire("click");
@@ -3511,8 +3535,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   var hsT = (HS8.jr.doc && HS8.jr.doc.trades || []).filter(function (x) { return x.symbol === "LLY" && x.side === "sell"; })[0];
   t("…saved: a sell of all of it (all: true · qty = the 1 share held) · thb 400 · its signal is the HALFSELL (the close it was priced at)",
     !!hsT && hsT.all === true && hsT.qty === 1 && hsT.thb === 400 && !!hsT.signal && hsT.signal.action === "HALFSELL" && hsT.source === "sdt", hsT || HS8.jr.puts.length);
-  t("…and the trades card counts LLY's round as closed (bought on ซื้อครึ่งไม้, sold on ขายครึ่งไม้)", /ปิดแล้ว<\/span><b class="sdt-cy-tk">LLY<\/b>/.test(trOf(rhs)), text(trOf(rhs)).slice(0, 400));
-  t("trades module: VERSION sdtt-4 · SKIP kinds and names cover the half lot", A.ctx.SystemDailyTradingTrades.VERSION === "sdtt-4");
+  t("…and the trades card counts LLY's round as closed (bought on ซื้อครึ่งไม้, sold on SELL · ครึ่งไม้)", /ปิดแล้ว<\/span><b class="sdt-cy-tk">LLY<\/b>/.test(trOf(rhs)), text(trOf(rhs)).slice(0, 400));
+  t("trades module: VERSION sdtt-5 · SKIP kinds and names cover the half lot (SELL · ครึ่งไม้)", A.ctx.SystemDailyTradingTrades.VERSION === "sdtt-5");
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(function (e) { console.log("  FAIL  test threw — " + (e && e.stack || e)); process.exit(1); });

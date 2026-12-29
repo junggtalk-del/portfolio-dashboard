@@ -606,12 +606,12 @@
   //    and refuses to run without it).
   const SDT_SCRIPTS = [
     ["AITechnicalIndicators", "/technical-indicators.js?v=20260617-action-priority"],
-    ["Model8Rules", "/model8-rules.js?v=20261229-r15-sdt-8"],
-    ["SystemTrading", "/system-trading-engine.js?v=20261229-r15-sdt-8"],
-    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20261229-r15-sdt-8"],
+    ["Model8Rules", "/model8-rules.js?v=20261229-r16-sdt-8"],
+    ["SystemTrading", "/system-trading-engine.js?v=20261229-r16-sdt-8"],
+    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20261229-r16-sdt-8"],
     ["ForeignSleeve", "/foreign-sleeve.js?v=20261109-fs-4"],
-    ["SystemTradingPM", "/system-trading-pm.js?v=20261229-r15-sdt-8"],
-    ["SystemTradingStore", "/system-trading-store.js?v=20261229-r15-sdt-8"]
+    ["SystemTradingPM", "/system-trading-pm.js?v=20261229-r16-sdt-8"],
+    ["SystemTradingStore", "/system-trading-store.js?v=20261229-r16-sdt-8"]
   ];
   //  · 2026-12-18 · บันทึกว่าไม่ทำ: a signal the user chose not to act on (sdtSkips_v1 — the same stock · kind · run as
   //    the alert) is not counted. The alert itself is kept as found. The same run = the same first day, or a first day no

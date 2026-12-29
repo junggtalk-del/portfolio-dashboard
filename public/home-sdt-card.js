@@ -22,7 +22,7 @@
   var MOUNT_ID = "hsRoot";
   var DAY_MS = 864e5, BKK_MS = 7 * 3600e3;   // Thai time = UTC+7 all year
   var ORDER = ["SELL", "HALFSELL", "REDUCE", "BUY", "HALF", "TOPUP"];   // HALFSELL / HALF: Model 8 (2026-12-29)
-  var LABEL = { SELL: "SELL", HALFSELL: "ขายครึ่งไม้", REDUCE: "REDUCE 50%", BUY: "BUY", HALF: "ซื้อครึ่งไม้", TOPUP: "เติมกลับ" };
+  var LABEL = { SELL: "SELL", HALFSELL: "SELL · ครึ่งไม้", REDUCE: "REDUCE 50%", BUY: "BUY", HALF: "ซื้อครึ่งไม้", TOPUP: "เติมกลับ" };
   var KIND_CLASS = { SELL: "sell", HALFSELL: "halfsell", REDUCE: "reduce", BUY: "buy", HALF: "half", TOPUP: "topup" };
   var MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 
@@ -76,13 +76,13 @@
     // scanned = the STOCKS were judged here (alertsInfo.from is theirs alone) — a coins-only scan (/signals with the
     // AI Portfolio Manager unreadable) lists its coin alerts but must not pass for "no new stock signal"
     if (!info.scanned && !items.length) {
-      body = '<p class="hs-empty">ยังไม่เคยสแกนในเบราว์เซอร์นี้ — กด Load Latest Data หรือเปิดหน้า <a href="/system-daily-trading">System Daily Trading</a></p>';
+      body = '<p class="hs-empty">ยังไม่มีผลสแกน Model 8 ในเบราว์เซอร์นี้ — กด Load Latest Data หรือเปิดหน้า <a href="/system-daily-trading">System Daily Trading</a></p>';
     } else if (!items.length) {
       body = '<p class="hs-empty">ไม่มีสัญญาณใหม่ใน 3 วันทำการ — ถือตามเดิม' + (when ? " · จากผลสแกน " + esc(when) : "") + "</p>";
     } else {
       var coinWhen = items.some(isCoin) ? stampText(info.cryptoFrom) : "";
       body = '<ul class="hs-list">' + items.map(function (a) { return itemHtml(a, now); }).join("") + "</ul>" +
-        '<p class="hs-foot">' + (!info.scanned ? "หุ้นยังไม่เคยสแกนในเบราว์เซอร์นี้ · " : when ? "จากผลสแกน " + esc(when) + " · " : "") +
+        '<p class="hs-foot">' + (!info.scanned ? "หุ้นยังไม่มีผลสแกน Model 8 ในเบราว์เซอร์นี้ · " : when ? "จากผลสแกน " + esc(when) + " · " : "") +
         (coinWhen ? "คริปโต " + esc(coinWhen) + " · " : "") + "ราคาปิดของแท่งที่ปิดตลาดแล้ว · ไม่ใช่คำแนะนำการลงทุน</p>";
     }
     return '<section class="hs-card gc-card ' + tone + ' mc-fade" aria-labelledby="hsTitle">' +

@@ -546,10 +546,15 @@ t("HALF fills after every other buy: BBB bought in full first · the HALF gets w
 var F2 = P.stepSystem({ shares: { AAA: 10 }, cash: 0, flat: {}, orders: [{ ticker: "AAA", side: "sell", shares: 4, why: "HALFSELL" }], lastDate: addDays(X8, -1) },
   { date: X8, series: { AAA: flat(50, 3, X8) }, rates: R8, watchlist: [], flowThb: 0 });
 t("HALFSELL sells all: an order of 4 sells the 10 held", F2.trades.length === 1 && F2.trades[0].shares === 10 && !F2.shares.AAA && F2.trades[0].why === "HALFSELL", F2.trades);
-var BR = M8F.brokenAfterCross(0), BRS = ser(BR.series.map(function (p) { return p[1]; }), X8);
-var H3 = step8({ shares: { AAA: 10 }, cash: 1000000, flat: {}, orders: [], lastDate: addDays(X8, -1) }, X8, { AAA: BRS, BBB: flat(100, 3, X8) });
+// 2026-12-29: Close ≤ SMA 225 comes first — a broken half lot above SMA 225 is a HALFSELL order · below it a SELL order
+var BA = M8F.brokenAboveSma(0), BAS = ser(BA.series.map(function (p) { return p[1]; }), X8);
+var H3 = step8({ shares: { AAA: 10 }, cash: 1000000, flat: {}, orders: [], lastDate: addDays(X8, -1) }, X8, { AAA: BAS, BBB: flat(100, 3, X8) });
 var hs = H3.orders.filter(function (o) { return o.ticker === "AAA"; })[0];
-t("a held half lot (small weight) whose EMA turned down → a HALFSELL order for every share held", hs && hs.side === "sell" && hs.why === "HALFSELL" && hs.shares === 10, H3.orders);
+t("a held half lot (small weight) whose EMA turned down above SMA 225 → a HALFSELL order for every share held", hs && hs.side === "sell" && hs.why === "HALFSELL" && hs.shares === 10, H3.orders);
+var BR = M8F.brokenAfterCross(0), BRS = ser(BR.series.map(function (p) { return p[1]; }), X8);
+var H3b = step8({ shares: { AAA: 10 }, cash: 1000000, flat: {}, orders: [], lastDate: addDays(X8, -1) }, X8, { AAA: BRS, BBB: flat(100, 3, X8) });
+var hsb = H3b.orders.filter(function (o) { return o.ticker === "AAA"; })[0];
+t("…the same below SMA 225 → a SELL order for every share held (sell all either way)", hsb && hsb.side === "sell" && hsb.why === "SELL" && hsb.shares === 10, H3b.orders);
 
 console.log("== Model 8: advance across M8_FROM ==");
 var PREV8 = addDays(P.M8_FROM, -1), UP8 = UP(addDays(P.M8_FROM, 1)), QQ8 = QQQ8(addDays(P.M8_FROM, 1));

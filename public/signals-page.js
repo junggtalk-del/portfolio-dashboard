@@ -35,7 +35,7 @@
   // ============================================================
   var BKK_MS = 7 * 3600e3;
   var ORDER = ["SELL", "HALFSELL", "REDUCE", "BUY", "HALF", "TOPUP"];
-  var LABEL = { SELL: "SELL", HALFSELL: "ขายครึ่งไม้", REDUCE: "REDUCE 50%", BUY: "BUY", HALF: "ซื้อครึ่งไม้", TOPUP: "เติมกลับ" };
+  var LABEL = { SELL: "SELL", HALFSELL: "SELL · ครึ่งไม้", REDUCE: "REDUCE 50%", BUY: "BUY", HALF: "ซื้อครึ่งไม้", TOPUP: "เติมกลับ" };
   var SKIP_DOES = { SELL: "ถือต่อ", HALFSELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ", HALF: "ไม่ซื้อ" };
   var KIND_CLASS = { SELL: "sell", HALFSELL: "halfsell", REDUCE: "reduce", BUY: "buy", HALF: "half", TOPUP: "topup" };
   var MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];

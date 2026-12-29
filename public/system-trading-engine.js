@@ -91,7 +91,9 @@
   //   · each row's `half` = Model8Rules.halfEpisode(its closes, QQQ) — open / broken / graduated / qqq-unknown / null
   //   · a held stock weighing an unknown amount or at most 75% of its grade cap, whose episode is open → HOLD (notes
   //     "half", plus "half-below-sma" under SMA 225 — no SELL while EMA 12 > EMA 26, no REDUCE, no top-up) · broken →
-  //     HALFSELL: all of it, its run from the first EMA-down close · graduated + qualifies → topped up to the cap
+  //     HALFSELL: all of it, its run from the first EMA-down close — but at or below SMA 225 a plain SELL (2026-12-29:
+  //     Close ≤ SMA 225 first · note "half-broken" · its run from the later of the SELL run and the EMA-down close)
+  //     · graduated + qualifies → topped up to the cap
   //     whatever the band (the half lot becomes a full one; an unknown weight is counted at the cap, so it is not)
   //   · not held, episode open on day 1–3, not qualifying → HALF at half the grade cap, with the cash left after every
   //     top-up and BUY (grade, momentum, watchlist order among several) — none left: HALF weight 0, note "no-cash",
@@ -313,8 +315,10 @@
         r.action = "HOLD"; r._bp = r._cur; r.notes.push("half");
         if (r.checks.sma === false) r.notes.push("half-below-sma");
       }
-      else if (halfLot(r)) { r.action = "HALFSELL"; r._bp = 0; }                                  // Model 8: the half lot's EMA turned down
-      else if (r.checks.sma === false) { r.action = "SELL"; r._bp = 0; }                             // Close <= SMA 200 (Model 8: 225)
+      // Close <= SMA 200 (Model 8: 225) comes before HALFSELL (2026-12-29, the user): a broken half lot below SMA 225 is a
+      // plain SELL — sell all either way — noted half-broken (its days then run from its EMA-down close if that is later)
+      else if (r.checks.sma === false) { r.action = "SELL"; r._bp = 0; if (halfLot(r)) r.notes.push("half-broken"); }
+      else if (halfLot(r)) { r.action = "HALFSELL"; r._bp = 0; }                                  // Model 8: the half lot's EMA turned down, close above SMA 225
       else if (r.emaBull === false) {                                                               // EMA 12 <= EMA 26, above SMA 200
         r.action = "REDUCE";
         r._bp = Math.min(r._cur, bpOf(r.cap / 2));
@@ -399,6 +403,9 @@
       // Model 8: a HALFSELL runs from the first EMA-down close after the cross · a HALF from the cross (day 1)
       if (r.action === "HALFSELL") run = { since: r.half.since, bars: r.half.bars };
       else if (r.action === "HALF") run = { since: r.half.cross, bars: r.half.day };
+      // a half lot sold below SMA 225 (SELL, half-broken): from the later of the SELL run's first close and the EMA-down
+      // close — a half lot bought below SMA 225 is sold on its EMA-down day, its day 1 (2026-12-29)
+      else if (r.action === "SELL" && r.notes.indexOf("half-broken") >= 0 && (!run || r.half.bars < run.bars)) run = { since: r.half.since, bars: r.half.bars };
       r.since = run ? run.since : null;
       r.runBars = run ? run.bars : null;
       if (r.action === "HALF") {   // the half-cap amount, whatever the model had left for it (the trades card's default)

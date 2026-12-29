@@ -22,8 +22,8 @@ console.log("== the files ==");
 t("public/model8.html · model8.js · model8.css exist", exists("model8.html") && exists("model8.js") && exists("model8.css"));
 if (!exists("model8.html") || !exists("model8.js") || !exists("model8.css")) { console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + (fail + 1) + " failed"); process.exit(1); }
 var HTML = read("model8.html"), JS = read("model8.js"), CSS = read("model8.css");
-t("the page loads model8.js and model8.css with the tag 20261229-m8-1 · lang th · phone viewport · title สัญญาณ Model 8",
-  /<script src="\/model8\.js\?v=20261229-m8-1"><\/script>/.test(HTML) && /<link rel="stylesheet" href="\/model8\.css\?v=20261229-m8-1"/.test(HTML) &&
+t("the page loads model8.js at 20261229-m8-2 (ขาย · ครึ่งไม้) and model8.css at 20261229-m8-1 · lang th · phone viewport · title สัญญาณ Model 8",
+  /<script src="\/model8\.js\?v=20261229-m8-2"><\/script>/.test(HTML) && /<link rel="stylesheet" href="\/model8\.css\?v=20261229-m8-1"/.test(HTML) &&
   /<html lang="th">/.test(HTML) && /width=device-width/.test(HTML) && /<title>สัญญาณ Model 8<\/title>/.test(HTML) && /id="m8Root"/.test(HTML), HTML);
 t("no password, lock or menu: no api-auth.js · privacy.js · app-navigation.js · portfolio-core.js", !/api-auth\.js|privacy\.js|app-navigation\.js|portfolio-core\.js/.test(HTML), HTML);
 var VJ = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8"));
@@ -64,8 +64,8 @@ var steps = [];
 steps.push(function () {
   console.log("== the signals ==");
   var P = load(ok(DATA));
-  t("window.Model8 with html(data) and boot() · VERSION m8-1 · URL /api/ohlc?mode=8", !!P.M && typeof P.M.html === "function" && typeof P.M.boot === "function" &&
-    P.M.VERSION === "m8-1" && P.M.URL === "/api/ohlc?mode=8");
+  t("window.Model8 with html(data) and boot() · VERSION m8-2 · URL /api/ohlc?mode=8", !!P.M && typeof P.M.html === "function" && typeof P.M.boot === "function" &&
+    P.M.VERSION === "m8-2" && P.M.URL === "/api/ohlc?mode=8");
   var h = P.M.html(DATA), x = text(h);
   t("title สัญญาณ Model 8 · ราคาปิด 29 ธ.ค. · คำนวณเมื่อ 30 ธ.ค. 10:02 น. · no Model 7C", /สัญญาณ Model 8/.test(x) && /ราคาปิด 29 ธ\.ค\./.test(x) && /คำนวณเมื่อ 30 ธ\.ค\. 10:02 น\./.test(x) && !/Model 7C/.test(x), x.slice(0, 300));
   t("the header names what Model 8 reads: EMA 12/26 · SMA 225 · ROC 63", /EMA 12\/26 · SMA 225 · ROC 63/.test(x), x.slice(0, 400));
@@ -73,11 +73,11 @@ steps.push(function () {
   t("groups in order: ซื้อ (3: BUY · HALF · TOPUP) · ลด 50% (1) · ขาย (2: HALFSELL · SELL)", iBuy >= 0 && iBuy < iRed && iRed < iSell &&
     /ซื้อ \(3\)/.test(x) && /ลด 50% \(1\)/.test(x) && /ขาย \(2\)/.test(x), x);
   var half = cardOf(h, "AMZN");
-  t("HALF card says เข้าเงื่อนไข ซื้อครึ่งไม้ · chip ครึ่งไม้ · in the buy colours (m8-k-buy m8-k-half) · day 2 light",
-    /เข้าเงื่อนไข ซื้อครึ่งไม้/.test(text(half)) && /class="m8-chip">ครึ่งไม้</.test(half) && /class="m8-sig m8-k-buy m8-k-half"/.test(half) && /m8-l2 m8-on/.test(half), half);
+  t("HALF card says เข้าเงื่อนไข ซื้อครึ่งไม้ · chip ซื้อครึ่งไม้ · in the buy colours (m8-k-buy m8-k-half) · day 2 light",
+    /เข้าเงื่อนไข ซื้อครึ่งไม้/.test(text(half)) && /class="m8-chip">ซื้อครึ่งไม้</.test(half) && /class="m8-sig m8-k-buy m8-k-half"/.test(half) && /m8-l2 m8-on/.test(half), half);
   t("…and nothing more: no amount, no ฿, no weight on the half card", !/[0-9]+%(?! ·)|฿|น้ำหนัก|จำนวน/.test(text(half).replace(/ROC63 [−+][0-9.]+%/, "")), text(half));
   var hs = cardOf(h, "HOOD");
-  t("HALFSELL card: chip ขายครึ่งไม้ · ขายครึ่งไม้ · in the sell colours (m8-k-sell m8-k-halfsell)", /class="m8-chip">ขายครึ่งไม้</.test(hs) && /ขายครึ่งไม้/.test(text(hs)) &&
+  t("HALFSELL card: chip ขาย · ครึ่งไม้ · says ขายทั้งหมด · in the sell colours (m8-k-sell m8-k-halfsell)", /class="m8-chip">ขาย · ครึ่งไม้</.test(hs) && /ครึ่งไม้: EMA12 ลงมาใต้ EMA26 ก่อนครบ 3 ข้อ → ขายทั้งหมด/.test(text(hs)) &&
     /class="m8-sig m8-k-sell m8-k-halfsell"/.test(hs), hs);
   t("BUY / TOPUP / REDUCE / SELL read as on /model7c", /ครบ 3 เงื่อนไข → ซื้อ/.test(text(cardOf(h, "CRWD"))) && /เคยลดไว้ครึ่งหนึ่ง → ซื้อกลับให้เต็ม/.test(text(cardOf(h, "AVGO"))) &&
     /ระบบถืออยู่ → ขายครึ่งหนึ่ง/.test(text(cardOf(h, "LLY"))) && /ระบบถืออยู่ → ขายทั้งหมด/.test(text(cardOf(h, "AMD"))));
@@ -89,12 +89,12 @@ steps.push(function () {
     lc(".m8-k-reduce .m8-l1", "#ea580c") && lc(".m8-k-sell .m8-l1", "#dc2626") && lc(".m8-k-sell .m8-l3", "#fecaca"));
   t("the half chips are outlined (a ring on a tint), not filled: .m8-k-half .m8-chip / .m8-k-halfsell .m8-chip",
     /\.m8-k-half \.m8-chip\s*\{[^}]*inset 0 0 0 2px #34d399/.test(CSS) && /\.m8-k-halfsell \.m8-chip\s*\{[^}]*inset 0 0 0 2px #ff5c7a/.test(CSS));
-  t("the legend: ไฟบอกวันของสัญญาณ · ซื้อ / เติมกลับ / ครึ่งไม้ · ลด 50% · ขาย / ขายครึ่งไม้", /ไฟบอกวันของสัญญาณ/.test(x) && /m8-lg[\s\S]*ซื้อ \/ เติมกลับ \/ ครึ่งไม้/.test(h) &&
-    /m8-lo[\s\S]*ลด 50%/.test(h) && /m8-lr[\s\S]*ขาย \/ ขายครึ่งไม้/.test(h), x.slice(0, 500));
+  t("the legend: ไฟบอกวันของสัญญาณ · ซื้อ / เติมกลับ / ซื้อครึ่งไม้ · ลด 50% · ขาย / ขาย · ครึ่งไม้", /ไฟบอกวันของสัญญาณ/.test(x) && /m8-lg[\s\S]*ซื้อ \/ เติมกลับ \/ ซื้อครึ่งไม้/.test(h) &&
+    /m8-lo[\s\S]*ลด 50%/.test(h) && /m8-lr[\s\S]*ขาย \/ ขาย · ครึ่งไม้/.test(h), x.slice(0, 500));
   t("named: ดึงราคาไม่ได้: BADX · ราคาไม่อัปเดต: OLDX · ข้อมูลยังไม่ถึง 225 วัน: NEWX · the rest fold away (อีก 3 ตัว)",
     /ดึงราคาไม่ได้: BADX/.test(x) && /ราคาไม่อัปเดต: OLDX/.test(x) && /ข้อมูลยังไม่ถึง 225 วัน: NEWX/.test(x) && /<details[\s\S]*อีก 3 ตัวไม่มีสัญญาณใหม่/.test(h), x);
-  t("the rules in the footer: กติกา Model 8 · SMA 225 · ซื้อครึ่งไม้ when EMA 12 crosses up and QQQ ≥ SMA 150 · ขายครึ่งไม้ · ไม่ใช่คำแนะนำการลงทุน",
-    /กติกา Model 8/.test(x) && /225 วัน/.test(x) && /ซื้อครึ่งไม้/.test(x) && /QQQ/.test(x) && /150 วัน/.test(x) && /ขายครึ่งไม้/.test(x) && /ไม่ใช่คำแนะนำการลงทุน/.test(x), x.slice(x.indexOf("กติกา")));
+  t("the rules in the footer: กติกา Model 8 · SMA 225 · ซื้อครึ่งไม้ when EMA 12 crosses up and QQQ ≥ SMA 150 · ขาย · ครึ่งไม้ (above SMA 225; under it ขาย) · ไม่ใช่คำแนะนำการลงทุน",
+    /กติกา Model 8/.test(x) && /225 วัน/.test(x) && /ซื้อครึ่งไม้/.test(x) && /QQQ/.test(x) && /150 วัน/.test(x) && /ขาย · ครึ่งไม้ = EMA12 กลับลงมาอยู่ใต้ EMA26 ก่อนครบ 3 ข้อ ขณะราคายังเหนือ SMA225/.test(x) && !/ขายครึ่งไม้/.test(x) && /ไม่ใช่คำแนะนำการลงทุน/.test(x), x.slice(x.indexOf("กติกา")));
   t("no track button or box in the page (no ผลตอบแทน)", !/ผลตอบแทน|data-m8="trk"|m8-trk/.test(h));
   var nq = text(P.M.html(Object.assign({}, DATA, { qqqOk: false })));
   t("qqqOk false → ดึงราคา QQQ ไม่ได้ — ยังบอกสัญญาณครึ่งไม้ไม่ได้ · qqqOk true / missing (older answer) → no such note",

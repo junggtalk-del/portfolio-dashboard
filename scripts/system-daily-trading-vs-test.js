@@ -158,7 +158,7 @@ function step(fn) { steps.push(fn); }
 step(function () {
   console.log("== the module ==");
   var H = card();
-  t("public/system-daily-trading-vs.js loads → window.SystemDailyTradingVs sdtv-3 (2026-12-29: + Model 8 — QQQ into the book, HALF / HALFSELL)", !!H.V && H.V.VERSION === "sdtv-3");
+  t("public/system-daily-trading-vs.js loads → window.SystemDailyTradingVs sdtv-4 (2026-12-29: + Model 8 — QQQ into the book, HALF / HALFSELL · SELL · ครึ่งไม้)", !!H.V && H.V.VERSION === "sdtv-4");
   if (!H.V) return Promise.reject(new Error("module missing"));
   t("DOC_URL /api/portfolio?doc=sdtport · PENDING_KEY sdtPortPending_v1 · RATES_KEY sdtPortRates_v1",
     H.V.DOC_URL === "/api/portfolio?doc=sdtport" && H.V.PENDING_KEY === "sdtPortPending_v1" && H.V.RATES_KEY === "sdtPortRates_v1");
@@ -548,7 +548,7 @@ step(function () {
     var m = benchModel({ ticker: "QQQM", pct: 3.5, date: "2026-12-18" });
     m.run.orders = [{ side: "buy", ticker: "AAA", shares: 3, why: "HALF" }, { side: "sell", ticker: "BBB", shares: 2, why: "HALFSELL" }];
     var x = text(H.V.cardHtml(m));
-    t("WHY_TH: an order HALF reads (ซื้อครึ่งไม้) · HALFSELL reads (ขายครึ่งไม้)", /\(ซื้อครึ่งไม้\)/.test(x) && /\(ขายครึ่งไม้\)/.test(x), x.slice(0, 600));
+    t("WHY_TH: an order HALF reads (ซื้อครึ่งไม้) · HALFSELL reads (SELL · ครึ่งไม้)", /\(ซื้อครึ่งไม้\)/.test(x) && /\(SELL · ครึ่งไม้\)/.test(x), x.slice(0, 600));
   });
 });
 
