@@ -15,16 +15,14 @@
   // an older answer without it measured QQQ and is labelled so) · each big % carries its DD (deepest fall) in brackets.
   // 2026-12-24 (m7-5 · the user: "เอาผลตอบแทนย้อนหลังออกไปดีกว่า เอาแค่ ตั้งแต่ 22/12"): the back-tested windows are gone — the
   // box shows the record since 22 Dec only (the live window), no period buttons · spec 2026-12-24-model7c-since-live-only-design.md
-  // 2026-12-26 (m7-6 · spec 2026-12-26-model7c-dip-design.md): the Dip rule — ซื้อ Dip sits with ซื้อ · ขาย Dip with ขาย (the
-  // group's lights, a dashed chip) · a ขาย that leaves the dip held (the server's keep: true) says the main part goes and the
-  // dip stays — never ขายทั้งหมด · the rules explain both · a เติมกลับ of a stock held only as a dip (fromDip: true) says so —
-  // never เคยลดไว้ครึ่งหนึ่ง (final review M3)
+  // 2026-12-26 (m7-6): the rule that bought dips — removed 2026-12-28 (m7-8 · the user: "ตัด Dip ออกไปได้เลย ไม่เอาแล้ว"):
+  // the server sends no dip signal again · a kind the page does not know (an answer cached from before) is passed over
   // 2026-12-26 (m7-7 · the user: "หน้า model7c เอาส่วนของผลตอบแทนออกไปก่อนดีกว่า แต่ยังไม่ต้องลบ code นะ ซ่อนไว้ก่อน"): the track
   // record box is hidden — SHOW_TRACK false: no button, no box, a click on it ignored · its code stays as it was (true = back)
-  // Never money: no ฿, no weights, no grades, never the dip's size. ES5 only.
+  // Never money: no ฿, no weights, no grades. ES5 only.
   // ============================================================
 
-  var VERSION = "m7-7";
+  var VERSION = "m7-8";
   var SHOW_TRACK = false;   // m7-7: the track record hidden for now (the user) — the code below is kept
   var URL = "/api/ohlc?mode=7c";
   var STALE_MS = 30 * 60 * 1000;   // a tab left open: read again when it comes back after 30 minutes
@@ -33,9 +31,7 @@
     BUY: { group: "buy", chip: "ซื้อ", what: "ครบ 3 เงื่อนไข → ซื้อ" },
     TOPUP: { group: "buy", chip: "เติมกลับ", what: "เคยลดไว้ครึ่งหนึ่ง → ซื้อกลับให้เต็ม" },
     REDUCE: { group: "reduce", chip: "ลด 50%", what: "ระบบถืออยู่ → ขายครึ่งหนึ่ง" },
-    SELL: { group: "sell", chip: "ขาย", what: "ระบบถืออยู่ → ขายทั้งหมด" },
-    DIP: { group: "buy", chip: "ซื้อ Dip", what: "ลงจากราคาปิดสูงสุด 1 ปี 35% ขึ้นไป → ซื้อไม้ Dip", cls: " m7-k-dip" },
-    DIPSELL: { group: "sell", chip: "ขาย Dip", what: "ไม้ Dip เคยปิดเหนือ SMA 200 แล้วกลับลงมา → ขายไม้ Dip ทั้งหมด", cls: " m7-k-dipsell" }
+    SELL: { group: "sell", chip: "ขาย", what: "ระบบถืออยู่ → ขายทั้งหมด" }
   };
   var GROUPS = [{ key: "buy", title: "ซื้อ", sub: "เรียงตาม ROC63 มาก → น้อย (แรงส่งดีสุดก่อน)" },
     { key: "reduce", title: "ลด 50%", sub: "เรียงตาม ROC63 น้อย → มาก (อ่อนแรงสุดก่อน)" },
@@ -80,13 +76,9 @@
   function signalHtml(s) {
     var k = KIND[s.kind], px = usd(s.close);
     var roc = num(s.roc) ? '<span class="m7-roc ' + (s.roc >= 0 ? "m7-up" : "m7-down") + '">ROC63 ' + signed(s.roc) + "</span>" : "";
-    // a ขาย that leaves the dip held (keep: true — not armed yet) sells the main part only
-    // a เติมกลับ of a stock held only as a dip (fromDip: true) — nothing was halved before it
-    var what = s.kind === "SELL" && s.keep === true ? "ระบบถือส่วนหลัก → ขายส่วนนั้น · ไม้ Dip ถือต่อ" :
-      s.kind === "TOPUP" && s.fromDip === true ? "ระบบถือแต่ไม้ Dip → ซื้อส่วนหลักให้เต็ม" : k.what;
-    return '<article class="m7-sig m7-k-' + k.group + (s.kind === "TOPUP" ? " m7-k-topup" : k.cls || "") + '">' +
+    return '<article class="m7-sig m7-k-' + k.group + (s.kind === "TOPUP" ? " m7-k-topup" : "") + '">' +
       '<div class="m7-sig-top"><span class="m7-chip">' + k.chip + '</span><span class="m7-tk">' + esc(s.ticker) + "</span>" + lightsHtml(s.day) + "</div>" +
-      '<p class="m7-what">' + what + "</p>" +
+      '<p class="m7-what">' + k.what + "</p>" +
       '<p class="m7-meta">' + (px ? "ราคาปิด " + px + " · " : "") + "สัญญาณวันที่ " + thDate(s.date) + roc + "</p></article>";
   }
 
@@ -216,20 +208,16 @@
     // each kind's three shades beside its name, a pair never split across lines
     function shades(cls) { return '<span class="m7-lights ' + cls + '" aria-hidden="true"><i class="m7-l m7-l1"></i><i class="m7-l m7-l2"></i><i class="m7-l m7-l3"></i></span>'; }
     return '<span class="m7-legend-h">ไฟบอกวันของสัญญาณ: ดวงเข้ม = วันแรก → ดวงอ่อน = วันที่ 3</span>' +
-      '<span class="m7-key">' + shades("m7-lg") + "ซื้อ / เติมกลับ / ซื้อ Dip</span>" +
+      '<span class="m7-key">' + shades("m7-lg") + "ซื้อ / เติมกลับ</span>" +
       '<span class="m7-key">' + shades("m7-lo") + "ลด 50%</span>" +
-      '<span class="m7-key">' + shades("m7-lr") + "ขาย / ขาย Dip</span>";
+      '<span class="m7-key">' + shades("m7-lr") + "ขาย</span>";
   }
   function footHtml() {
     return '<footer class="m7-foot"><details><summary>กติกา Model 7C</summary>' +
       "<p><b>ซื้อ</b> = ราคาปิดเหนือเส้นเฉลี่ย 200 วัน (SMA200) · EMA12 อยู่เหนือ EMA26 · ราคาสูงกว่า 63 วันก่อน (ครบทั้ง 3 ข้อ)</p>" +
       "<p><b>ลด 50%</b> = EMA12 ลงมาอยู่ใต้ EMA26 ทั้งที่ราคายังเหนือเส้นเฉลี่ย 200 วัน — ขายครึ่งหนึ่ง ถ้ากลับมาครบ 3 ข้อ = เติมกลับ</p>" +
       "<p><b>ขาย</b> = ราคาปิดต่ำกว่าเส้นเฉลี่ย 200 วัน — ขายทั้งหมด</p>" +
-      "<p><b>ซื้อ Dip</b> = หุ้นเกรด A / B ในรายชื่อที่ระบบไม่ได้ถือเลย ราคาปิดลงจากราคาปิดสูงสุด 1 ปี 35% ขึ้นไป — ซื้อไม้เล็กหนึ่งไม้ · " +
-      "ขายไม้ Dip ไปแล้ว ต้องรอราคาปิดกลับขึ้นเหนือระดับ −35% ก่อน จึงซื้อไม้ใหม่ได้ · ระหว่างถือไม้ Dip ถ้าครบ 3 ข้อ = เติมกลับให้เต็ม</p>" +
-      "<p><b>ขาย Dip</b> = หลังวันซื้อ ไม้ Dip เคยปิดเหนือเส้นเฉลี่ย 200 วันแล้ว และกลับลงมาปิดที่เส้นหรือต่ำกว่า — ขายไม้ Dip ทั้งหมด · " +
-      "ถ้ายังไม่เคยปิดเหนือเส้น ไม้ Dip ถือต่อ (สัญญาณขายจะขายแค่ส่วนหลัก)</p>" +
-      "<p>หน้านี้ถือว่าเล่นตามระบบมาตลอด: ลด 50% ขาย หรือขาย Dip จะขึ้นเฉพาะหุ้นที่ระบบซื้อไว้แล้ว · สัญญาณอยู่ 3 วันทำการ · ใช้ราคาปิดที่ปิดจริงแล้วเท่านั้น</p>" +
+      "<p>หน้านี้ถือว่าเล่นตามระบบมาตลอด: ลด 50% หรือขาย จะขึ้นเฉพาะหุ้นที่ระบบซื้อไว้แล้ว · สัญญาณอยู่ 3 วันทำการ · ใช้ราคาปิดที่ปิดจริงแล้วเท่านั้น</p>" +
       '</details><p class="m7-disc">ข้อมูลจากระบบอัตโนมัติ ไม่ใช่คำแนะนำการลงทุน</p></footer>';
   }
   function errorHtml() {

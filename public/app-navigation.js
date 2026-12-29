@@ -599,16 +599,19 @@
   //    next visit, whose alerts come back here through "sdt-alerts-changed".
   const SDT_PATH = "/system-daily-trading";
   const SDT_ALERTS_KEY = "sdtAlerts_v1";
-  const SDT_ALERT_KINDS = ["SELL", "REDUCE", "BUY", "TOPUP", "DIP", "DIPSELL"];   // DIP · DIPSELL: the Dip rule (2026-12-26)
+  const SDT_ALERT_KINDS = ["SELL", "REDUCE", "BUY", "TOPUP", "HALF", "HALFSELL"];   // HALF / HALFSELL: Model 8 (2026-12-29)
   //  · 2026-12-18 · BTC + ETH: system-trading-crypto.js rides along — the background scan fetches the two coins too, and
   //    their alerts (cal "7d": calendar days, no grade) are counted here like a stock's.
+  //  · 2026-12-29 · Model 8: model8-rules.js rides along right after the indicators (the engine scans the stocks with it
+  //    and refuses to run without it).
   const SDT_SCRIPTS = [
     ["AITechnicalIndicators", "/technical-indicators.js?v=20260617-action-priority"],
-    ["SystemTrading", "/system-trading-engine.js?v=20261226-r15-sdt-8"],
-    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20261226-r15-sdt-8"],
+    ["Model8Rules", "/model8-rules.js?v=20261229-r15-sdt-8"],
+    ["SystemTrading", "/system-trading-engine.js?v=20261229-r15-sdt-8"],
+    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20261229-r15-sdt-8"],
     ["ForeignSleeve", "/foreign-sleeve.js?v=20261109-fs-4"],
-    ["SystemTradingPM", "/system-trading-pm.js?v=20261226-r15-sdt-8"],
-    ["SystemTradingStore", "/system-trading-store.js?v=20261226-r15-sdt-8"]
+    ["SystemTradingPM", "/system-trading-pm.js?v=20261229-r15-sdt-8"],
+    ["SystemTradingStore", "/system-trading-store.js?v=20261229-r15-sdt-8"]
   ];
   //  · 2026-12-18 · บันทึกว่าไม่ทำ: a signal the user chose not to act on (sdtSkips_v1 — the same stock · kind · run as
   //    the alert) is not counted. The alert itself is kept as found. The same run = the same first day, or a first day no
@@ -630,8 +633,9 @@
     const covers = (s, a) => a.cal !== "7d" && s.ticker === a.ticker && s.kind === a.kind &&
       (s.since === a.since || (ymd(s.date) && ymd(a.last) && ymd(a.since) && a.last >= s.date && a.since <= s.date));
     // an alert whose `last` is not a date is not an alert (2026-12-23 — the same rule as the store's isAlert)
+    // 2026-12-29 (Model 8 · final review I1): a stock alert without model "8" is 7C's — not counted (the store's shownAlert)
     return items.filter((a) => !!a && typeof a === "object" && SDT_ALERT_KINDS.indexOf(a.kind) >= 0 && typeof a.expiresAt === "number" && a.expiresAt > now &&
-      ymd(a.last) && !skips.some((s) => covers(s, a)));
+      ymd(a.last) && (a.cal === "7d" || a.model === "8") && !skips.some((s) => covers(s, a)));
   }
   let sdtBadgeTimer = null;
   function renderSdtBadge() {
@@ -742,7 +746,7 @@
     "/wave3": { category: "Opportunity Radar", title: "🌊 Wave 3 Setup", subtitle: "สินทรัพย์ที่ใกล้เข้าสู่ Major Wave 3 — Portfolio · AI Boom · ไทย · Crypto (Readiness / Quality / Confidence)" },
     "/smart-dca": { category: "Bitcoin", title: "🪙 Smart DCA", subtitle: "DCA บิทคอยน์ตามโซน MVRV — ซื้อมากตอนถูก ซื้อน้อยตอนแพง พร้อม backtest เทียบ DCA ปกติ" },
     "/nasdaq-trend": { category: "Mission Control", title: "📈 Nasdaq Trend", subtitle: "NDX กับเส้น 50 / 200 วัน และตัววัดความกลัว เป็นเส้นย้อนหลัง · กดกราฟความกลัวเพื่อเทียบกับ NDX · ข้อมูลอย่างเดียว ไม่มีคำแนะนำ" },
-    "/system-daily-trading": { category: "Portfolio", title: "🚦 System Daily Trading", subtitle: "Model 7C · สแกนสัญญาณรายวันจากราคาปิด (EOD) ของหุ้นที่ติดตาม — EMA 12/26 · SMA 200 · ROC · Scale Out 50% · จัดน้ำหนักตามเกรด A → B → C" },
+    "/system-daily-trading": { category: "Portfolio", title: "🚦 System Daily Trading", subtitle: "Model 8 · สแกนสัญญาณรายวันจากราคาปิด (EOD) ของหุ้นที่ติดตาม — EMA 12/26 · SMA 225 · ROC · ครึ่งไม้ · Scale Out 50% · จัดน้ำหนักตามเกรด A → B → C" },
     "/thai-dr-monitor": { category: "Thai Market", title: "🌏 Thai DR Monitor", subtitle: "DR ที่จดทะเบียนในไทยมีอะไรบ้าง — ยุบรวมตามสินทรัพย์อ้างอิง · แยกตลาด/ประเภท · ตัวไหนเพิ่งจดทะเบียน · ข้อมูลไหนยังต้องตรวจ" },
     "/thesis": { category: "Portfolio", title: "🧾 Investment Thesis", subtitle: "บริษัทนี้ยังเดินตาม thesis ระยะยาวอยู่ไหม — พื้นฐาน · AI execution · moat · ทำไมหุ้นตก · ควรสะสมจังหวะย่อไหม" },
     "/portfolio-manager": { category: "Portfolio", title: "💼 AI Portfolio Manager", subtitle: "Portfolio Decision Layer — เงินก้อนถัดไปควรไปที่ไหน · Tier · Dynamic Target · Entry Ladder · Cash Deployment · Risk Rules" }

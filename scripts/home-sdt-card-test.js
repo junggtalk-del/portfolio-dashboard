@@ -41,7 +41,8 @@ function find(el, id) { if (el.id === id) return el; for (var i = 0; i < el.chil
 
 var D = function (iso) { return Date.parse(iso); };
 var NOW = D("2026-12-16T10:00:00Z");   // a Wednesday: Tuesday's bar is final, Wednesday's is not
-function alert(o) { return Object.assign({ grade: "B", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOW + 3 * 864e5, unconfirmed: false }, o); }
+// 2026-12-29 (Model 8 · final review I1): a stock alert the readers show carries model "8"
+function alert(o) { return Object.assign({ model: "8", grade: "B", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOW + 3 * 864e5, unconfirmed: false }, o); }
 
 function load(o) {
   o = o || {};
@@ -85,7 +86,7 @@ var A = load({ alerts: { v: 1, items: [
   alert({ ticker: "MSFT", kind: "REDUCE", grade: "B", since: "2026-12-11", last: "2026-12-14", bars: 2, unconfirmed: true }),
   alert({ ticker: "AMZN", kind: "SELL", grade: "B", since: "2026-12-14", last: "2026-12-14", bars: 1 }),
   alert({ ticker: "OLD", kind: "SELL", expiresAt: NOW - 1 })
-], from: D("2026-12-16T00:12:00Z") } });
+], from: D("2026-12-16T00:12:00Z"), model: "8" } });
 t("home-sdt-card.js loads: window.HomeSdtCard", !!A.C && typeof A.C.html === "function" && typeof A.C.render === "function");
 if (!A.C) { console.log((pass + fail) + " checks · " + pass + " passed · " + fail + " failed"); process.exit(1); }
 // 2026-12-23 (review bug 4): an alert whose last is not a date threw in alertDayOf inside the first draw — the card stayed
@@ -93,7 +94,7 @@ if (!A.C) { console.log((pass + fail) + " checks · " + pass + " passed · " + f
 var J4 = (function () { try { return load({ alerts: { v: 1, items: [
   alert({ ticker: "BTC-USD", kind: "SELL", label: "BTC", since: "2026-12-14", last: "22/12/2026", bars: 1, cal: "7d" }),
   alert({ ticker: "AMZN", kind: "SELL", grade: "B", since: "2026-12-14", last: "2026-12-14", bars: 1 })
-], from: D("2026-12-16T00:12:00Z") } }); } catch (e) { return { threw: String(e && e.message || e) }; } })();
+], from: D("2026-12-16T00:12:00Z"), model: "8" } }); } catch (e) { return { threw: String(e && e.message || e) }; } })();
 t("a junk alert (last \"22/12/2026\") in storage → /home still draws: the good alert listed, the junk one not · its listeners added",
   !J4.threw && /AMZN/.test(J4.card()) && !/BTC/.test(J4.card()) && !!(J4.winL["sdt-alerts-changed"] || []).length, J4.threw || J4.card().slice(0, 300));
 var h = A.card();
@@ -140,7 +141,7 @@ var cSun = coinAt("2026-12-20T03:00:00Z");
 t("a coin's alert: its name (BTC, not BTC-USD) · คริปโต where a stock says its grade · red (a SELL)",
   />BTC</.test(cSun) && cSun.indexOf("BTC-USD") < 0 && /BTC<\/b>\s*<span class="hs-grade hs-coin">คริปโต</.test(cSun) && /class="hs-card gc-card gc-danger/.test(cSun) && cSun.indexOf("฿") < 0, cSun);
 t("…its days are calendar days: Friday's SELL is on day 2 on Sunday, day 3 on Monday", /วันที่ 2\/3/.test(cSun) && /วันที่ 3\/3/.test(coinAt("2026-12-21T03:00:00Z")), cSun);
-t("…the line under the heading says the coins count every day", /คริปโต 3 วันแรก \(นับทุกวัน\)/.test(cSun) && !/คริปโต 3 วันแรก/.test(buys), cSun);
+t("…the line under the heading says the coins count every day — and that they keep Model 7C (2026-12-29: the stocks are Model 8)", /คริปโต \(Model 7C\) 3 วันแรก \(นับทุกวัน\)/.test(cSun) && !/คริปโต/.test(buys.slice(buys.indexOf("hs-sub"), buys.indexOf("</p>", buys.indexOf("hs-sub")))), cSun);
 // final review I1: the coins scanned, the stocks never judged here (AI Portfolio Manager unreadable on /signals) — the card
 // lists the coin and says the stocks were never scanned; with no coin alert either, it is the never-scanned card
 var onlyCoin = A.C.html({ items: [FRI_SELL], from: 0, scanned: false, cryptoFrom: D("2026-12-19T00:10:00Z") }, D("2026-12-20T03:00:00Z"));
@@ -165,11 +166,17 @@ t("anything mounting itself first → the card moves back above it", A.mc.childr
 A.observe();
 t("…and stays put (one card, one other)", A.mc.children.length === 2);
 
+// ---- 2026-12-29 (Model 8 · final review I1): a list kept from 7C — its items have no model, the list no model mark ----
+A.store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [{ ticker: "AMZN", kind: "SELL", grade: "B", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOW + 3 * 864e5, unconfirmed: false }], from: NOW });
+A.fireWin("sdt-alerts-changed");
+t("Model 8: a list kept from 7C (a 7C SELL AMZN, no model mark) → not drawn as Model 8: no AMZN, never \"no new signal\" — asks for a scan",
+  A.card().indexOf(">AMZN<") < 0 && /ยังไม่เคยสแกนในเบราว์เซอร์นี้/.test(A.card()) && !/ไม่มีสัญญาณใหม่/.test(A.card()), A.card());
+
 // ---- redraws ----
-A.store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [alert({ ticker: "NVDA", kind: "BUY", grade: "C" })], from: NOW });
+A.store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [alert({ ticker: "NVDA", kind: "BUY", grade: "C" })], from: NOW, model: "8" });
 A.fireWin("sdt-alerts-changed");
 t("sdt-alerts-changed (a scan wrote new alerts) → redrawn", />NVDA</.test(A.card()) && A.card().indexOf(">AMZN<") < 0, A.card());
-A.store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [alert({ ticker: "TSLA", kind: "SELL" })], from: NOW });
+A.store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [alert({ ticker: "TSLA", kind: "SELL" })], from: NOW, model: "8" });
 A.fireWin("storage", { key: "unrelated" });
 t("a storage event for another key → not redrawn", />NVDA</.test(A.card()));
 A.fireWin("storage", { key: "sdtAlerts_v1" });
@@ -193,8 +200,8 @@ t("…and when it fires after the alert ran out, the card says there is no live 
 
 // ---- home.html loads it ----
 var home = read("home.html");
-var iT = home.indexOf("/technical-indicators.js?v="), iE = home.indexOf("/system-trading-engine.js?v="), iS = home.indexOf("/system-trading-store.js?v="), iC = home.indexOf("/home-sdt-card.js?v="), iN = home.indexOf("/app-navigation.js?v=");
-t("home.html loads the engine, the store and the card — after technical-indicators, before app-navigation", iT > 0 && iE > iT && iS > iE && iC > iS && iN > iC, { iT: iT, iE: iE, iS: iS, iC: iC, iN: iN });
+var iT = home.indexOf("/technical-indicators.js?v="), iM8 = home.indexOf("/model8-rules.js?v="), iE = home.indexOf("/system-trading-engine.js?v="), iS = home.indexOf("/system-trading-store.js?v="), iC = home.indexOf("/home-sdt-card.js?v="), iN = home.indexOf("/app-navigation.js?v=");
+t("home.html loads model8-rules (2026-12-29: the engine scans with it), the engine, the store and the card — after technical-indicators, before app-navigation", iT > 0 && iM8 > iT && iE > iM8 && iS > iE && iC > iS && iN > iC, { iT: iT, iM8: iM8, iE: iE, iS: iS, iC: iC, iN: iN });
 t("home.html links the card's stylesheet", /<link rel="stylesheet" href="\/home-sdt-card\.css\?v=[^"]+" \/>/.test(home));
 // Model 7C (2026-12-18): กล่อง "ต้องทำอะไรวันนี้" (กฎ 3 ข้อเดิม) ถูกยกเลิก — การ์ดนี้เป็นการแจ้งเตือนเดียวบน /home
 t("home.html no longer loads the old action box (home-action-*) nor the journal engine only it used",
@@ -218,29 +225,31 @@ var eyeRule = (/\.hs-eyebrow\s*\{([^}]*)\}/.exec(css) || [])[1] || "";
 t("stylesheet: .hs-eyebrow = the old card 1 eyebrow (margin 0 · 12px · 700 · letter-spacing .16em · uppercase · var(--mc-cyan))",
   /margin:\s*0[;\s]/.test(eyeRule) && /font-size:\s*12px/.test(eyeRule) && /font-weight:\s*700/.test(eyeRule) &&
   /letter-spacing:\s*0?\.16em/.test(eyeRule) && /text-transform:\s*uppercase/.test(eyeRule) && /color:\s*var\(--mc-cyan\)/.test(eyeRule), eyeRule);
-t("home.html links the card's stylesheet at 20261226-hs-3 (eyebrow rule · 2026-12-26: + the Dip kinds)", home.indexOf('/home-sdt-card.css?v=20261226-hs-3"') >= 0);
+t("home.html no longer links the card's stylesheet at 20261225-hs-2 (eyebrow rule · 2026-12-29: hs-3)", home.indexOf('/home-sdt-card.css?v=20261225-hs-2"') < 0);
 
-// ---- 2026-12-26: the Dip rule (ซื้อ Dip · ขาย Dip) — the same list, in the page's words and colours ----
-var DH = A.C.html({ items: [
-  alert({ ticker: "DDOG", kind: "DIP", grade: "B", since: "2026-12-16", last: "2026-12-16", bars: 1, expiresAt: NOW + 5 * 864e5 }),
-  alert({ ticker: "PLTR", kind: "BUY", grade: "A", since: "2026-12-16", last: "2026-12-16", bars: 1, expiresAt: NOW + 5 * 864e5 }),
-  alert({ ticker: "SHOP", kind: "TOPUP", grade: "A", since: "2026-12-15", last: "2026-12-15", bars: 1 }),
-  alert({ ticker: "META", kind: "DIPSELL", grade: "A", since: "2026-12-15", last: "2026-12-15", bars: 1 }),
-  alert({ ticker: "MSFT", kind: "REDUCE", grade: "B", since: "2026-12-11", last: "2026-12-14", bars: 2 })
-], from: D("2026-12-16T00:12:00Z"), scanned: true }, NOW);
-t("the Dip signals are listed: ซื้อ Dip (DDOG) · ขาย Dip (META) — each with its grade and its day N of 3",
-  /hs-k-dip"><span class="hs-badge">ซื้อ Dip</.test(rowOf(DH, "DDOG")) && /hs-k-dipsell"><span class="hs-badge">ขาย Dip</.test(rowOf(DH, "META")) &&
-    /DDOG<\/b>\s*<span class="hs-grade">B</.test(DH) && /วันที่ \d\/3/.test(rowOf(DH, "DDOG")) && /วันที่ \d\/3/.test(rowOf(DH, "META")), DH);
-t("…in order: ขาย Dip with the sells (after REDUCE 50%, before BUY) · ซื้อ Dip last (after เติมกลับ: the dip takes the cash last)",
-  pos(DH, ">MSFT<") < pos(DH, ">META<") && pos(DH, ">META<") < pos(DH, ">PLTR<") && pos(DH, ">PLTR<") < pos(DH, ">SHOP<") && pos(DH, ">SHOP<") < pos(DH, ">DDOG<"), DH);
-t("…5 สัญญาณ in the heading", /5 สัญญาณ/.test(DH));
-t("a ขาย Dip alone is a sell: the card is red (gc-danger) · a ซื้อ Dip alone is calm (gc-calm)",
-  /gc-danger/.test(A.C.html({ items: [alert({ ticker: "META", kind: "DIPSELL", grade: "A" })], from: NOW - 1000, scanned: true }, NOW)) &&
-    /gc-calm/.test(A.C.html({ items: [alert({ ticker: "DDOG", kind: "DIP", grade: "B" })], from: NOW - 1000, scanned: true }, NOW)));
-t("the line under the heading names the Dip signals too", /ซื้อ \/ ขาย \/ REDUCE 50% \/ เติมกลับ \/ ซื้อ-ขาย Dip/.test(DH), (/<p class="hs-sub">[^<]*/.exec(DH) || [""])[0]);
-t("stylesheet: ซื้อ Dip = BUY's green, ขาย Dip = SELL's red — each with a dashed edge (the page's Dip look)",
-  /\.hs-k-dip \.hs-badge\s*\{[^}]*#34d399[^}]*dashed/.test(css) && /\.hs-k-dipsell \.hs-badge\s*\{[^}]*#ff5c7a[^}]*dashed/.test(css) &&
-    /\.hs-k-dip\s*\{[^}]*--hs-k:\s*#34d399/.test(css) && /\.hs-k-dipsell\s*\{[^}]*--hs-k:\s*#ff5c7a/.test(css));
+// ---- 2026-12-29: Model 8 — the half lot on /home (ซื้อครึ่งไม้ · ขายครึ่งไม้) · the menu counts them · titles say Model 8
+console.log("== Model 8 ==");
+var H8 = A.C.html({ items: [
+  alert({ ticker: "AAA", kind: "HALF", model: "8" }), alert({ ticker: "BBB", kind: "BUY", model: "8" }), alert({ ticker: "CCC", kind: "TOPUP", model: "8" }),
+  alert({ ticker: "DDD", kind: "HALFSELL", model: "8" }), alert({ ticker: "EEE", kind: "REDUCE", model: "8" }), alert({ ticker: "FFF", kind: "SELL", model: "8" })
+], from: NOW - 1000, scanned: true }, NOW);
+t("HALF and HALFSELL label and order: SELL → ขายครึ่งไม้ → REDUCE 50% → BUY → ซื้อครึ่งไม้ → เติมกลับ · their own kind classes",
+  [">FFF<", ">DDD<", ">EEE<", ">BBB<", ">AAA<", ">CCC<"].every(function (k, i, a) { return pos(H8, k) > 0 && (i === 0 || pos(H8, k) > pos(H8, a[i - 1])); }) &&
+    /<li class="hs-item hs-k-halfsell"><span class="hs-badge">ขายครึ่งไม้</.test(H8) && /<li class="hs-item hs-k-half"><span class="hs-badge">ซื้อครึ่งไม้</.test(H8) && /6 สัญญาณ/.test(H8), H8);
+var HS1 = A.C.html({ items: [alert({ ticker: "DDD", kind: "HALFSELL", model: "8" })], from: NOW - 1000, scanned: true }, NOW);
+var HB1 = A.C.html({ items: [alert({ ticker: "AAA", kind: "HALF", model: "8" })], from: NOW - 1000, scanned: true }, NOW);
+t("…a ขายครึ่งไม้ alone is a sell (the red card) · a ซื้อครึ่งไม้ alone is a buy (the calm card)", /class="hs-card gc-card gc-danger/.test(HS1) && /class="hs-card gc-card gc-calm/.test(HB1), [HS1.slice(0, 120), HB1.slice(0, 120)]);
+t("home subtitle \"Model 8\": the card says Model 8 and names the half lot · no Model 7C on it", /<p class="hs-sub">Model 8 · /.test(H8) && /ครึ่งไม้/.test(H8.slice(H8.indexOf('class="hs-sub"'), H8.indexOf("</p>", H8.indexOf('class="hs-sub"')))) &&
+  H8.indexOf("7C") < 0 && quiet.indexOf("7C") < 0 && none.indexOf("7C") < 0, H8.slice(H8.indexOf('class="hs-sub"'), H8.indexOf('class="hs-sub"') + 200));
+t("stylesheet: ซื้อครึ่งไม้ = BUY's green, outlined · ขายครึ่งไม้ = SELL's red, outlined (a ring, not a filled badge)",
+  /\.hs-k-half\s*\{[^}]*--hs-k:\s*#34d399/.test(css) && /\.hs-k-halfsell\s*\{[^}]*--hs-k:\s*#ff5c7a/.test(css) &&
+    /\.hs-k-half \.hs-badge\s*\{[^}]*color:\s*#34d399[^}]*box-shadow:\s*inset 0 0 0 2px #34d399/.test(css) && /\.hs-k-halfsell \.hs-badge\s*\{[^}]*color:\s*#ff5c7a[^}]*box-shadow:\s*inset 0 0 0 2px #ff5c7a/.test(css));
+var kindsList = (/const SDT_ALERT_KINDS = \[([^\]]*)\]/.exec(nav) || [])[1] || "";
+t("nav: SDT_ALERT_KINDS includes HALF and HALFSELL (the menu badge counts the half lot's alerts)", /"HALF"/.test(kindsList) && /"HALFSELL"/.test(kindsList), kindsList);
+var pairs8 = list ? (list[1].match(/\["\w+", "[^"]+"\]/g) || []).map(function (s) { return JSON.parse(s)[0]; }) : [];
+t("nav: SDT_SCRIPTS loads model8-rules.js before the engine (the background scan runs Model 8)", pairs8.indexOf("Model8Rules") >= 0 && pairs8.indexOf("Model8Rules") < pairs8.indexOf("SystemTrading"), pairs8);
+t("nav: the System Daily Trading page's subtitle says Model 8", /"\/system-daily-trading": \{ category: "Portfolio", title: "[^"]+", subtitle: "Model 8 · /.test(nav), (/"\/system-daily-trading": \{[^}]*\}/.exec(nav) || [""])[0]);
+t("home.html loads the card at 20261229-hs-5 and its stylesheet at 20261229-hs-3 (the half lot)", home.indexOf('/home-sdt-card.js?v=20261229-hs-5"') >= 0 && home.indexOf('/home-sdt-card.css?v=20261229-hs-3"') >= 0);
 
 console.log((pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);

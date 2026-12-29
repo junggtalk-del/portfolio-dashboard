@@ -314,9 +314,9 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   t("…and not after a retry", loadedCount(n9.ev) === 1);
   // the menu runs System Daily Trading's scan after it: its scripts in order, then SystemTradingStore.onDataLoaded()
   var NAVSRC = read("app-navigation.js");
-  function sdtScripts(win) { return win.document.head.children.filter(function (c) { return c.tagName === "SCRIPT" && /\/(technical-indicators|system-trading-[a-z]+|foreign-sleeve)\.js\?/.test(c.src || ""); }).map(function (c) { return c.src; }); }
+  function sdtScripts(win) { return win.document.head.children.filter(function (c) { return c.tagName === "SCRIPT" && /\/(technical-indicators|model8-rules|system-trading-[a-z]+|foreign-sleeve)\.js\?/.test(c.src || ""); }).map(function (c) { return c.src; }); }
   var heads = sdtScripts(n9.win);
-  t("…and on that event the menu starts fetching System Daily Trading's scripts — the first of six (2026-12-18: + system-trading-crypto.js), in order (each waits for the one before)",
+  t("…and on that event the menu starts fetching System Daily Trading's scripts — the first of seven (2026-12-18: + system-trading-crypto.js · 2026-12-29: + model8-rules.js), in order (each waits for the one before)",
     heads.length === 1 && /^\/technical-indicators\.js\?v=/.test(heads[0]) && /\["SystemTradingStore", "\/system-trading-store\.js\?v=[\w-]+"\]/.test(NAVSRC), heads);
   // independent review, round six: the background scan dies with its page when the user clicks on before it finishes —
   // the mark is what is left of the request (System Daily Trading scans on opening when its kept scan is older)
@@ -324,7 +324,7 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   t("…and at once, before any of those scripts has loaded, it marks the scan as asked for (sdtScanDue_v1 { at: now })",
     !!due9 && typeof due9.at === "number" && Math.abs(due9.at - Date.now()) < 60000, due9);
   var n9b = bootNav(), ran = 0;
-  ["AITechnicalIndicators", "SystemTrading", "SystemTradingCrypto", "ForeignSleeve", "SystemTradingPM"].forEach(function (g) { n9b.win[g] = {}; });   // 2026-12-18: + the coins (system-trading-crypto.js)
+  ["AITechnicalIndicators", "Model8Rules", "SystemTrading", "SystemTradingCrypto", "ForeignSleeve", "SystemTradingPM"].forEach(function (g) { n9b.win[g] = {}; });   // 2026-12-18: + the coins (system-trading-crypto.js) · 2026-12-29: + Model 8 (model8-rules.js)
   n9b.win.SystemTradingStore = { onDataLoaded: function () { ran++; return Promise.resolve("scanned"); } };
   n9b.win.dispatchEvent(new CustomEventShim("portfolio-data-loaded"));
   n9b.win.dispatchEvent(new CustomEventShim("portfolio-data-loaded"));   // a second one while the first runs: joined
@@ -337,9 +337,9 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   console.log("== 10 · the menu counts System Daily Trading's alerts (round six) ==");
   var NOWMS = Date.now();
   function alertsJson(list) { return JSON.stringify({ v: 1, items: list }); }
-  var A1 = { ticker: "META", kind: "SELL", grade: "A", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 864e5, unconfirmed: false };
-  var A2 = { ticker: "SHOP", kind: "BUY", grade: "A", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 2 * 864e5, unconfirmed: false };
-  var GONE = { ticker: "NVDA", kind: "BUY", grade: "C", since: "2026-12-08", last: "2026-12-10", bars: 3, expiresAt: NOWMS - 1000, unconfirmed: false };
+  var A1 = { ticker: "META", kind: "SELL", model: "8", grade: "A", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 864e5, unconfirmed: false };
+  var A2 = { ticker: "SHOP", kind: "BUY", model: "8", grade: "A", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 2 * 864e5, unconfirmed: false };
+  var GONE = { ticker: "NVDA", kind: "BUY", model: "8", grade: "C", since: "2026-12-08", last: "2026-12-10", bars: 3, expiresAt: NOWMS - 1000, unconfirmed: false };
   var link = mkFakeEl("a"), badge = mkFakeEl("span");
   badge.parentNode = link; link.setAttribute("title", "System Daily Trading");
   var n10 = bootNav({ mcSdtBadge: badge }, function (ls) { ls.setItem("sdtAlerts_v1", alertsJson([A1, A2, GONE])); });
@@ -376,6 +376,13 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [{ id: "e_c", ticker: "BTC-USD", kind: "SELL", since: "2026-12-14", date: "2026-12-14", close: 1, at: "2026-12-15", why: "", pending: false }] }));
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
   t("a coin's alert (BTC SELL · cal 7d) is counted beside the stock's: 2 — a skip naming the coin does not set it aside", badge.textContent === "2" && link.getAttribute("title").indexOf("฿") < 0, badge.textContent);
+  // 2026-12-29 (Model 8 · final review I1): a stock alert without model "8" is 7C's (stored before the switch, or written
+  // by a tab opened before it) — not counted · a coin's alert stays 7C by design and is counted
+  var OLD7C = { ticker: "GOOG", kind: "SELL", grade: "B", since: "2026-12-14", last: "2026-12-14", bars: 3, expiresAt: NOWMS + 864e5, unconfirmed: false };
+  n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [] }));
+  n10.ls.setItem("sdtAlerts_v1", JSON.stringify({ v: 1, items: [A2, OLD7C, CB], from: 1, cryptoFrom: 2 }));
+  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
+  t("Model 8: a 7C stock alert (GOOG SELL, no model) is not counted — the Model 8 one and the coin's are: 2", badge.textContent === "2", badge.textContent);
   n10.ls.setItem("sdtAlerts_v1", alertsJson([A1, A2]));
   n10.ls.setItem("sdtSkips_v1", "{oops");
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
@@ -386,16 +393,6 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   n10.ls.setItem("sdtAlerts_v1", alertsJson([A2, Object.assign({}, CB, { last: "22/12/2026" }), Object.assign({}, A1, { last: "" })]));
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
   t("an alert whose last is not YYYY-MM-DD (\"22/12/2026\" · \"\") is not counted — only the good one: 1", badge.textContent === "1", badge.textContent);
-  // 2026-12-26 · the Dip rule: ซื้อ Dip / ขาย Dip alerts count like the others · a Dip set aside (บันทึกว่าไม่ทำ) is not counted
-  var D1 = { ticker: "DDOG", kind: "DIP", grade: "B", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 864e5, unconfirmed: false };
-  var D2 = { ticker: "META", kind: "DIPSELL", grade: "A", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 864e5, unconfirmed: false };
-  n10.ls.setItem("sdtAlerts_v1", alertsJson([A2, D1, D2]));
-  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
-  t("the Dip alerts (DDOG ซื้อ Dip · META ขาย Dip) are counted beside SHOP's BUY: 3", badge.textContent === "3", badge.textContent);
-  n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [{ id: "e_d", ticker: "DDOG", kind: "DIP", since: "2026-12-14", date: "2026-12-14", close: 1, at: "2026-12-15", why: "", pending: false }] }));
-  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed", { detail: { skips: true } }));
-  t("…DDOG's ซื้อ Dip set aside → 2 (a skip names its kind: META's ขาย Dip still counts)", badge.textContent === "2", badge.textContent);
-  n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [] }));
   n10.ls.setItem("sdtAlerts_v1", "{oops");
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
   t("broken storage text → no number, no throw", badge.hidden === true);

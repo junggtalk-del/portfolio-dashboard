@@ -54,7 +54,9 @@ var RISE8 = [101, 102, 103, 104, 105, 106, 107, 108];
 var BARS = {
   NVDA: mkBarsEnding("2026-10-23", rep(100, 252).concat(RISE8)),
   "BTC-USD": mkBarsEnding("2026-10-23", rep(60000, 252).concat([60100, 60200, 60300, 60400, 60500, 60600, 60700, 60800])),
-  "K-GTECHRMF": []
+  "K-GTECHRMF": [],
+  // Model 8 (2026-12-29): QQQ rising 300 days — above its SMA 150 on every cross, so a half lot passes the QQQ gate
+  QQQ: mkBarsEnding("2026-10-23", (function () { var a = []; for (var i = 0; i < 300; i++) a.push(400 + i * 0.5); return a; })())
 };
 
 // ---------- fixture: เอกสารบันทึก (2 entries + 2 trades ตามแผน Task 8/10/12) ----------
@@ -417,8 +419,9 @@ section("boot (Task 8)", function () {
   t("boots", bootOk);
   // dj-7 (2026-11-19): เอนจินของกล่อง Action (pure) โหลดก่อนหน้า — การ์ดสรุปผลใช้ summary() ตัวเดียวกับกล่องบนหน้าแรก
   // dj-11 (2026-12-18): Model 7C — เอนจิน + store ของ System Daily Trading โหลดก่อนเอนจินของ journal
-  t("scripts from HTML: technical-indicators → system-trading engine → store → journal engine → page (no home-action engine)",
-    HTML_SCRIPTS.join() === "technical-indicators.js,system-trading-engine.js,system-trading-store.js,decision-journal-engine.js,decision-journal-page.js", HTML_SCRIPTS);
+  // 2026-12-29: Model 8 — model8-rules.js before the system-trading engine (it scans with it; the journal judges with it)
+  t("scripts from HTML: technical-indicators → model8-rules → system-trading engine → store → journal engine → page (no home-action engine)",
+    HTML_SCRIPTS.join() === "technical-indicators.js,model8-rules.js,system-trading-engine.js,system-trading-store.js,decision-journal-engine.js,decision-journal-page.js", HTML_SCRIPTS);
   t("globals", !!win.DecisionJournal && !!win.DecisionJournalPage && !!win.AITechnicalIndicators);
   t("page API: render / load / _nowBangkok are functions, _state is an object",
     !!P && typeof P.render === "function" && typeof P.load === "function" &&
@@ -606,16 +609,16 @@ section("_nowBangkok (Task 8)", function () {
   return null;
 });
 
-section("method copy reads engine constants (Task 8 · Model 7C 2026-12-18)", function () {
+section("method copy reads engine constants (Task 8 · Model 7C 2026-12-18 · Model 8 2026-12-29)", function () {
   P.render();
   var D = win.DecisionJournal;
   var m = sec("djMethod");
-  t("method explains Model 7C: ENTRY · SELL · REDUCE 50% · HOLD from SMA200 · EMA12/EMA26 · ROC 63 วัน",
-    /Model 7C/.test(m) && /ENTRY/.test(m) && /SELL/.test(m) && /REDUCE 50%/.test(m) && /HOLD/.test(m) &&
-    /SMA200/.test(m) && /EMA12/.test(m) && /EMA26/.test(m) && /ROC 63 วัน/.test(m));
+  t("method explains Model 8: ENTRY · SELL · REDUCE 50% · HOLD from SMA225 · EMA12/EMA26 · ROC 63 วัน · ซื้อครึ่งไม้ / ขายครึ่งไม้",
+    /Model 8/.test(m) && /ENTRY/.test(m) && /SELL/.test(m) && /REDUCE 50%/.test(m) && /HOLD/.test(m) &&
+    /SMA225/.test(m) && /EMA12/.test(m) && /EMA26/.test(m) && /ROC 63 วัน/.test(m) && /ซื้อครึ่งไม้/.test(m) && /ขายครึ่งไม้/.test(m));
   t("method shows flat band ±FLAT_BAND_PCT% for both prediction and action result",
     m.indexOf("±" + D.FLAT_BAND_PCT + "%") >= 0 && D.FLAT_BAND_PCT === 2 && /คาดถูก/.test(m) && /ผลของ/.test(m));
-  t("method shows the minimum history MIN_SMA_BARS แท่ง", m.indexOf(D.MIN_SMA_BARS + " แท่ง") >= 0 && D.MIN_SMA_BARS === 200);
+  t("method shows the minimum history Model8Rules.SMA_N แท่ง", m.indexOf(win.Model8Rules.SMA_N + " แท่ง") >= 0 && win.Model8Rules.SMA_N === 225);
   t("method has none of the cancelled three-rule copy", !/กฎ 1|กฎ 2|กฎ 3|ย่อ ≥|ศึกษามาดี|แตะเส้น|ยืนยัน ≥/.test(m));
   t("method says System Daily Trading counts a day's bar at 00:00 UTC of the next day", /00:00 UTC/.test(m));
   t("method shows every horizon", D.HORIZONS.every(function (h) { return m.indexOf("+" + h) >= 0; }));
@@ -626,9 +629,11 @@ section("method copy reads engine constants (Task 8 · Model 7C 2026-12-18)", fu
   t("method has the disclaimer", /ไม่ใช่คำแนะนำการลงทุน/.test(m));
 
   // พิสูจน์ว่าไม่ได้พิมพ์ตัวเลขตาย: เปลี่ยนค่าคงที่ใน sandbox แล้วตัวเลขบนจอต้องเปลี่ยนตาม
-  var saved = { MIN_SMA_BARS: D.MIN_SMA_BARS, FLAT_BAND_PCT: D.FLAT_BAND_PCT,
+  // Model 8 (2026-12-29): the minimum history is Model8Rules.SMA_N (the journal engine's MIN_SMA_BARS stays 7C's 200)
+  var saved = { FLAT_BAND_PCT: D.FLAT_BAND_PCT,
     HORIZONS: D.HORIZONS, MAX_STALE_DAYS: D.MAX_STALE_DAYS, MIN_STAT_N: D.MIN_STAT_N, closedBarCutoff: D.closedBarCutoff };
-  D.MIN_SMA_BARS = 150; D.FLAT_BAND_PCT = 4.5; D.HORIZONS = [5, 60];
+  var savedSmaN = win.Model8Rules.SMA_N;
+  win.Model8Rules.SMA_N = 150; D.FLAT_BAND_PCT = 4.5; D.HORIZONS = [5, 60];
   D.MAX_STALE_DAYS = 11; D.MIN_STAT_N = 9;
   D.closedBarCutoff = function (market, now) {
     var h = Number(String(now).slice(11, 13)), ymd = String(now).slice(0, 10);
@@ -639,11 +644,12 @@ section("method copy reads engine constants (Task 8 · Model 7C 2026-12-18)", fu
   var m2 = sec("djMethod");
   t("mutated constants flow into the copy", m2.indexOf("150 แท่ง") >= 0 && m2.indexOf("±4.5%") >= 0 &&
     m2.indexOf("+5") >= 0 && m2.indexOf("+60") >= 0 && m2.indexOf("11 วัน") >= 0 && /16:00/.test(m2));
-  t("old numbers gone after mutation", m2.indexOf("200 แท่ง") < 0 && m2.indexOf("±2%") < 0 &&
+  t("old numbers gone after mutation", m2.indexOf("225 แท่ง") < 0 && m2.indexOf("±2%") < 0 &&
     m2.indexOf("+90") < 0 && !/17:00/.test(m2));
   Object.keys(saved).forEach(function (k) { D[k] = saved[k]; });
+  win.Model8Rules.SMA_N = savedSmaN;
   P.render();
-  t("constants restored", sec("djMethod").indexOf("±2%") >= 0 && sec("djMethod").indexOf("200 แท่ง") >= 0);
+  t("constants restored", sec("djMethod").indexOf("±2%") >= 0 && sec("djMethod").indexOf("225 แท่ง") >= 0);
 
   var code = stripComments(readPub("decision-journal-page.js"));
   t("page source has no typed copies of the band/dip numbers",
@@ -692,10 +698,11 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     var re = /<script src="([^"]+)"/g, m, out = [];
     while ((m = re.exec(body)) !== null) out.push(m[1]);
     return out.join("|") === ["/technical-indicators.js?v=20260617-action-priority",
-      "/system-trading-engine.js?v=20261226-r15-sdt-8", "/system-trading-store.js?v=20261226-r15-sdt-8",
-      "/decision-journal-engine.js?v=20261218-dj-11",
-      "/decision-journal-page.js?v=20261226-dj-14", "/big-cache.js?v=20261110-bc-2",
-      "/app-navigation.js?v=20261226-nav-54"].join("|");
+      "/model8-rules.js?v=20261229-r15-sdt-8",
+      "/system-trading-engine.js?v=20261229-r15-sdt-8", "/system-trading-store.js?v=20261229-r15-sdt-8",
+      "/decision-journal-engine.js?v=20261229-dj-12",
+      "/decision-journal-page.js?v=20261229-dj-14", "/big-cache.js?v=20261110-bc-2",
+      "/app-navigation.js?v=20261229-nav-54"].join("|");
   })(), dj.slice(dj.indexOf("<body")).match(/<script src="[^"]+"/g));
   t("lang th + viewport", /<html lang="th">/.test(dj) && /name="viewport"[^>]*width=device-width/.test(dj));
 
@@ -854,10 +861,11 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     // nav-52 (2026-12-24): Load Latest Data ตัวสำรองดึงบริษัทใน Thesis แทนหุ้นที่เคยเพิ่มใน Action Center (ไม่เรียก /api/ai-universe แล้ว)
     // nav-53 (2026-12-25): เมนูตัด Compare · Backtest Lab · Magic Formula · Data Snapshot · Settings + กล่อง AI Investment Assistant ·
     //   ลบหน้า Backtest Lab — html ที่โหลดเมนู / privacy.js เหลือ 15 ไฟล์
-    // nav-54 (2026-12-26): Model 7C ซื้อ Dip / ขาย Dip — ป้ายบนเมนูนับ alert DIP / DIPSELL · SDT_SCRIPTS แท็ก 20261226-r15-sdt-8
-    t("every HTML that references app-navigation.js uses 20261226-nav-54",
-      navRefs.length >= 15 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261226-nav-54"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261226-nav-54")/.test(readPub(f)); }),
-      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261226-nav-54"/.test(readPub(f)); }));
+    // nav-54 (2026-12-29): Model 8 — ป้ายบนเมนูนับ HALF / HALFSELL (ไม่มี DIP / DIPSELL แล้ว) · SDT_SCRIPTS โหลด model8-rules.js ·
+    //   แท็ก 20261229-r15-sdt-8 · คำอธิบายหน้า System Daily Trading = Model 8 · SMA 225
+    t("every HTML that references app-navigation.js uses 20261229-nav-54",
+      navRefs.length >= 15 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261229-nav-54"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261229-nav-54")/.test(readPub(f)); }),
+      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261229-nav-54"/.test(readPub(f)); }));
     t("every HTML that references privacy.js uses 20261025-pv-2",
       pvRefs.length >= 15 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
       pvRefs.filter(function (f) { return !/privacy\.js\?v=20261025-pv-2"/.test(readPub(f)); }));
@@ -952,21 +960,24 @@ section("form + preview + save (Task 9)", function () {
     var oh = fetchCalls.slice(callsBefore).filter(function (c) { return /^\/api\/ohlc\?/.test(c.url); });
     t("fetched /api/ohlc for NVDA with start ~2 years back", fetchCalls.some(function (c) { return /\/api\/ohlc\?symbol=NVDA&start=2024-10-2/.test(c.url); }));
     // 2026-10-24 − 730 วัน = 2024-10-24 (2025 และ 2026 ไม่ใช่ปีอธิกสุรทิน: 365 + 365)
-    t("ohlc start = record date − 730 days, cache-busted, exactly one call",
-      oh.length === 1 && /^\/api\/ohlc\?symbol=NVDA&start=2024-10-24&_ts=\d+$/.test(oh[0].url), oh);
+    // Model 8 (2026-12-29): the half lot reads QQQ too — fetched with the same start, after the stock
+    t("ohlc start = record date − 730 days, cache-busted, NVDA then QQQ (one call each)",
+      oh.length === 2 && /^\/api\/ohlc\?symbol=NVDA&start=2024-10-24&_ts=\d+$/.test(oh[0].url) &&
+        /^\/api\/ohlc\?symbol=QQQ&start=2024-10-24&_ts=\d+$/.test(oh[1].url), oh);
     var c = S.pricesBySymbol.NVDA;
     t("prices cached in _state by canonical symbol with Bangkok day",
       !!c && c.at === "2026-10-25" && c.bars.length === 260 && c.sourceType === "LIVE");
     var ls = null;
     try { ls = JSON.parse(store.decision_journal_ohlc_v1); } catch (e) { ls = null; }
     t("localStorage ohlc cache keyed by canonical with Bangkok day", !!ls && !!ls.NVDA && ls.NVDA.at === "2026-10-25");
-    t("panel shows as-of bar and the three Model 7C conditions",
-      /ใช้ราคาปิด 2026-10-23/.test(html()) && /เหนือ SMA200/.test(sec("djNew")) && /EMA12 เหนือ EMA26/.test(sec("djNew")) && /ROC 63 วัน/.test(sec("djNew")));
+    t("panel shows as-of bar and the Model 8 conditions (SMA225 · EMA · ROC · ครึ่งไม้)",
+      /ใช้ราคาปิด 2026-10-23/.test(html()) && /เหนือ SMA225/.test(sec("djNew")) && /EMA12 เหนือ EMA26/.test(sec("djNew")) && /ROC 63 วัน/.test(sec("djNew")) &&
+        />ครึ่งไม้</.test(sec("djNew")));
     t("panel lives in #djRulePanel inside djNew", /id="djRulePanel"/.test(sec("djNew")) && /ใช้ราคาปิด 2026-10-23/.test(sec("djNew")));
     t("panel shows the as-of close for an eyeball check", /108\.00/.test(sec("djNew")));
-    t("user case (sell while Model 7C says ENTRY) → แหกกฎ with why", /แหกกฎ/.test(html()) && /→ ENTRY · ยังเป็นขาขึ้น/.test(sec("djNew")));
+    t("user case (sell while Model 8 says ENTRY) → แหกกฎ with why", /แหกกฎ/.test(html()) && /→ ENTRY · ยังเป็นขาขึ้น/.test(sec("djNew")));
     t("แหกกฎ pill is red", /class="dj-pill is-bad">แหกกฎ</.test(sec("djNew")));
-    t("SMA200 and EMA conditions pass and are marked as opposing this sell · ROC stays grey",
+    t("SMA225 and EMA conditions pass and are marked as opposing this sell · ROC stays grey",
       countOf(/class="dj-pill is-bad">✓ ผ่าน</g) === 2 && countOf(/class="dj-pill is-muted">✓ ผ่าน</g) === 1);
     t("no partial-bar note when nothing was dropped", !/แท่งวันนี้ยังไม่ปิด/.test(html()));
     t("save enabled after preview", !/data-dj-save[^>]*disabled/.test(html()));
@@ -983,18 +994,18 @@ section("form + preview + save (Task 9)", function () {
     var e = body.entries[0];
     t("merged doc keeps fixture entries + new one", body.entries.length === 3 && body.trades.length === 2);
     t("new entry frozen fields", e.symbol === "NVDA" && e.date === "2026-10-24" && e.context.feelings.join() === "fear" &&
-      e.view.direction === "down" && e.view.horizonDays === 30 && e.action.kind === "sell" && e.rules.model === "m7c" && e.rules.version === "m7c-1" &&
+      e.view.direction === "down" && e.view.horizonDays === 30 && e.action.kind === "sell" && e.rules.model === "m8" && e.rules.version === "m8-1" &&
       e.rules.asOfDate === "2026-10-23" && e.verdict.compliance === "against" && e.review.reviewedAt === null, e);
     t("entry stamps, id and the rest of the §5.1 shape",
       /^e_[0-9a-z]{8}$/.test(e.id) && isIso(e.createdAt) && e.updatedAt === e.createdAt && e.deletedAt === null && e.label === "" &&
       e.context.event === "ข่าวร้าย ตลาดลง" && e.context.note === "" && e.action.plan === "" && !("conviction" in e.action) &&
       e.action.tradeIds.length === 0 && e.review.selfVerdict === null && e.review.lesson === "", e);
-    var direct = E.judge7C(BARS.NVDA, { date: "2026-10-24", nowBangkok: "2026-10-25T12:00", symbol: "NVDA", watchlist: m7cDefaultList() });
+    var direct = E.judge8(BARS.NVDA, { date: "2026-10-24", nowBangkok: "2026-10-25T12:00", symbol: "NVDA", watchlist: m7cDefaultList(), qqqBars: BARS.QQQ });
     delete direct.ok; delete direct.blocked;
     direct.staleSource = false;
-    t("rules = engine judge7C output minus ok/blocked", JSON.stringify(e.rules) === JSON.stringify(direct) &&
+    t("rules = engine judge8 output minus ok/blocked", JSON.stringify(e.rules) === JSON.stringify(direct) &&
       !("ok" in e.rules) && !("blocked" in e.rules) && e.rules.staleSource === false && e.rules.close === 108);
-    t("verdict = verdict7C(action, frozen rules)", JSON.stringify(e.verdict) === JSON.stringify(E.verdict7C("sell", e.rules)));
+    t("verdict = verdict8(action, frozen rules)", JSON.stringify(e.verdict) === JSON.stringify(E.verdict8("sell", e.rules)));
     t("doc-level updatedAt is the save stamp", body.updatedAt === e.createdAt && body.v === 1);
     t("new entry passes the server rules (itemProblems)", D.itemProblems(e).length === 0);
     t("sync note says saved on server", /บันทึกบนเซิร์ฟเวอร์แล้ว/.test(html()));
@@ -1329,30 +1340,34 @@ section("client-side server rules before PUT (Task 9)", function () {
   });
 });
 
-section("panel copy reads engine constants (Task 9 · Model 7C 2026-12-18)", function () {
+section("panel copy reads engine constants (Task 9 · Model 7C 2026-12-18 · Model 8 2026-12-29)", function () {
   var D = win.DecisionJournal;
-  // HOOD อยู่ในรายชื่อ · ราคา 150 แท่ง < MIN_SMA_BARS → คิด SMA200 ไม่ได้ · ข้อความ "ต้องมีอย่างน้อย N แท่ง" ต้องอ่านค่าคงที่
+  // HOOD อยู่ในรายชื่อ · ราคา 150 แท่ง < Model8Rules.SMA_N → คิด SMA225 ไม่ได้ · ข้อความ "ต้องมีอย่างน้อย N แท่ง" ต้องอ่านค่าคงที่
   BARS.HOOD = mkBarsEnding("2026-10-23", rep(50, 150));
   fillForm({ symbol: "HOOD", date: "2026-10-24", direction: "up", horizon: "30", action: "buy" });
   return P._previewRules().then(function () {
     var m = sec("djNew");
-    t("short history: condition row says ต้องมีอย่างน้อย MIN_SMA_BARS แท่ง · ตัดสินไม่ได้",
-      m.indexOf("ต้องมีอย่างน้อย " + D.MIN_SMA_BARS + " แท่ง") >= 0 && D.MIN_SMA_BARS === 200 && /class="dj-pill is-muted">ตัดสินไม่ได้</.test(m));
+    t("short history: condition row says ต้องมีอย่างน้อย Model8Rules.SMA_N แท่ง · ตัดสินไม่ได้",
+      m.indexOf("ต้องมีอย่างน้อย " + win.Model8Rules.SMA_N + " แท่ง") >= 0 && win.Model8Rules.SMA_N === 225 && /class="dj-pill is-muted">ตัดสินไม่ได้</.test(m));
     t("condition hints say what a failing condition means (SELL / REDUCE 50%)",
-      /ปิดไม่เกิน SMA200 = SELL ขายทั้งหมด/.test(m) && /REDUCE 50%/.test(m));
+      /ปิดไม่เกิน SMA225 = SELL ขายทั้งหมด/.test(m) && /REDUCE 50%/.test(m));
     t("horizon labels derived from HORIZONS", /1 สัปดาห์/.test(selectHtml("djHorizon")) && /3 เดือน/.test(selectHtml("djHorizon")));
-    var saved = { MIN_SMA_BARS: D.MIN_SMA_BARS, HORIZONS: D.HORIZONS };
-    D.MIN_SMA_BARS = 150; D.HORIZONS = [5, 60];
-    P.render();
-    var m2 = sec("djNew");
-    t("mutated constants flow into the form/panel copy", m2.indexOf("ต้องมีอย่างน้อย 150 แท่ง") >= 0 &&
-      /value="5"/.test(selectHtml("djHorizon")) && /value="60"/.test(selectHtml("djHorizon")));
-    t("old numbers gone after mutation", m2.indexOf("ต้องมีอย่างน้อย 200 แท่ง") < 0 && !/value="90"/.test(selectHtml("djHorizon")));
-    Object.keys(saved).forEach(function (k) { D[k] = saved[k]; });
-    P.render();
-    t("constants restored", sec("djNew").indexOf("ต้องมีอย่างน้อย 200 แท่ง") >= 0);
-    delete BARS.HOOD;
-    return null;
+    var saved = { HORIZONS: D.HORIZONS }, savedSmaN = win.Model8Rules.SMA_N;
+    win.Model8Rules.SMA_N = 150; D.HORIZONS = [5, 60];
+    // Model 8: rules.smaN is frozen when the preview is made (judge8 reads Model8Rules.SMA_N) → preview again
+    return P._previewRules().then(function () {
+      var m2 = sec("djNew");
+      t("mutated constants flow into the form/panel copy", m2.indexOf("ต้องมีอย่างน้อย 150 แท่ง") >= 0 &&
+        /value="5"/.test(selectHtml("djHorizon")) && /value="60"/.test(selectHtml("djHorizon")));
+      t("old numbers gone after mutation", m2.indexOf("ต้องมีอย่างน้อย 225 แท่ง") < 0 && !/value="90"/.test(selectHtml("djHorizon")));
+      Object.keys(saved).forEach(function (k) { D[k] = saved[k]; });
+      win.Model8Rules.SMA_N = savedSmaN;
+      return P._previewRules();
+    }, function (e) { D.HORIZONS = saved.HORIZONS; win.Model8Rules.SMA_N = savedSmaN; throw e; }).then(function () {
+      t("constants restored", sec("djNew").indexOf("ต้องมีอย่างน้อย 225 แท่ง") >= 0);
+      delete BARS.HOOD;
+      return null;
+    });
   });
 });
 
@@ -2635,9 +2650,9 @@ section("summary · stats · method · export/import — plan checks (Task 13)",
     // แผนเขียน /2%/ ตอนแถบแตะยังเป็น 2 — ผู้ใช้ยืนยัน 2026-10-26: แตะ ±3 · ทรงตัว ±2 → เช็กทั้งสองแถบ และเลขต้องตรงกับค่าคงที่ของเอนจิน
     var m = sec("djMethod");
     t("method shows constants, not hardcoded copies",
-      /2%/.test(m) && /200 แท่ง/.test(m) && /แตกพาร์/.test(m) &&
-      m.indexOf("±" + D.FLAT_BAND_PCT + "%") >= 0 && m.indexOf(D.MIN_SMA_BARS + " แท่ง") >= 0 &&
-      D.FLAT_BAND_PCT === 2 && D.MIN_SMA_BARS === 200);
+      /2%/.test(m) && /225 แท่ง/.test(m) && /แตกพาร์/.test(m) &&
+      m.indexOf("±" + D.FLAT_BAND_PCT + "%") >= 0 && m.indexOf(win.Model8Rules.SMA_N + " แท่ง") >= 0 &&
+      D.FLAT_BAND_PCT === 2 && win.Model8Rules.SMA_N === 225);
     var payload = P._exportPayload();
     t("export payload has doc with entries and trades", payload.v === 1 && payload.doc && payload.doc.entries.length >= 1 && E.isYmd(payload.exportedAt.slice(0, 10)));
     return P._importPayload({ v: 1, doc: { v: 1, entries: [{ id: "e_imp", date: "2026-10-01", symbol: "AMD", createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z", context: { feelings: [] }, view: { direction: "up", horizonDays: 7 }, action: { kind: "none" }, rules: {}, verdict: { compliance: "n/a" }, review: {} }], trades: [] } });
@@ -3490,9 +3505,9 @@ function pick(e) {
   return JSON.stringify({ id: e.id, createdAt: e.createdAt, deletedAt: e.deletedAt, date: e.date, symbol: e.symbol, label: e.label,
     context: e.context, view: e.view, action: e.action, review: e.review });
 }
-function backupSets() { return bigSets.filter(function (k) { return k === "dj_backup_before_m7c_v1"; }).length; }
+function backupSets() { return bigSets.filter(function (k) { return k === "dj_backup_before_m8_v1"; }).length; }
 
-section("re-judge older entries with Model 7C (2026-12-18)", function () {
+section("re-judge older entries (Model 7C 2026-12-18 · now with Model 8 2026-12-29)", function () {
   var S = P._state;
   var before = rejudgeJournal();
   JOURNAL = rejudgeJournal();
@@ -3502,22 +3517,22 @@ section("re-judge older entries with Model 7C (2026-12-18)", function () {
   delete store.sdtConfig_v2; delete store.sdtConfig_v1;
   var seenRunning = null;
   var realSet = win.BigCache.set;
-  win.BigCache.set = function (k, v) { if (k === "dj_backup_before_m7c_v1" && seenRunning === null) seenRunning = sec("djLog"); return realSet(k, v); };
+  win.BigCache.set = function (k, v) { if (k === "dj_backup_before_m8_v1" && seenRunning === null) seenRunning = sec("djLog"); return realSet(k, v); };
   var p0 = puts.length;
   return freshLogPage().then(function () {
     win.BigCache.set = realSet;
     t("exactly one re-judge PUT on load", puts.length === p0 + 1, puts.length - p0);
     var b = lastPut();
     var o1 = entryIn(b, "e_old1"), o2 = entryIn(b, "e_old2");
-    t("NVDA buy re-judged: rules + verdict are Model 7C (ENTRY → ตามกฎ)", !!o1 && o1.rules.model === "m7c" && o1.verdict.model === "m7c" &&
+    t("NVDA buy re-judged: rules + verdict are Model 8 (ENTRY → ตามกฎ)", !!o1 && o1.rules.model === "m8" && o1.verdict.model === "m8" &&
       o1.rules.state === "entry" && o1.verdict.compliance === "per-rule" && o1.rules.grade === "C", o1 && [o1.rules, o1.verdict]);
-    var direct = E.judge7C(BARS.NVDA, { date: "2026-10-23", nowBangkok: "2026-10-23T19:00", symbol: "NVDA", watchlist: m7cDefaultList() });
+    var direct = E.judge8(BARS.NVDA, { date: "2026-10-23", nowBangkok: "2026-10-23T19:00", symbol: "NVDA", watchlist: m7cDefaultList(), qqqBars: BARS.QQQ });
     delete direct.ok; delete direct.blocked;
     direct.staleSource = false;
     t("…judged as of the time it was written: createdAt 19:00 Bangkok → the 2026-10-23 US bar is not used (asOfDate 2026-10-22)",
       !!o1 && o1.rules.asOfDate === "2026-10-22" && JSON.stringify(o1.rules) === JSON.stringify(direct), o1 && o1.rules);
-    t("…verdict = verdict7C(stored action, new rules)", !!o1 && JSON.stringify(o1.verdict) === JSON.stringify(E.verdict7C("buy", o1.rules)));
-    t("PTT.BK sell re-judged as outside the list (not counted)", !!o2 && o2.rules.model === "m7c" && o2.rules.state === "outside" && o2.verdict.compliance === "outside", o2 && o2.rules);
+    t("…verdict = verdict8(stored action, new rules)", !!o1 && JSON.stringify(o1.verdict) === JSON.stringify(E.verdict8("buy", o1.rules)));
+    t("PTT.BK sell re-judged as outside the list (not counted)", !!o2 && o2.rules.model === "m8" && o2.rules.state === "outside" && o2.verdict.compliance === "outside", o2 && o2.rules);
     t("context · view · action (conviction kept) · review · label · date · createdAt untouched",
       !!o1 && !!o2 && pick(o1) === pick(before.entries[2]) && pick(o2) === pick(before.entries[3]) && o1.action.conviction === true);
     t("…updatedAt is the re-judge stamp (newer than before)", !!o1 && isIso(o1.updatedAt) && o1.updatedAt > before.entries[2].updatedAt);
@@ -3528,15 +3543,15 @@ section("re-judge older entries with Model 7C (2026-12-18)", function () {
       ohlcCalls("NVDA").map(function (c) { return c.url; }));
     t("PTT.BK (outside the list) history fetched too — the price reference its outcomes read (final review C1)", ohlcCalls("PTT.BK").some(function (c) { return /start=2024-10-20&/.test(c.url); }),
       ohlcCalls("PTT.BK").map(function (c) { return c.url; }));
-    var bk = bigStore.dj_backup_before_m7c_v1;
+    var bk = bigStore.dj_backup_before_m8_v1;
     t("backup of the old entries (whole, old rules) written to BigCache once before the PUT",
       backupSets() === 1 && !!bk && isIso(bk.at) && Array.isArray(bk.entries) && bk.entries.length === 2 &&
       bk.entries.every(function (x) { return x.rules && x.rules.version === "dj-rules-1"; }), bk);
-    t("progress line while running: กำลังตัดสินบันทึกเก่าใหม่ด้วย Model 7C (2 รายการ)",
-      !!seenRunning && /กำลังตัดสินบันทึกเก่าใหม่ด้วย Model 7C \(2 รายการ\)/.test(seenRunning), seenRunning && textOf(seenRunning).slice(0, 200));
+    t("progress line while running: กำลังตัดสินบันทึกเก่าใหม่ด้วย Model 8 (2 รายการ)",
+      !!seenRunning && /กำลังตัดสินบันทึกเก่าใหม่ด้วย Model 8 \(2 รายการ\)/.test(seenRunning), seenRunning && textOf(seenRunning).slice(0, 200));
     t("…then ตัดสินใหม่แล้ว 2 รายการ", /ตัดสินใหม่แล้ว 2 รายการ/.test(sec("djLog")) && S.rejudge.status === "done" && S.rejudge.n === 2, S.rejudge);
-    t("tile ตามกฎ counts only Model 7C verdicts: per-rule e_fix2 + e_old1 of against e_fix1 → 2 / 3 (outside not counted)", ruleTile() === "2 / 3", ruleTile());
-    t("the re-judged entry shows Model 7C chips, not รอตัดสินใหม่", /dj-rchip is-good">ENTRY</.test(cardOf("e_old1")) && !/รอตัดสินใหม่/.test(sec("djLog")));
+    t("tile ตามกฎ counts only judged verdicts (Model 8 + Model 7C): per-rule e_fix2 + e_old1 of against e_fix1 → 2 / 3 (outside not counted)", ruleTile() === "2 / 3", ruleTile());
+    t("the re-judged entry shows Model 8 chips, not รอตัดสินใหม่", /dj-rchip is-good">ENTRY</.test(cardOf("e_old1")) && !/รอตัดสินใหม่/.test(sec("djLog")));
     var n = puts.length;
     return freshLogPage().then(function () {
       t("next load: nothing left to re-judge → no PUT · backup not rewritten", puts.length === n && backupSets() === 1, puts.length - n);
@@ -3559,12 +3574,12 @@ section("re-judge older entries with Model 7C (2026-12-18)", function () {
   }).then(function () {
     var b = lastPut();
     var o3 = entryIn(b, "e_old3"), o4 = entryIn(b, "e_old4"), o5 = entryIn(b, "e_old5");
-    var d5 = E.judge7C(BARS.NVDA, { date: "2026-10-23", nowBangkok: "2026-10-23T05:30", symbol: "NVDA", watchlist: m7cDefaultList() });
+    var d5 = E.judge8(BARS.NVDA, { date: "2026-10-23", nowBangkok: "2026-10-23T05:30", symbol: "NVDA", watchlist: m7cDefaultList(), qqqBars: BARS.QQQ });
     t("createdAt is read in Bangkok time: 22:30Z = 05:30 next day Bangkok → the 2026-10-22 US bar is closed and used",
-      !!o5 && o5.rules.model === "m7c" && d5.asOfDate === "2026-10-22" && o5.rules.asOfDate === "2026-10-22" && o5.rules.state === d5.state, o5 && o5.rules);
-    var d3 = E.judge7C(BARS.NVDA, { date: "2026-10-22", nowBangkok: "2026-10-22T23:59", symbol: "NVDA", watchlist: m7cDefaultList() });
+      !!o5 && o5.rules.model === "m8" && d5.asOfDate === "2026-10-22" && o5.rules.asOfDate === "2026-10-22" && o5.rules.state === d5.state, o5 && o5.rules);
+    var d3 = E.judge8(BARS.NVDA, { date: "2026-10-22", nowBangkok: "2026-10-22T23:59", symbol: "NVDA", watchlist: m7cDefaultList(), qqqBars: BARS.QQQ });
     t("bad createdAt → judged as of 23:59 Bangkok of the entry date (US bar of that day not closed yet → 2026-10-21)",
-      !!o3 && o3.rules.model === "m7c" && o3.rules.asOfDate === d3.asOfDate && d3.asOfDate === "2026-10-21", o3 && o3.rules);
+      !!o3 && o3.rules.model === "m8" && o3.rules.asOfDate === d3.asOfDate && d3.asOfDate === "2026-10-21", o3 && o3.rules);
     t("GOOGL is in the list (as GOOG) · grade B", !!o4 && o4.rules.inList === true && o4.rules.grade === "B" && o4.rules.state === "entry", o4 && o4.rules);
     delete BARS.GOOGL;
   }).then(function () {
@@ -3582,7 +3597,7 @@ section("re-judge older entries with Model 7C (2026-12-18)", function () {
     return freshLogPage().then(function () {
       var o6 = entryIn(lastPut(), "e_old6");
       t("C1: BTC (outside the list) re-judged from its fetched prices: outside · as-of bar and close recorded",
-        puts.length === n + 1 && !!o6 && o6.rules.model === "m7c" && o6.rules.state === "outside" && ref.asOfDate !== null &&
+        puts.length === n + 1 && !!o6 && o6.rules.model === "m8" && o6.rules.state === "outside" && ref.asOfDate !== null &&
           o6.rules.asOfDate === ref.asOfDate && o6.rules.close === ref.close && ohlcCalls("BTC-USD").some(function (c) { return /start=2024-10-20&/.test(c.url); }),
         o6 && o6.rules);
       var afterOut = o6 ? E.outcomes(o6, bb, now) : null;
@@ -3618,14 +3633,14 @@ section("re-judge older entries with Model 7C (2026-12-18)", function () {
     var n = puts.length;
     return freshLogPage().then(function () {
       var o8 = entryIn(lastPut(), "e_lu8");
-      var want = E.judge7C(BARS.NVDA, { date: "2026-10-23", nowBangkok: "2026-10-23T19:00", symbol: "NVDA", watchlist: m7cDefaultList() });
+      var want = E.judge8(BARS.NVDA, { date: "2026-10-23", nowBangkok: "2026-10-23T19:00", symbol: "NVDA", watchlist: m7cDefaultList(), qqqBars: BARS.QQQ });
       t("I1: (fixture) the entry was saved unjudged for list-unknown", lu.state === "unjudged" && lu.reason === "list-unknown" && e8.verdict.compliance === "unknown", [lu.state, lu.reason, e8.verdict]);
       t("I1: list readable now → re-judged as of when it was written (ENTRY · ตามกฎ · asOfDate 2026-10-22)",
-        puts.length === n + 1 && !!o8 && o8.rules.model === "m7c" && o8.rules.state === want.state && o8.rules.state === "entry" && o8.rules.reason === null &&
+        puts.length === n + 1 && !!o8 && o8.rules.model === "m8" && o8.rules.state === want.state && o8.rules.state === "entry" && o8.rules.reason === null &&
           o8.rules.asOfDate === "2026-10-22" && o8.verdict.compliance === "per-rule", o8 && [o8.rules.state, o8.rules.reason, o8.verdict]);
       var m = puts.length;
       return freshLogPage().then(function () {
-        t("…next load: nothing left (a judged Model 7C entry is not judged again) → no PUT", puts.length === m, puts.length - m);
+        t("…next load: nothing left (a judged Model 8 entry is not judged again) → no PUT", puts.length === m, puts.length - m);
       });
     });
   }).then(function () {
@@ -3659,19 +3674,19 @@ section("re-judge older entries with Model 7C (2026-12-18)", function () {
         S.rejudge.status === "waiting" && S.rejudge.done === 1 && /ตัดสินใหม่แล้ว 1 รายการ · ที่เหลือจะลองอีกครั้งเมื่อเปิดหน้านี้ครั้งถัดไป/.test(sec("djLog")), S.rejudge);
       t("…the old verdict is not counted in tile ตามกฎ (1 / 2: e_fix2 of e_fix1 + e_fix2)", ruleTile() === "1 / 2", ruleTile());
       P._setFilter("compliance", "per-rule");
-      t("…and the ตามกฎ filter shows only Model 7C verdicts (e_fix2, not the old e_old1)", logIds().join() === "e_fix2", logIds());
+      t("…and the ตามกฎ filter shows only judged verdicts (e_fix2, not the old e_old1)", logIds().join() === "e_fix2", logIds());
       P._setFilter("compliance", "");
     }, function (e) { restoreFetch(); throw e; });
   }).then(function () {
-    // อ่านรายชื่อ Model 7C ไม่ได้ (?doc=sdt 500) และเครื่องนี้ไม่มีค่าตั้ง → ไม่ PUT · ทุกบันทึกเก่ามีชิปบอกเหตุ
+    // อ่านรายชื่อ Model 8 ไม่ได้ (?doc=sdt 500) และเครื่องนี้ไม่มีค่าตั้ง → ไม่ PUT · ทุกบันทึกเก่ามีชิปบอกเหตุ
     JOURNAL = rejudgeJournal();
     failSdt = 500;
     var n = puts.length;
     return freshLogPage().then(function () {
       failSdt = null;
       t("list unknown → no re-judge PUT", puts.length === n, puts.length - n);
-      t("…chips: ยังตัดสินใหม่ไม่ได้ — อ่านรายชื่อ Model 7C ไม่ได้ (both old entries)",
-        /อ่านรายชื่อ Model 7C ไม่ได้/.test(cardOf("e_old1")) && /อ่านรายชื่อ Model 7C ไม่ได้/.test(cardOf("e_old2")) &&
+      t("…chips: ยังตัดสินใหม่ไม่ได้ — อ่านรายชื่อ Model 8 ไม่ได้ (both old entries)",
+        /อ่านรายชื่อ Model 8 ไม่ได้/.test(cardOf("e_old1")) && /อ่านรายชื่อ Model 8 ไม่ได้/.test(cardOf("e_old2")) &&
         S.rejudge.failed.NVDA === "list" && S.rejudge.failed["PTT.BK"] === "list", S.rejudge);
       t("…no history fetch for re-judging while the list is unknown", !ohlcCalls("NVDA").some(function (c) { return /start=2024-10-23&/.test(c.url); }));
     }, function (e) { failSdt = null; throw e; });
@@ -3684,8 +3699,8 @@ section("re-judge older entries with Model 7C (2026-12-18)", function () {
     return freshLogPage().then(function () {
       SDT_COPY = null; delete store.sdtConfig_v2;
       t("two sets of settings → no re-judge PUT (nothing frozen against a list the user has not picked)", puts.length === n, puts.length - n);
-      t("…chip: ยังตัดสินใหม่ไม่ได้ — ค่าตั้ง Model 7C สองชุดไม่ตรงกัน (เลือกที่หน้า System Daily Trading)",
-        /ยังตัดสินใหม่ไม่ได้ — ค่าตั้ง Model 7C สองชุดไม่ตรงกัน \(เลือกที่หน้า System Daily Trading\)/.test(cardOf("e_old1")) && S.rejudge.failed.NVDA === "split", S.rejudge);
+      t("…chip: ยังตัดสินใหม่ไม่ได้ — ค่าตั้ง Model 8 สองชุดไม่ตรงกัน (เลือกที่หน้า System Daily Trading)",
+        /ยังตัดสินใหม่ไม่ได้ — ค่าตั้ง Model 8 สองชุดไม่ตรงกัน \(เลือกที่หน้า System Daily Trading\)/.test(cardOf("e_old1")) && S.rejudge.failed.NVDA === "split", S.rejudge);
     }, function (e) { SDT_COPY = null; delete store.sdtConfig_v2; throw e; });
   }).then(function () {
     // บันทึกถูกแก้บนเซิร์ฟเวอร์ระหว่างตัดสินกับ PUT (updatedAt สดต่างจากตอนตัดสิน) → ไม่ทับ
@@ -3700,7 +3715,7 @@ section("re-judge older entries with Model 7C (2026-12-18)", function () {
       var b = lastPut();
       var o1 = entryIn(b, "e_old1"), o2 = entryIn(b, "e_old2");
       t("an entry edited on the server meanwhile is not overwritten (the edit survives) · the other one is re-judged",
-        puts.length === n + 1 && !!o1 && o1.review.lesson === "แก้จากอีกเครื่อง" && o1.rules.version === "dj-rules-1" && !!o2 && o2.rules.model === "m7c",
+        puts.length === n + 1 && !!o1 && o1.review.lesson === "แก้จากอีกเครื่อง" && o1.rules.version === "dj-rules-1" && !!o2 && o2.rules.model === "m8",
         o1 && [o1.review, o1.rules.version]);
     });
   }).then(function () {
@@ -3727,7 +3742,7 @@ section("re-judge older entries with Model 7C (2026-12-18)", function () {
       restoreFetch();
       var o1 = entryIn(lastPut(), "e_old1"), o2 = entryIn(lastPut(), "e_old2");
       t("server-cached prices → re-judged rules.staleSource true · outside entry (live prices) → false",
-        !!o1 && o1.rules.model === "m7c" && o1.rules.staleSource === true && !!o2 && o2.rules.staleSource === false, [o1 && o1.rules.staleSource, o2 && o2.rules.staleSource]);
+        !!o1 && o1.rules.model === "m8" && o1.rules.staleSource === true && !!o2 && o2.rules.staleSource === false, [o1 && o1.rules.staleSource, o2 && o2.rules.staleSource]);
     }, function (e) { restoreFetch(); throw e; });
   }).then(function () {
     echoPut = false;
@@ -3803,28 +3818,6 @@ section("บันทึกว่าไม่ทำ from System Daily Trading (2
   }, function (e) { JOURNAL = freshJournal(); throw e; });
 });
 
-section("บันทึกว่าไม่ทำ on a Dip signal (2026-12-26)", function () {
-  // the Dip rule's two signals (ซื้อ Dip · ขาย Dip) are skipped from /system-daily-trading the same way — the pill names them
-  //   in that page's own words, not the ordinary verdict
-  function dipSkip(id, kind, symbol) {
-    return { id: id, createdAt: "2026-10-02T03:00:00.000Z", updatedAt: "2026-10-02T03:00:00.000Z", deletedAt: null, date: "2026-10-02", symbol: symbol, label: "",
-      context: { event: "สัญญาณ Model 7C — บันทึกว่าไม่ทำ", feelings: [], note: "" }, view: { direction: "unsure", horizonDays: 30 },
-      action: { kind: kind === "DIP" ? "none" : "hold", plan: "", tradeIds: [] },
-      rules: { model: "m7c", state: "sell", inList: true, grade: "A", aboveSma: false, emaUp: false, rocUp: false, roc63: -3, asOfDate: "2026-10-01", close: 108 },
-      verdict: { model: "m7c", compliance: "n/a", supports: [], opposes: [], rulesSay: "sell", why: "" }, review: { reviewedAt: null, selfVerdict: null, lesson: "" },
-      source: "sdt", signal: { kind: kind, since: "2026-09-30", date: "2026-10-01", close: 108 } };
-  }
-  JOURNAL = freshJournal();
-  JOURNAL.entries.push(dipSkip("e_sdtdip1", "DIP", "DDOG"), dipSkip("e_sdtdip2", "DIPSELL", "META"));
-  return freshLogPage().then(function () {
-    var a = cardOf("e_sdtdip1"), b = cardOf("e_sdtdip2");
-    t("a skip of ซื้อ Dip says so: ไม่ทำตามสัญญาณ ซื้อ Dip · with the System Trading chip", /class="dj-pill is-bad">ไม่ทำตามสัญญาณ ซื้อ Dip</.test(a) && /class="dj-sdt-chip"/.test(a), a.slice(0, 1200));
-    t("…and of ขาย Dip: ไม่ทำตามสัญญาณ ขาย Dip", /class="dj-pill is-bad">ไม่ทำตามสัญญาณ ขาย Dip</.test(b), b.slice(0, 1200));
-    JOURNAL = freshJournal();
-    return freshLogPage();
-  }, function (e) { JOURNAL = freshJournal(); throw e; });
-});
-
 // ============================================================
 // Model 7C แทนกฎ 3 ข้อ (2026-12-18 · สเปก docs/superpowers/specs/2026-12-18-model7c-only-design.md §3)
 //   ฟอร์ม "ดูว่ากฎบอกอะไร" ถาม Model 7C · ไม่มีช่อง ศึกษามาดี · รายชื่อ = ค่าตั้งของเครื่องนี้หรือสำเนาบนเซิร์ฟเวอร์ (ใหม่กว่าชนะ)
@@ -3837,18 +3830,18 @@ function sdtCopy(tickers, gradeOf, savedAt) {
   return { v: 1, config: { savedAt: savedAt, grades: [{ name: "A", cap: 15, min: 10, max: 15 }, { name: "B", cap: 8, min: 7, max: 10 }, { name: "C", cap: 5, min: 3, max: 6 }],
     gradeOf: gradeOf, tickers: tickers, holdings: [], weights: {}, source: "pm" } };
 }
-section("Model 7C form check (2026-12-18)", function () {
+section("Model 7C form check (2026-12-18) · now Model 8 (2026-12-29)", function () {
   var S = P._state;
   P.render();
   t("no ศึกษามาดี checkbox on the form", !/djConviction/.test(html()) && !/ศึกษามาดี/.test(html()));
-  t("step 5 says it asks Model 7C", /Model 7C/.test(sec("djNew")));
-  t("the short form of the rules is on the form", /ตามกฎ Model 7C: ซื้อเมื่อเหนือ SMA200 \+ EMA12 เหนือ EMA26 \+ ROC 63 วันเป็นบวก/.test(sec("djNew")));
+  t("step 5 says it asks Model 8 (no Model 7C on the new-entry form)", /Model 8/.test(sec("djNew")) && !/Model 7C/.test(sec("djNew")));
+  t("the short form of the rules is on the form", /ตามกฎ Model 8: ซื้อเมื่อเหนือ SMA225 \+ EMA12 เหนือ EMA26 \+ ROC 63 วันเป็นบวก · ซื้อครึ่งไม้เมื่อ EMA12 เพิ่งตัดขึ้น EMA26 \(3 วันแรก\) และ QQQ ไม่ต่ำกว่า SMA150/.test(sec("djNew")));
   fillForm({ symbol: "nvda", date: "2026-10-24", event: "m7c-buy", direction: "up", horizon: "30", action: "buy" });
   return P._previewRules().then(function () {
     var n = sec("djNew");
     t("the list was read from the server (GET ?doc=sdt) — none there, no own settings → the 19 defaults",
       sdtGets > 0 && S.m7c && S.m7c.status === "ok" && S.m7c.source === "default" && S.m7c.watchlist.length === 19, S.m7c && S.m7c.source);
-    t("preview shows the three Model 7C conditions", /เหนือ SMA200/.test(n) && /EMA12 เหนือ EMA26/.test(n) && /ROC 63 วัน/.test(n));
+    t("preview shows the Model 8 conditions (SMA225 · EMA · ROC · ครึ่งไม้)", /เหนือ SMA225/.test(n) && /EMA12 เหนือ EMA26/.test(n) && /ROC 63 วัน/.test(n) && />ครึ่งไม้</.test(n));
     t("preview shows state ENTRY and grade C (NVDA)", /ENTRY/.test(n) && /เกรด C/.test(n));
     t("buy on entry → ตามกฎ (green)", /class="dj-pill is-good">ตามกฎ</.test(n));
     t("no old rule names in the panel", !/กฎ 1|กฎ 2|กฎ 3|ย่อจากจุดสูงสุด|สนับสนุน ซื้อ/.test(n));
@@ -3857,13 +3850,13 @@ section("Model 7C form check (2026-12-18)", function () {
     var e = (lastPut() ? lastPut().entries : []).filter(function (x) { return x.context && x.context.event === "m7c-buy"; })[0];
     t("saved", ok === true && !!e);
     if (!e) return;
-    var direct = E.judge7C(BARS.NVDA, { date: "2026-10-24", nowBangkok: "2026-10-25T12:00", symbol: "NVDA", watchlist: m7cDefaultList() });
+    var direct = E.judge8(BARS.NVDA, { date: "2026-10-24", nowBangkok: "2026-10-25T12:00", symbol: "NVDA", watchlist: m7cDefaultList(), qqqBars: BARS.QQQ });
     delete direct.ok; delete direct.blocked;
     direct.staleSource = false;
-    t("rules = judge7C on the same bars, minus ok/blocked, plus staleSource", JSON.stringify(e.rules) === JSON.stringify(direct) &&
-      e.rules.model === "m7c" && e.rules.state === "entry" && e.rules.grade === "C", [e.rules, direct]);
-    t("verdict = verdict7C(buy, frozen rules) → per-rule · model m7c",
-      JSON.stringify(e.verdict) === JSON.stringify(E.verdict7C("buy", e.rules)) && e.verdict.compliance === "per-rule" && e.verdict.model === "m7c");
+    t("rules = judge8 on the same bars, minus ok/blocked, plus staleSource", JSON.stringify(e.rules) === JSON.stringify(direct) &&
+      e.rules.model === "m8" && e.rules.state === "entry" && e.rules.grade === "C", [e.rules, direct]);
+    t("verdict = verdict8(buy, frozen rules) → per-rule · model m8",
+      JSON.stringify(e.verdict) === JSON.stringify(E.verdict8("buy", e.rules)) && e.verdict.compliance === "per-rule" && e.verdict.model === "m8");
     t("the entry has no conviction key", !Object.prototype.hasOwnProperty.call(e.action, "conviction"), e.action);
     fillForm({ symbol: "nvda", date: "2026-10-24", event: "m7c-sell", direction: "down", horizon: "7", action: "sell" });
     return P._previewRules();
@@ -3874,7 +3867,7 @@ section("Model 7C form check (2026-12-18)", function () {
     return P._previewRules();
   }).then(function () {
     var n = sec("djNew");
-    t("a stock outside the list → ไม่อยู่ในรายชื่อ Model 7C · pill นอกรายชื่อ", /ไม่อยู่ในรายชื่อ Model 7C/.test(n) && /dj-pill is-muted">นอกรายชื่อ</.test(n));
+    t("a stock outside the list → ไม่อยู่ในรายชื่อ Model 8 · pill นอกรายชื่อ", /ไม่อยู่ในรายชื่อ Model 8/.test(n) && /dj-pill is-muted">นอกรายชื่อ</.test(n));
     return P._save();
   }).then(function () {
     var e = lastPut().entries.filter(function (x) { return x.context && x.context.event === "m7c-out"; })[0];
@@ -3887,7 +3880,7 @@ section("Model 7C form check (2026-12-18)", function () {
     fillForm({ symbol: "nvda", date: "2026-10-24", event: "m7c-unknown", direction: "up", horizon: "30", action: "buy" });
     return P._previewRules();
   }).then(function () {
-    t("panel warns the list could not be read", /class="dj-warn">อ่านรายชื่อ Model 7C ไม่ได้/.test(sec("djNew")));
+    t("panel warns the list could not be read", /class="dj-warn">อ่านรายชื่อ Model 8 ไม่ได้/.test(sec("djNew")));
     t("…the warning says it will be judged once the list can be read (final review I1: it is, on a later load)",
       /class="dj-warn">[^<]*จะตัดสินให้เมื่ออ่านรายชื่อได้/.test(sec("djNew")) && !/คำตัดสินจะเป็น “ตัดสินไม่ได้”/.test(sec("djNew")), sec("djNew").match(/class="dj-warn">[^<]*/g));
     return P._save();
@@ -3914,7 +3907,7 @@ section("Model 7C form check (2026-12-18)", function () {
   }).then(function () {
     var n = sec("djNew");
     t("…the form says which: this browser's settings differ from the copy · pick at System Daily Trading · it will be judged then",
-      /class="dj-warn">[^<]*ค่าตั้งของเครื่องนี้ไม่ตรงกับชุดบนเซิร์ฟเวอร์[^<]*เลือกชุดที่หน้า System Daily Trading/.test(n) && !/class="dj-warn">อ่านรายชื่อ Model 7C ไม่ได้/.test(n),
+      /class="dj-warn">[^<]*ค่าตั้งของเครื่องนี้ไม่ตรงกับชุดบนเซิร์ฟเวอร์[^<]*เลือกชุดที่หน้า System Daily Trading/.test(n) && !/class="dj-warn">อ่านรายชื่อ Model 8 ไม่ได้/.test(n),
       [(n.match(/class="dj-warn">[^<]*/g) || []), S.preview && S.preview.status, S.preview && S.preview.m7cSplit, S.m7c]);
     // the same list on both sides — other settings (holdings · source) may differ: the Journal reads only the list → ok
     SDT_COPY = sdtCopy(["AMD"], { AMD: "B" }, 1000);
@@ -3948,8 +3941,147 @@ section("Copy: the old three rules are gone from every page (Model 7C 2026-12-18
   });
   t("no กฎ 1/2/3 · ย่อ ≥20 · EMA12/26 · SMA200 · ศึกษามาดี · กฎ 3 ข้อ in public/*.html|js", hits.length === 0, hits);
   var sdt = readPub("system-daily-trading.html");
-  t("System Daily Trading loads the same journal engine tag as the journal (20261218-dj-11)",
-    /\/decision-journal-engine\.js\?v=20261218-dj-11"/.test(sdt) && /\/decision-journal-engine\.js\?v=20261218-dj-11"/.test(DJ_HTML));
+  // dj-12 (2026-12-29): Model 8 — judge8 / verdict8 in the journal engine
+  t("System Daily Trading loads the same journal engine tag as the journal (20261229-dj-12)",
+    /\/decision-journal-engine\.js\?v=20261229-dj-12"/.test(sdt) && /\/decision-journal-engine\.js\?v=20261229-dj-12"/.test(DJ_HTML));
+});
+
+// ============================================================
+// Model 8 (2026-12-29 · สเปก docs/superpowers/specs/2026-12-29-model8-design.md) — ผู้ใช้เปลี่ยนหุ้นเป็น Model 8:
+//   บันทึกใหม่ + การตัดสินใหม่ใช้ judge8 / verdict8 (ราคา QQQ ดึงคู่กัน — ครึ่งไม้ต้องดู QQQ เหนือ SMA150) ·
+//   บันทึก m7c ที่ตัดสินแล้วคงคำตัดสินเดิม (ตัดสินใหม่เฉพาะ list-unknown) · m8 ที่ list-unknown / qqq-unknown ตัดสินใหม่ ·
+//   การ์ดแสดงตาม model ของบันทึก: m7c = Model 7C + SMA200 · m8 = Model 8 + SMA225 + ครึ่งไม้
+// ============================================================
+function m8Of(bars, o) { var r = E.judge8(bars, o); delete r.ok; delete r.blocked; r.staleSource = false; return r; }
+function m8Entry(o) {
+  var e = mkEntry(o);
+  e.rules = { model: "m8", version: E.M8_VERSION, reason: o.reason || null, inList: true, grade: o.grade || null, asOfDate: o.asOfBar, close: o.close,
+    sma: o.close * 0.9, smaN: 225, ema12: o.close * 0.98, ema26: o.close * 0.96, roc63: 5, bars: 500, aboveSma: true, emaUp: true, rocUp: true,
+    half: o.half || null, state: o.state, partialBarDropped: false, staleSource: false };
+  if (o.state === "unjudged") { e.rules.reason = o.reason; }
+  e.verdict = E.verdict8(o.action, e.rules);
+  return e;
+}
+function m8Backups() { return bigSets.filter(function (k) { return k === "dj_backup_before_m8_v1"; }).length; }
+
+section("Model 8: new judgments · old verdicts kept (2026-12-29)", function () {
+  var S = P._state;
+  var D = win.DecisionJournal;
+  JOURNAL = freshJournal();
+  SDT_COPY = null; failSdt = null; echoPut = false;
+  delete store.sdtConfig_v2; delete store.sdtConfig_v1;
+  bigStore = {}; bigSets.length = 0;
+  var newId = null, q0 = 0, p1 = 0, p2 = 0, p3 = 0, beforeQ = null, eLu = null, eQu = null, eSh = null;
+  return freshLogPage().then(function () {
+    S.preview = null;   // an earlier section's preview would stand in for the hint
+    P.render();
+    var n0 = sec("djNew");
+    t("the form asks Model 8: step 5 and the short rules (SMA225 · ครึ่งไม้ · QQQ SMA150) — no Model 7C left on the form",
+      /Model 8/.test(n0) && /ตามกฎ Model 8: ซื้อเมื่อเหนือ SMA225 \+ EMA12 เหนือ EMA26 \+ ROC 63 วันเป็นบวก/.test(n0) && /ครึ่งไม้/.test(n0) && /QQQ/.test(n0) &&
+        /SMA150/.test(n0) && !/Model 7C/.test(n0), n0.indexOf("Model 7C") >= 0 ? n0.slice(Math.max(0, n0.indexOf("Model 7C") - 300), n0.indexOf("Model 7C") + 80) : textOf(n0).slice(0, 600));
+    fillForm({ symbol: "nvda", date: "2026-10-24", event: "m8-buy", direction: "up", horizon: "30", action: "buy" });
+    q0 = ohlcCalls("QQQ").length;
+    return P._previewRules();
+  }).then(function () {
+    var qc = ohlcCalls("QQQ").slice(q0);
+    t("preview fetches QQQ: one call, from the symbol's start (record date − 730 days)", qc.length === 1 && /start=2024-10-24&/.test(qc[0].url), qc);
+    var n = sec("djNew");
+    t("preview shows Model 8's rows: เหนือ SMA225 · EMA12 เหนือ EMA26 · ROC 63 วัน · ครึ่งไม้ — no SMA200",
+      /เหนือ SMA225/.test(n) && /EMA12 เหนือ EMA26/.test(n) && /ROC 63 วัน/.test(n) && /ครึ่งไม้/.test(n) && !/SMA200/.test(n), textOf(n).slice(0, 900));
+    t("…Model 8 บอกว่า: ENTRY (NVDA's cross met all three — a full buy, not a half lot)", /Model 8 บอกว่า:/.test(n) && /ENTRY — ซื้อเข้ากฎ/.test(n));
+    return P._save();
+  }).then(function (ok) {
+    var b = lastPut(), e = b ? b.entries.filter(function (x) { return x.context && x.context.event === "m8-buy"; })[0] : null;
+    newId = e ? e.id : null;
+    var want = m8Of(BARS.NVDA, { date: "2026-10-24", nowBangkok: "2026-10-25T12:00", symbol: "NVDA", watchlist: m7cDefaultList(), qqqBars: BARS.QQQ });
+    t("save freezes m8 rules: judge8 on the bars + QQQ's bars, minus ok/blocked, plus staleSource · model m8 · SMA 225 · ENTRY",
+      ok === true && !!e && JSON.stringify(e.rules) === JSON.stringify(want) && e.rules.model === "m8" && e.rules.smaN === 225 && e.rules.state === "entry", e && e.rules);
+    t("…verdict = verdict8(buy, frozen rules) → ตามกฎ · model m8", !!e && JSON.stringify(e.verdict) === JSON.stringify(E.verdict8("buy", e.rules)) &&
+      e.verdict.compliance === "per-rule" && e.verdict.model === "m8", e && e.verdict);
+    t("…the new entry passes the server rules (itemProblems)", !!e && D.itemProblems(e).length === 0, e && D.itemProblems(e));
+    var c = newId ? cardOf(newId) : "";
+    t("m7c entry shows Model 7C / SMA200, m8 entry shows Model 8 / SMA225: the new card says Model 8 บอกว่า · เหนือ SMA225",
+      /Model 8 บอกว่า/.test(c) && /เหนือ SMA225/.test(c) && !/SMA200/.test(c) && !/Model 7C/.test(c), textOf(c).slice(0, 500));
+    t("…the fixture's m7c entry keeps Model 7C บอกว่า · เหนือ SMA200", /Model 7C บอกว่า/.test(cardOf("e_fix1")) && /SMA200/.test(cardOf("e_fix1")) && !/SMA225/.test(cardOf("e_fix1")));
+
+    // half state tag text — entries Model 8 judged on a half signal
+    JOURNAL = freshJournal();
+    JOURNAL.entries.push(m8Entry({ id: "e_h1", createdAt: "2026-10-21T03:00:00.000Z", date: "2026-10-21", symbol: "NVDA", direction: "up", horizonDays: 30, action: "buy",
+      asOfBar: "2026-10-20", close: 105, grade: "C", state: "half", half: { state: "open", cross: "2026-10-14", day: 3 } }));
+    JOURNAL.entries.push(m8Entry({ id: "e_h2", createdAt: "2026-10-22T03:00:00.000Z", date: "2026-10-22", symbol: "NVDA", direction: "up", horizonDays: 30, action: "hold",
+      asOfBar: "2026-10-21", close: 106, grade: "C", state: "half-hold", half: { state: "open", cross: "2026-10-14", day: 6 } }));
+    JOURNAL.entries.push(m8Entry({ id: "e_h3", createdAt: "2026-10-23T03:00:00.000Z", date: "2026-10-23", symbol: "NVDA", direction: "down", horizonDays: 30, action: "sell",
+      asOfBar: "2026-10-22", close: 104, grade: "C", state: "halfsell", half: { state: "broken", cross: "2026-10-14", since: "2026-10-22", bars: 1 } }));
+    var sk = m8Entry({ id: "e_sk8", createdAt: "2026-10-23T04:00:00.000Z", date: "2026-10-23", symbol: "NVDA", direction: "unsure", horizonDays: 30, action: "none",
+      asOfBar: "2026-10-22", close: 107, grade: "C", state: "half", half: { state: "open", cross: "2026-10-20", day: 3 } });
+    sk.source = "sdt"; sk.signal = { kind: "HALF", since: "2026-10-20", date: "2026-10-22", close: 107 };
+    JOURNAL.entries.push(sk);
+    p1 = puts.length;
+    return freshLogPage();
+  }).then(function () {
+    t("half state tag text: half → ซื้อครึ่งไม้ · half-hold → ถือครึ่งไม้ · halfsell → ขายครึ่งไม้",
+      /class="dj-rchip [^"]*">ซื้อครึ่งไม้</.test(cardOf("e_h1")) && /class="dj-rchip [^"]*">ถือครึ่งไม้</.test(cardOf("e_h2")) && /class="dj-rchip [^"]*">ขายครึ่งไม้</.test(cardOf("e_h3")),
+      [textOf(cardOf("e_h1")).slice(0, 300), textOf(cardOf("e_h2")).slice(0, 300), textOf(cardOf("e_h3")).slice(0, 300)]);
+    t("…a buy on a half signal is ตามกฎ · a sell on halfsell is ตามกฎ (verdict8)", /class="dj-pill is-good">ตามกฎ</.test(cardOf("e_h1")) && /class="dj-pill is-good">ตามกฎ</.test(cardOf("e_h3")));
+    t("…the m8 cards say Model 8 บอกว่า with SMA225 chips", ["e_h1", "e_h2", "e_h3"].every(function (id) { return /Model 8 บอกว่า/.test(cardOf(id)) && /SMA225/.test(cardOf(id)) && !/SMA200/.test(cardOf(id)); }));
+    t("…a half lot skipped on System Daily Trading says ไม่ทำตามสัญญาณ ซื้อครึ่งไม้", /class="dj-pill is-bad">ไม่ทำตามสัญญาณ ซื้อครึ่งไม้</.test(cardOf("e_sk8")), textOf(cardOf("e_sk8")).slice(0, 300));
+    t("judged entries (m7c and m8) are not judged again → no PUT on load", puts.length === p1, puts.length - p1);
+
+    // re-judge: m7c list-unknown → judge8 · m8 qqq-unknown → judge8 · m7c short (frozen) → left alone
+    JOURNAL = freshJournal();
+    var lu = E.judge7C(BARS.NVDA, { date: "2026-10-23", nowBangkok: "2026-10-23T19:00", symbol: "NVDA" });
+    delete lu.ok; delete lu.blocked; lu.staleSource = false;
+    eLu = mkEntry({ id: "e_lu", createdAt: "2026-10-23T12:00:00.000Z", date: "2026-10-23", symbol: "NVDA", direction: "up", horizonDays: 30, action: "buy", asOfBar: "2026-10-22", close: 107 });
+    eLu.rules = lu; eLu.verdict = E.verdict7C("buy", lu);
+    var qu = m8Of(BARS.NVDA, { date: "2026-10-22", nowBangkok: "2026-10-22T23:59", symbol: "NVDA", watchlist: m7cDefaultList(), qqqBars: [] });
+    eQu = mkEntry({ id: "e_qu", createdAt: "2026-10-22T16:59:00.000Z", date: "2026-10-22", symbol: "NVDA", direction: "up", horizonDays: 30, action: "buy", asOfBar: "2026-10-21", close: 106 });
+    eQu.rules = qu; eQu.verdict = E.verdict8("buy", qu);
+    var sh = E.judge7C(BARS.NVDA.slice(-40), { date: "2026-10-23", nowBangkok: "2026-10-23T19:00", symbol: "NVDA", watchlist: m7cDefaultList() });
+    delete sh.ok; delete sh.blocked; sh.staleSource = false;
+    eSh = mkEntry({ id: "e_sh", createdAt: "2026-10-23T12:30:00.000Z", date: "2026-10-23", symbol: "NVDA", direction: "up", horizonDays: 30, action: "buy", asOfBar: "2026-10-22", close: 107 });
+    eSh.rules = sh; eSh.verdict = E.verdict7C("buy", sh);
+    t("re-judge fixtures: m7c list-unknown · m8 qqq-unknown (no QQQ bars) · m7c short", lu.model === "m7c" && lu.reason === "list-unknown" && qu.model === "m8" &&
+      qu.state === "unjudged" && qu.reason === "qqq-unknown" && sh.model === "m7c" && sh.reason === "short", [lu.reason, qu.state, qu.reason, sh.reason]);
+    JOURNAL.entries.push(eLu, eQu, eSh);
+    beforeQ = JSON.parse(JSON.stringify(JOURNAL));
+    echoPut = true;
+    p2 = puts.length;
+    return freshLogPage();
+  }).then(function () {
+    t("one re-judge PUT on load", puts.length === p2 + 1, puts.length - p2);
+    var b = lastPut(), oLu = entryIn(b, "e_lu"), oQu = entryIn(b, "e_qu"), oSh = entryIn(b, "e_sh");
+    var wLu = m8Of(BARS.NVDA, { date: "2026-10-23", nowBangkok: "2026-10-23T19:00", symbol: "NVDA", watchlist: m7cDefaultList(), qqqBars: BARS.QQQ });
+    var wQu = m8Of(BARS.NVDA, { date: "2026-10-22", nowBangkok: "2026-10-22T23:59", symbol: "NVDA", watchlist: m7cDefaultList(), qqqBars: BARS.QQQ });
+    t("a list-unknown m7c entry is rejudged with judge8 (as of when it was written) → m8 ENTRY · verdict8",
+      !!oLu && JSON.stringify(oLu.rules) === JSON.stringify(wLu) && oLu.rules.model === "m8" && oLu.rules.state === "entry" &&
+        JSON.stringify(oLu.verdict) === JSON.stringify(E.verdict8("buy", oLu.rules)), oLu && [oLu.rules.model, oLu.rules.state, oLu.rules.reason]);
+    t("a qqq-unknown m8 entry is rejudged with QQQ's bars → m8 ENTRY", !!oQu && JSON.stringify(oQu.rules) === JSON.stringify(wQu) && oQu.rules.state === "entry" &&
+      JSON.stringify(oQu.verdict) === JSON.stringify(E.verdict8("buy", oQu.rules)), oQu && [oQu.rules.state, oQu.rules.reason]);
+    t("a frozen m7c entry is never rejudged: the short one and the fixture entries come back byte-identical",
+      JSON.stringify(oSh) === JSON.stringify(entryIn(beforeQ, "e_sh")) && JSON.stringify(entryIn(b, "e_fix1")) === JSON.stringify(entryIn(beforeQ, "e_fix1")) &&
+        JSON.stringify(entryIn(b, "e_fix2")) === JSON.stringify(entryIn(beforeQ, "e_fix2")));
+    t("QQQ fetched once for the re-judge, from the earliest date − 730 days (2024-10-22)", ohlcCalls("QQQ").length === 1 && /start=2024-10-22&/.test(ohlcCalls("QQQ")[0].url),
+      ohlcCalls("QQQ").map(function (c) { return c.url; }));
+    var bk = bigStore.dj_backup_before_m8_v1;
+    t("backup before the re-judge: dj_backup_before_m8_v1 (the two entries as they were) — not the 7C key",
+      m8Backups() === 1 && !!bk && Array.isArray(bk.entries) && bk.entries.length === 2 && !bigStore.dj_backup_before_m7c_v1, bk && bk.entries && bk.entries.map(function (x) { return x.id; }));
+
+    // QQQ cannot be fetched: the entry whose judgment needs QQQ keeps its rules (no PUT churn) and its chip says why
+    JOURNAL = freshJournal();
+    JOURNAL.entries.push(JSON.parse(JSON.stringify(eLu)));
+    routeOhlc({ QQQ: function () { return failResp(500); } });
+    p3 = puts.length;
+    return freshLogPage().then(function (r) { restoreFetch(); return r; }, function (err) { restoreFetch(); throw err; });
+  }).then(function () {
+    t("QQQ unreadable: the entry whose Model 8 judgment needs QQQ is not written (no PUT) — its chip: ยังตัดสินใหม่ไม่ได้ — ดึงราคา QQQ ไม่ได้",
+      puts.length === p3 && /ยังตัดสินใหม่ไม่ได้ — ดึงราคา QQQ ไม่ได้/.test(cardOf("e_lu")), [puts.length - p3, textOf(cardOf("e_lu")).slice(0, 300)]);
+    echoPut = false;
+    P.render();
+    var m = sec("djMethod");
+    t("the method describes Model 8 (SMA225 · ครึ่งไม้ · QQQ SMA150) with one line: บันทึกก่อนวันเปลี่ยนตัดสินด้วย Model 7C และคงคำตัดสินเดิมไว้",
+      /<h3>Model 8/.test(m) && /SMA225/.test(m) && /ครึ่งไม้/.test(m) && /SMA150/.test(m) && /บันทึกก่อนวันเปลี่ยนตัดสินด้วย Model 7C และคงคำตัดสินเดิมไว้/.test(m) &&
+        (m.match(/Model 7C/g) || []).length === 1, textOf(m).slice(0, 900));
+  });
 });
 
 // ==== งานถัดไปต่อ section ใหม่เหนือบรรทัดนี้ ====

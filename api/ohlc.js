@@ -5,6 +5,8 @@
 const { getHistoricalBars } = require("../lib/backtest/marketDataProvider");
 // ?mode=7c — the public Model 7C signals page (/model7c): worked out in lib/public-7c-signals.js, no password
 const sevenC = require("../lib/public-7c-signals").handle;
+// ?mode=8 — the public Model 8 signals page (/model8, 2026-12-29): lib/public-8-signals.js, no password
+const eight = require("../lib/public-8-signals").handle;
 
 const CACHE_NORMAL = "s-maxage=300, stale-while-revalidate=600";
 // a 24-hour market's finished day the provider could not price yet (rebuild.missing): kept 60 s and never served stale,
@@ -21,6 +23,7 @@ function send(res, status, payload, cache) {
 module.exports = async function handler(req, res) {
   const mode = String((req.query && req.query.mode) || new URL(req.url, "http://local").searchParams.get("mode") || "");
   if (mode === "7c") return sevenC(req, res);
+  if (mode === "8") return eight(req, res);
   const symbol = String(
     (req.query && req.query.symbol) || new URL(req.url, "http://local").searchParams.get("symbol") || ""
   ).trim();
@@ -64,3 +67,4 @@ module.exports = async function handler(req, res) {
   }
 };
 module.exports.sevenC = sevenC;
+module.exports.eight = eight;

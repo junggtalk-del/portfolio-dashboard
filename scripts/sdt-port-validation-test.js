@@ -73,6 +73,28 @@ bad("a string thb in a trade", function (d) { var tr = d.run.book.filter(functio
 bad("a trade side that is not buy / sell", function (d) { var tr = d.run.book.filter(function (x) { return x.system.trades.length; })[0].system.trades[0]; tr.side = "hold"; });
 bad("a book date that is not YYYY-MM-DD", function (d) { d.run.book[0].date = "2026-12-16T00:00"; });
 bad("d0 missing", function (d) { delete d.run.d0; });
+// ---- Model 8 (2026-12-29): each book day says which model wrote it — "7c" | "8" · books written before have no key
+t("the book days the module writes carry model \"7c\" (before M8_FROM)", GOOD.run.book.every(function (d) { return d.model === "7c"; }), GOOD.run.book.map(function (d) { return d.model; }));
+t("a day with model \"8\" is valid", (function () { var d = clone(GOOD); d.run.book[0].model = "8"; return V.isValidSdtPortDoc(d) === true; })());
+t("a day without model (a book written before 2026-12-29) is valid", (function () { var d = clone(GOOD); d.run.book.forEach(function (x) { delete x.model; }); return V.isValidSdtPortDoc(d) === true; })());
+bad("a day with model \"9\"", function (d) { d.run.book[0].model = "9"; });
+bad("a day with model 8 (a number)", function (d) { d.run.book[0].model = 8; });
+bad("a day with model null", function (d) { d.run.book[0].model = null; });
+// final review M2 (re-graded: a tab opened before the deploy would write 7C days into Model 8's book for good) — a day
+// dated on or after M8_FROM is Model 8's: without model "8" it is refused (400), so the old tab's PUT never lands
+function withDayOn(date, model) {
+  var d = clone(GOOD), last = d.run.book[d.run.book.length - 1], row = clone(last);
+  row.date = date;
+  if (model === undefined) delete row.model; else row.model = model;
+  d.run.book.push(row);
+  return d;
+}
+var DAY_BEFORE_M8 = new Date(Date.parse(P.M8_FROM + "T00:00:00Z") - 864e5).toISOString().slice(0, 10);
+t("M8_FROM: the validator reads the module's own (SystemTradingPort.M8_FROM)", V.M8_FROM === P.M8_FROM, [V.M8_FROM, P.M8_FROM]);
+t("a day on M8_FROM with model \"8\" is valid", GOOD.run.book[GOOD.run.book.length - 1].date < DAY_BEFORE_M8 && V.isValidSdtPortDoc(withDayOn(P.M8_FROM, "8")) === true);
+t("a day on M8_FROM without model (a tab opened before the switch) is refused", V.isValidSdtPortDoc(withDayOn(P.M8_FROM, undefined)) === false);
+t("a day after M8_FROM with model \"7c\" is refused", V.isValidSdtPortDoc(withDayOn(new Date(Date.parse(P.M8_FROM + "T00:00:00Z") + 864e5).toISOString().slice(0, 10), "7c")) === false);
+t("…the day before M8_FROM without model or with \"7c\" stays valid", V.isValidSdtPortDoc(withDayOn(DAY_BEFORE_M8, undefined)) === true && V.isValidSdtPortDoc(withDayOn(DAY_BEFORE_M8, "7c")) === true);
 bad("an unknown key in a book day", function (d) { d.run.book[0].weights = {}; });
 bad("a key named capitalThb anywhere (no baht settings travel)", function (d) { d.run.settings[0].capitalThb = 1; });
 bad("a flow with a non-number thb", function (d) { d.run.flows[0].thb = "5000"; });
@@ -91,17 +113,12 @@ console.log("== B. module ↔ validator ==");
 var negCash = clone(GOOD); negCash.run.book[1].system.cashThb = -12.5; negCash.run.book[1].real = { holdings: {}, cashThb: -3, flat: {} };
 t("a negative cash (a withdrawal beyond everything) is still a valid book — the book must always be writable", V.isValidSdtPortDoc(negCash) === true);
 var carried = clone(GOOD); carried.run.book[4].system.orders.push({ ticker: "AAA", side: "buy", shares: 1.5, why: "BUY", orderDate: "2026-12-19", note: "เลื่อน" });
+// a book saved while the Dip rule was live (26–28 Dec 2026, removed 28 Dec): a SELL with keep and a DIP order still save
+var dipBook = clone(GOOD); dipBook.run.book[4].system.orders.push({ ticker: "AAA", side: "sell", shares: 3, why: "SELL", keep: 1.25 }, { ticker: "BBB", side: "buy", shares: 2, why: "DIP" });
+t("compat (Dip removed 2026-12-28): a book with keep on a SELL and a DIP order is still valid", V.isValidSdtPortDoc(dipBook) === true);
+var badKeep = clone(GOOD); badKeep.run.book[4].system.orders.push({ ticker: "AAA", side: "sell", shares: 3, why: "SELL", keep: "1" });
+t("…keep that is not a positive number is refused", V.isValidSdtPortDoc(badKeep) === false);
 t("a carried order (orderDate + note เลื่อน) is valid", V.isValidSdtPortDoc(carried) === true);
-// 2026-12-26 · the Dip rule (sdtp-3): DIP / DIPSELL orders and trades · a SELL that keeps an unarmed tranche (keep)
-var dipDoc = clone(GOOD);
-dipDoc.run.book[4].system.orders.push({ ticker: "AAA", side: "sell", shares: 20, why: "SELL", keep: 10 }, { ticker: "BBB", side: "sell", shares: 3, why: "DIPSELL" }, { ticker: "CCC", side: "buy", shares: 2.5, why: "DIP" },
-  { ticker: "AAA", side: "sell", shares: 20, why: "SELL", keep: 10, orderDate: "2026-12-19", note: "เลื่อน" });
-dipDoc.run.book[1].system.trades.push({ ticker: "CCC", side: "buy", shares: 2.5, price: 10, rate: 35, thb: 875, costThb: 2.63, why: "DIP", orderDate: "2026-12-16" });
-t("Dip: a SELL with keep (carried too) · DIPSELL / DIP orders · a DIP trade → valid", V.isValidSdtPortDoc(dipDoc) === true);
-[0, -1, "10", null, NaN].forEach(function (k) {
-  var x = clone(GOOD); x.run.book[4].system.orders.push({ ticker: "AAA", side: "sell", shares: 20, why: "SELL", keep: k });
-  t("Dip: an order whose keep is " + JSON.stringify(k) + " (not a share count above 0) → refused", V.isValidSdtPortDoc(x) === false);
-});
 var cut2 = clone(GOOD); cut2.run.book[1].system.trades.push({ ticker: "BBB", side: "buy", shares: 0.5, price: 10, rate: 35, thb: 175, costThb: 0.53, why: "BUY", orderDate: "2026-12-16", note: "ลดขนาด — เงินไม่พอ" });
 t("a trade cut down for cash (note) is valid · a non-US flat holding key (7203.T) is valid", V.isValidSdtPortDoc(cut2) === true && "7203.T" in GOOD.run.start.flat);
 var merged = P.mergeDocs(GOOD, clone(GOOD)).doc;

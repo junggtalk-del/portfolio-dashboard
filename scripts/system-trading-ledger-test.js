@@ -41,7 +41,7 @@ function sig(close, shares, thb, action, date) { return { date: date || "2026-11
 function run(trades, opts) { return L.cycles(trades, opts || {}); }
 
 // ---- 1. the module
-t("VERSION is sdtl-3 (2026-12-24: baht-only fills · 2026-12-26: dipsOf)", L.VERSION === "sdtl-3", L.VERSION);
+t("VERSION is sdtl-2 (2026-12-24: baht-only fills)", L.VERSION === "sdtl-2", L.VERSION);
 t("exports cycles · check · untagged · isSdt", typeof L.cycles === "function" && typeof L.check === "function" && typeof L.untagged === "function" && typeof L.isSdt === "function");
 
 // ---- 2. one closed round trip = baht in − baht out, exactly
@@ -353,51 +353,17 @@ t("exports cycles · check · untagged · isSdt", typeof L.cycles === "function"
     r0.cycles[0].fills[1].all === true && r0.cycles[0].fills[0].all === false && L.cycles([b1, tr("a9", "2026-12-05", "sell", 5, 110, 18700)]).cycles[0].fills[1].all === false, r0.cycles[0].fills);
 })();
 
-// ---------------------------------------------------------------- 2026-12-26: the dip tranches the fills hold
-// (docs/superpowers/specs/2026-12-26-model7c-dip-design.md) — a fill from a DIP tile (signal.action "DIP") opens or adds to
-// its stock's tranche · one from a DIPSELL tile closes it whole (baht fills never net the shares to exactly 0) · a sell that
-// empties the stock closes it too · the dip part is never more than what is held · exits = the date each stock's last
-// tranche closed (the reset)
-console.log("== dipsOf (2026-12-26) ==");
+// ---- 2026-12-29: Model 8 — the half lot's kinds ride along like any other (the ledger works by side, never by kind)
 (function () {
-  t("dipsOf exists", typeof L.dipsOf === "function");
-  if (typeof L.dipsOf !== "function") return;
-  var d1 = tr("d1", "2026-12-01", "buy", 10, 100, 34000, { signal: sig(100, 10, 34000, "DIP", "2026-11-30") });
-  var r1 = L.dipsOf([d1]);
-  t("a DIP buy opens a tranche: its shares · its buy date · its baht cost · no exit yet", near(r1.open.AAA.shares, 10) && r1.open.AAA.since === "2026-12-01" && r1.open.AAA.costThb === 34000 && Object.keys(r1.exits).length === 0, r1);
-  var d2 = tr("d2", "2026-12-03", "buy", 5, 90, 15300, { signal: sig(90, 5, 15300, "DIP", "2026-12-02") });
-  var r2 = L.dipsOf([d1, d2]);
-  t("a second DIP buy adds to it (the first buy date stays)", near(r2.open.AAA.shares, 15) && r2.open.AAA.since === "2026-12-01" && r2.open.AAA.costThb === 49300, r2.open.AAA);
-  var s1 = tr("s1", "2026-12-10", "sell", 9.9, 120, 40000, { signal: sig(120, 10, 40000, "DIPSELL", "2026-12-09") });
-  var r3 = L.dipsOf([d1, s1]);
-  t("a DIPSELL closes the whole tranche even when its shares (from baht) are a little short · exit = its date", !r3.open.AAA && r3.exits.AAA === "2026-12-10", r3);
-  var m1 = tr("m1", "2026-12-15", "buy", 20, 130, 88400, { signal: sig(130, 20, 88400, "TOPUP", "2026-12-14") });
-  var m2 = tr("m2", "2026-12-20", "sell", 20, 110, 74800, { signal: sig(110, 20, 74800, "SELL", "2026-12-19") });
-  var r4 = L.dipsOf([d1, m1, m2]);
-  t("a main buy and a main sell of the same size leave the dip part alone", near(r4.open.AAA.shares, 10) && r4.open.AAA.since === "2026-12-01" && !r4.exits.AAA, r4);
-  var all = tr("a1", "2026-12-20", "sell", 5, 110, 20000, { all: true, signal: sig(110, 30, 99000, "SELL", "2026-12-19") });
-  var r5 = L.dipsOf([d1, m1, all]);
-  t("a ขายหมด closes it (exit = its date)", !r5.open.AAA && r5.exits.AAA === "2026-12-20", r5);
-  var big = tr("b1", "2026-12-20", "sell", 25, 110, 93500, { signal: sig(110, 25, 93500, "SELL", "2026-12-19") });
-  var r6 = L.dipsOf([d1, m1, big]);
-  t("a main sell that cuts into it: the dip part is never more than what is held (5 of 30 left) · its cost in step", near(r6.open.AAA.shares, 5) && near(r6.open.AAA.costThb, 17000), r6.open.AAA);
-  var gone = tr("g1", "2026-12-04", "buy", 10, 100, 34000, { signal: sig(100, 10, 34000, "DIP", "2026-12-03"), deletedAt: "2026-12-05T00:00:00.000Z" });
-  t("a deleted fill counts for nothing · no DIP fill at all → { open: {}, exits: {} } · junk → the same", JSON.stringify(L.dipsOf([gone])) === '{"open":{},"exits":{},"soldOut":{}}' && JSON.stringify(L.dipsOf([m1, m2]).open) === '{}' && JSON.stringify(L.dipsOf(null)) === '{"open":{},"exits":{},"soldOut":{}}' && JSON.stringify(L.dipsOf("x")) === '{"open":{},"exits":{},"soldOut":{}}');
-  var re = tr("r1", "2026-12-22", "buy", 8, 70, 19040, { signal: sig(70, 8, 19040, "DIP", "2026-12-21") });
-  var r7 = L.dipsOf([d1, s1, re]);
-  t("a new tranche after an exit: open again from its own date · the last exit is still told (the reset is the engine's)", near(r7.open.AAA.shares, 8) && r7.open.AAA.since === "2026-12-22" && r7.exits.AAA === "2026-12-10", r7);
-  var other = tr("o1", "2026-12-01", "buy", 3, 50, 5100, { symbol: "GOOGL", signal: sig(50, 3, 5100, "DIP") });
-  t("each stock on its own, in the watchlist's spelling (GOOGL → GOOG)", near(L.dipsOf([d1, other]).open.GOOG.shares, 3) && near(L.dipsOf([d1, other]).open.AAA.shares, 10));
-  // final review (C1): each tranche tells the shares the fills hold of its stock (held) — the tranche's share of the holding,
-  // measured in shares of the same stock: no price, no rate
-  var h1 = L.dipsOf([d1]), h2 = L.dipsOf([d1, m1]), h4 = L.dipsOf([d1, m1, m2]);
-  t("C1: held = the stock's shares the fills hold: the dip alone 10 · + a main buy of 20 → 30 · that main part sold again → 10", near(h1.open.AAA.held, 10) && near(h2.open.AAA.held, 30) && near(h4.open.AAA.held, 10), [h1.open.AAA, h2.open.AAA, h4.open.AAA]);
-  // final review (I2): soldOut = the date each stock's holding was last sold off (a DIP's run counts from then)
-  t("I2: a main sell back to 0 → soldOut its date · a ขายหมด → its date too (with the exit)", L.dipsOf([m1, m2]).soldOut.AAA === "2026-12-20" && r5.soldOut.AAA === "2026-12-20" && r5.exits.AAA === "2026-12-20", [L.dipsOf([m1, m2]).soldOut, r5.soldOut]);
-  t("I2: a ขาย Dip of the whole holding typed in baht (9.9 of 10) sold it off → soldOut its date, nothing left held (a new tranche is then all of it)",
-    r3.soldOut.AAA === "2026-12-10" && near(L.dipsOf([d1, s1, re]).open.AAA.held, 8), [r3.soldOut, L.dipsOf([d1, s1, re]).open.AAA]);
-  var s2 = tr("s2", "2026-12-21", "sell", 10, 120, 40000, { signal: sig(120, 10, 40000, "DIPSELL", "2026-12-20") });
-  t("I2: …a ขาย Dip with a main part still held is no sell-off (no soldOut) · a stock still held has none", !L.dipsOf([d1, m1, s2]).soldOut.AAA && !h2.soldOut.AAA, L.dipsOf([d1, m1, s2]));
+  console.log("== Model 8: ซื้อครึ่งไม้ → เติม → ขายครึ่งไม้ ==");
+  var h1 = tr("m8a", "2026-12-02", "buy", 1, 100, 3400, { px: "signal", fx: 34, signal: sig(100, 1, 3400, "HALF", "2026-12-01") });
+  var h2 = tr("m8b", "2026-12-05", "buy", 1, 104, 3536, { px: "signal", fx: 34, signal: sig(104, 1, 3536, "TOPUP", "2026-12-04") });
+  var h3 = tr("m8c", "2026-12-09", "sell", 2, 99, 6732, { px: "signal", fx: 34, all: true, signal: sig(99, null, null, "HALFSELL", "2026-12-08") });
+  var r = L.cycles([h1, h2, h3]), c = r.cycles[0];
+  t("ledger: HALF opens a round, TOPUP continues it, HALFSELL closes it — one closed round of three fills, each keeping its signal's kind",
+    r.cycles.length === 1 && !!c && c.open === false && c.fills.length === 3 && r.summary.closed === 1 && r.summary.open === 0 &&
+      c.fills.map(function (f) { return f.signal && f.signal.action; }).join() === "HALF,TOPUP,HALFSELL" && c.fills[2].all === true, r);
+  t("…its result is baht in − baht out, exactly: 6,732 − (3,400 + 3,536) = −204", near(c.pnlThb, -204), c.pnlThb);
 })();
 
 console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");

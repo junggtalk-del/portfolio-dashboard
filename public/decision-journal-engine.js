@@ -26,6 +26,8 @@
   var VERSION = 1;
   var M7C_MODEL = "m7c";        // ป้ายของ rules / verdict ที่ Model 7C ตัดสิน (2026-12-18)
   var M7C_VERSION = "m7c-1";
+  var M8_MODEL = "m8";         // ป้ายของ rules / verdict ที่ Model 8 ตัดสิน (2026-12-29 · บันทึกใหม่)
+  var M8_VERSION = "m8-1";
   var HORIZONS = [7, 30, 90];
   var FLAT_BAND_PCT = 2;     // |pct| <= 2 = ทรงตัว (ผู้ใช้ยืนยัน 2026-10-26 "ขยับ ±2% ถือว่าทรงตัว" · เดิม 1)
   var MIN_STAT_N = 3;
@@ -394,6 +396,150 @@
     } else if (st === "sell" || st === "reduce") {
       out.compliance = "per-rule";
       out.supports = [st];
+    } else {
+      out.compliance = "against";
+      out.opposes = ["uptrend"];
+      out.why += " · ยังเป็นขาขึ้น";
+    }
+    return out;
+  }
+
+  // ---------- Model 8 (2026-12-29 · สเปก docs/superpowers/specs/2026-12-29-model8-design.md) ----------
+  // บันทึกใหม่ตัดสินด้วย Model 8 · บันทึกเก่าคงคำตัดสิน 7C (judge7C / verdict7C ข้างบนห้ามแก้)
+  // judge8 = ลำดับเดียวกับ judge7C แต่ SMA 225 (Model8Rules.indicatorsOf) + ครึ่งไม้ (Model8Rules.halfEpisode):
+  //   outside → list-unknown → blocked → short (ไม่มี SMA 225) →
+  //   ครึ่งไม้: qqq-unknown → unjudged (reason "qqq-unknown") · broken → halfsell · open วันที่ ≤ 3 → half ·
+  //             open วันที่ > 3 → half-hold · graduated / ไม่มี → sell / reduce / entry / hold ตาม SMA 225
+  //   QQQ ตัดแท่งด้วย asOfBars แบบเดียวกับหุ้น (ไม่มองไปข้างหน้า)
+  // opts = { date, nowBangkok, symbol, watchlist, qqqBars }
+  function m8Rules() {
+    var m = resolveGlobal("Model8Rules", "./model8-rules.js");
+    return m && typeof m.indicatorsOf === "function" && typeof m.halfEpisode === "function" ? m : null;
+  }
+  function judge8(bars, opts) {
+    var o = opts || {};
+    var res = {
+      ok: false, blocked: null, model: M8_MODEL, version: M8_VERSION, reason: null,
+      inList: null, grade: null, asOfDate: null, close: null, sma: null, smaN: 225, ema12: null, ema26: null, roc63: null, bars: 0,
+      aboveSma: null, emaUp: null, rocUp: null, half: null, state: "unjudged", partialBarDropped: false
+    };
+    var now = parseNow(o.nowBangkok);
+    if (now === null || !isYmd(o.date)) { res.blocked = "bad-input"; return res; }
+    if (o.date > now.ymd) { res.blocked = "future"; return res; }
+    var R8 = m8Rules(), S = m7cStore();
+    if (!R8 || !S) { res.blocked = "no-engine"; return res; }
+    res.smaN = R8.SMA_N;
+
+    var i;
+    if (Array.isArray(o.watchlist)) {
+      var tk = S.parseTicker(String(o.symbol == null ? "" : o.symbol));
+      res.inList = false;
+      for (i = 0; tk && i < o.watchlist.length; i++) {
+        var w = o.watchlist[i];
+        if (w && typeof w === "object" && S.parseTicker(w.ticker) === tk) {
+          res.inList = true;
+          res.grade = typeof w.grade === "string" ? w.grade : null;
+          break;
+        }
+      }
+    }
+
+    var cut = asOfBars(bars, o.date, o.nowBangkok, o.symbol);
+    var n = cut.bars.length;
+    res.bars = n;
+    res.partialBarDropped = cut.partialBarDropped;
+    if (n === 0) res.blocked = "no-bars";
+    else if (cut.staleDays !== null && cut.staleDays > MAX_STALE_DAYS) res.blocked = "stale";
+    res.ok = res.blocked === null;
+
+    var runs = null, series = [];
+    if (n > 0) {
+      for (i = 0; i < n; i++) series.push([cut.bars[i].date, cut.bars[i].close]);
+      var ind = R8.indicatorsOf(series);
+      if (ind && typeof ind === "object") {
+        res.asOfDate = typeof ind.date === "string" ? ind.date : null;
+        res.close = toNum(ind.close);
+        res.sma = toNum(ind.sma);
+        res.ema12 = toNum(ind.ema12);
+        res.ema26 = toNum(ind.ema26);
+        res.roc63 = toNum(ind.roc63);
+        res.aboveSma = res.close === null || res.sma === null ? null : res.close > res.sma;
+        res.emaUp = res.ema12 === null || res.ema26 === null ? null : res.ema12 > res.ema26;
+        res.rocUp = res.roc63 === null ? null : res.roc63 > 0;
+        runs = ind.runs && typeof ind.runs === "object" ? ind.runs : null;
+      }
+    }
+
+    if (res.inList === false) { res.state = "outside"; return res; }
+    if (res.inList === null) { res.state = "unjudged"; res.reason = "list-unknown"; return res; }
+    if (res.blocked) { res.state = "unjudged"; res.reason = res.blocked; return res; }
+    if (res.sma === null || !runs) { res.state = "unjudged"; res.reason = "short"; return res; }
+    var q = asOfBars(o.qqqBars, o.date, o.nowBangkok, "QQQ").bars, qs = [];
+    for (i = 0; i < q.length; i++) qs.push([q[i].date, q[i].close]);
+    var h = R8.halfEpisode(series, qs);
+    res.half = h && typeof h === "object" ? h : null;
+    var hs = res.half ? res.half.state : null;
+    if (hs === "qqq-unknown") { res.state = "unjudged"; res.reason = "qqq-unknown"; }
+    else if (hs === "broken") res.state = "halfsell";
+    else if (hs === "open") res.state = res.half.day <= R8.HALF_DAYS ? "half" : "half-hold";
+    else if (runs.sell) res.state = "sell";
+    else if (runs.reduce) res.state = "reduce";
+    else if (runs.entry) res.state = "entry";
+    else res.state = "hold";
+    return res;
+  }
+
+  // verdict8 — ตาราง "ตามกฎ / แหกกฎ" ของ Model 8 · คิดตอนบันทึกแล้วแช่แข็งเหมือน verdict7C
+  //   buy  : entry → per-rule (sma ema roc) · half → per-rule (half) · อื่น ๆ → against (opposes = เงื่อนไขที่ไม่ผ่าน)
+  //   sell : sell / reduce / halfsell → per-rule (สถานะนั้น) · half / half-hold → against (half) · entry / hold → against (uptrend)
+  //   rulesSay: entry / half → buy · sell / reduce / halfsell → sell · อื่น ๆ → none
+  var M8_UNJUDGED_WHY = {
+    "no-bars": "ข้อมูลราคาไม่พอในวันนั้น",
+    stale: "ข้อมูลราคาไม่พอในวันนั้น",
+    short: "ราคาย้อนหลังไม่ถึง 225 วัน คิด SMA225 ไม่ได้",
+    "list-unknown": "อ่านรายชื่อ Model 8 ไม่ได้",
+    "qqq-unknown": "ไม่มีราคา QQQ วันนั้น ตัดสินครึ่งไม้ไม่ได้"
+  };
+  function m8Why(r) {
+    switch (r.state) {
+      case "outside": return "ไม่อยู่ในรายชื่อ Model 8";
+      case "sell": return "หลุด SMA225 → SELL";
+      case "reduce": return "เหนือ SMA225 · EMA12 ไม่เหนือ EMA26 → REDUCE 50%";
+      case "entry": return "เหนือ SMA225 · EMA12 เหนือ EMA26 · ROC 63 วันเป็นบวก → ENTRY";
+      case "hold": return "เหนือ SMA225 · EMA12 เหนือ EMA26 · ROC 63 วันไม่เป็นบวก → HOLD";
+      case "half": return "EMA12 เพิ่งตัดขึ้น EMA26 · QQQ เหนือ SMA150 → เข้าเงื่อนไขซื้อครึ่งไม้";
+      case "half-hold": return "ครึ่งไม้ยังถือได้ (EMA12 ยังเหนือ EMA26)";
+      case "halfsell": return "EMA12 ลงมาใต้ EMA26 → ขายครึ่งไม้";
+      default: return Object.prototype.hasOwnProperty.call(M8_UNJUDGED_WHY, r.reason) ? M8_UNJUDGED_WHY[r.reason] : "ข้อมูลไม่พอให้ Model 8 ตัดสิน";
+    }
+  }
+  var M8_JUDGED = { entry: 1, sell: 1, reduce: 1, hold: 1, half: 1, "half-hold": 1, halfsell: 1 };
+  function verdict8(actionKind, rules) {
+    var r = rules && typeof rules === "object" && !Array.isArray(rules) ? rules : {};
+    var st = r.state;
+    var out = {
+      model: M8_MODEL, compliance: "unknown", supports: [], opposes: [],
+      rulesSay: st === "entry" || st === "half" ? "buy" : (st === "sell" || st === "reduce" || st === "halfsell" ? "sell" : "none"),
+      why: m8Why(r)
+    };
+    if (actionKind !== "buy" && actionKind !== "sell") { out.compliance = "n/a"; return out; }
+    if (st === "outside") { out.compliance = "outside"; return out; }
+    if (typeof st !== "string" || !Object.prototype.hasOwnProperty.call(M8_JUDGED, st)) return out;
+    if (actionKind === "buy") {
+      if (st === "entry") { out.compliance = "per-rule"; out.supports = ["sma", "ema", "roc"]; }
+      else if (st === "half") { out.compliance = "per-rule"; out.supports = ["half"]; }
+      else {
+        out.compliance = "against";
+        if (r.aboveSma !== true) out.opposes.push("sma");
+        if (r.emaUp !== true) out.opposes.push("ema");
+        if (r.rocUp !== true) out.opposes.push("roc");
+      }
+    } else if (st === "sell" || st === "reduce" || st === "halfsell") {
+      out.compliance = "per-rule";
+      out.supports = [st];
+    } else if (st === "half" || st === "half-hold") {
+      out.compliance = "against";
+      out.opposes = ["half"];
     } else {
       out.compliance = "against";
       out.opposes = ["uptrend"];
@@ -1171,6 +1317,8 @@
     VERSION: VERSION,
     M7C_MODEL: M7C_MODEL,
     M7C_VERSION: M7C_VERSION,
+    M8_MODEL: M8_MODEL,
+    M8_VERSION: M8_VERSION,
     HORIZONS: HORIZONS,
     FLAT_BAND_PCT: FLAT_BAND_PCT,
     MIN_STAT_N: MIN_STAT_N,
@@ -1197,6 +1345,8 @@
     refDateOf: refDateOf,
     judge7C: judge7C,
     verdict7C: verdict7C,
+    judge8: judge8,
+    verdict8: verdict8,
     actualAt: actualAt,
     outcomes: outcomes,
     reviewDue: reviewDue,

@@ -258,8 +258,10 @@ seq([
     ].forEach(function (c) { t("latestFinal: " + c[0], lf(c[1]) === c[2], { got: lf(c[1]) && new Date(lf(c[1])).toISOString(), want: new Date(c[2]).toISOString() }); });
 
     var ns = fn("needsScan"), now = D(2026, 12, 16, 10), TK = ["PLTR", "MSFT"];
-    var rec = { ok: true, scanAt: D(2026, 12, 16, 0, 5), scannedAt: D(2026, 12, 16, 0, 6), tickers: ["PLTR", "MSFT", "HOOD"] };
+    // a Model 8 record (2026-12-29: days 800 + a QQQ part) — one from the 7C days is out of date whatever its time
+    var rec = { ok: true, scanAt: D(2026, 12, 16, 0, 5), scannedAt: D(2026, 12, 16, 0, 6), tickers: ["PLTR", "MSFT", "HOOD"], days: 800, qqq: { series: [], at: null, tried: null } };
     t("needsScan: no scan kept → true", ns(null, TK, now) === true);
+    t("needsScan: a fresh scan kept from the 7C days (no days 800 / no QQQ part) → true (Model 8 rescans)", ns({ ok: true, scanAt: D(2026, 12, 16, 0, 5), scannedAt: D(2026, 12, 16, 0, 6), tickers: ["PLTR", "MSFT", "HOOD"] }, TK, now) === true && ns(Object.assign({}, rec, { days: 420 }), TK, now) === true && ns(Object.assign({}, rec, { qqq: null }), TK, now) === true);
     t("needsScan: kept scan fetched after the newest final bar → false", ns(rec, TK, now) === false);
     t("needsScan: kept scan fetched before it → true", ns(Object.assign({}, rec, { scanAt: D(2026, 12, 15, 23) }), TK, now) === true);
     t("needsScan: fetched exactly at it → false", ns(Object.assign({}, rec, { scanAt: D(2026, 12, 16) }), TK, now) === false);
@@ -278,13 +280,13 @@ seq([
     var ai = fn("alertsInfo");
     var none = ai(1797000000000);
     t("never scanned → { items: [], from: 0, scanned: false }", none && none.items.length === 0 && none.from === 0 && none.scanned === false, none);
-    var a1 = { ticker: "AMZN", kind: "SELL", grade: "B", since: "2026-12-15", last: "2026-12-15", bars: 1, expiresAt: 1797000000000 + 1000, unconfirmed: false };
-    var a2 = { ticker: "MSFT", kind: "REDUCE", grade: "B", since: "2026-12-10", last: "2026-12-10", bars: 3, expiresAt: 1797000000000 - 1, unconfirmed: false };
-    store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [a1, a2], from: 1796990000000 });
+    var a1 = { ticker: "AMZN", kind: "SELL", model: "8", grade: "B", since: "2026-12-15", last: "2026-12-15", bars: 1, expiresAt: 1797000000000 + 1000, unconfirmed: false };
+    var a2 = { ticker: "MSFT", kind: "REDUCE", model: "8", grade: "B", since: "2026-12-10", last: "2026-12-10", bars: 3, expiresAt: 1797000000000 - 1, unconfirmed: false };
+    store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [a1, a2], from: 1796990000000, model: "8" });
     var some = ai(1797000000000);
     t("live alerts only (an expired one is dropped)", some.items.length === 1 && some.items[0].ticker === "AMZN", some.items);
     t("from = the scan they came from · scanned true", some.from === 1796990000000 && some.scanned === true, some);
-    store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [], from: 1796990000000 });
+    store.sdtAlerts_v1 = JSON.stringify({ v: 1, items: [], from: 1796990000000, model: "8" });
     var empty = ai(1797000000000);
     t("a scan with no alert → scanned true, no items", empty.scanned === true && empty.items.length === 0 && empty.from === 1796990000000, empty);
     store.sdtAlerts_v1 = "{broken";
@@ -362,7 +364,7 @@ seq([
       return S.backgroundScan();
     }).then(function () {
       var ohlc = calls.filter(function (x) { return x.url.indexOf("/api/ohlc") === 0; }).map(function (x) { return decodeURIComponent(/symbol=([^&]+)/.exec(x.url)[1]); }).sort();
-      t("G7 Load Latest Data on the phone scans the copy's tickers (HOOD, PLTR) — not the 19 defaults", JSON.stringify(ohlc) === JSON.stringify(["HOOD", "PLTR"]), ohlc);
+      t("G7 Load Latest Data on the phone scans the copy's tickers (HOOD, PLTR) — not the 19 defaults (+ QQQ for Model 8)", JSON.stringify(ohlc) === JSON.stringify(["HOOD", "PLTR", "QQQ"]), ohlc);
       t("G7 …and, the copy being manual, reads nothing from AI Portfolio Manager", calls.every(function (x) { return x.url.indexOf("/api/portfolio") !== 0; }), calls.map(function (x) { return x.url; }));
     });
   },

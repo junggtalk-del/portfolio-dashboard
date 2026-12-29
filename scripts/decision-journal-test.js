@@ -1226,6 +1226,118 @@ console.log("== M7C judge7C ==");
     E.DIP_PCT === undefined && E.TOUCH_BAND_PCT === undefined && E.CONFIRM_BARS === undefined);
 })();
 
+// ============================================================
+// M8 — Model 8 judges new entries (2026-12-29 · spec docs/superpowers/specs/2026-12-29-model8-design.md)
+//   judge8(bars, { date, nowBangkok, symbol, watchlist, qqqBars }) — SMA 225 + the half lot (Model8Rules)
+//   old entries keep their 7C verdicts: judge7C / verdict7C must not move (golden recorded before judge8 was added)
+// ============================================================
+console.log("== M8 judge8 / verdict8 ==");
+(function () {
+  var M = require("./fixtures/m8-cases.js");
+  var M8 = require("../public/model8-rules.js");
+  var WL = [{ ticker: "NVDA", grade: "A" }];
+  function bars(series) { return series.map(function (p) { return { date: p[0], close: p[1] }; }); }
+  function lastD(series) { return series[series.length - 1][0]; }
+  function nextNoon(d) { return E.ymdAdd(d, 1) + "T12:00"; }
+  // QQQ on the same weekdays, long enough for any fixture here
+  var QUP = bars(M.qqqUp(520)), QDOWN = bars(M.qqqDown(520));
+  function J8(series, o) {
+    o = o || {};
+    var d = o.date || lastD(series);
+    return E.judge8(o.bars || bars(series), { date: d, nowBangkok: o.now || nextNoon(d), symbol: o.symbol || "NVDA",
+      watchlist: Object.prototype.hasOwnProperty.call(o, "watchlist") ? o.watchlist : WL,
+      qqqBars: Object.prototype.hasOwnProperty.call(o, "qqq") ? o.qqq : QUP });
+  }
+  t("judge8 / verdict8 exported · M8_MODEL m8 · M8_VERSION m8-1", typeof E.judge8 === "function" && typeof E.verdict8 === "function" &&
+    E.M8_MODEL === "m8" && E.M8_VERSION === "m8-1");
+  if (typeof E.judge8 !== "function" || typeof E.verdict8 !== "function") return;
+
+  // the fixtures, checked against Model8Rules directly
+  var c2 = M.crossBelowSma(1), c5 = M.crossBelowSma(4), br = M.brokenAfterCross(0), a3 = M.allThreeDay2(3), rn = M.crossAboveSmaRocNeg(1);
+  var half = J8(c2.series);
+  var ref = M8.indicatorsOf(c2.series);
+  t("judge8 half on day 2: a fresh cross below SMA 225, QQQ up → state half · half.state open day 2 · model m8 / m8-1",
+    half.ok === true && half.state === "half" && !!half.half && half.half.state === "open" && half.half.day === 2 && half.model === "m8" &&
+    half.version === "m8-1" && half.reason === null && half.inList === true && half.grade === "A", half);
+  t("…numbers from Model8Rules on the same cut: sma = SMA 225 · smaN 225 · close below it (aboveSma false)",
+    half.sma === ref.sma && half.smaN === 225 && half.close === ref.close && half.ema12 === ref.ema12 && half.roc63 === ref.roc63 &&
+    half.aboveSma === false && half.emaUp === true && half.bars === c2.series.length && half.asOfDate === lastD(c2.series), [half.sma, ref.sma]);
+  var hh = J8(c5.series);
+  t("judge8 half-hold on day 5: the episode still open past day 3 → half-hold", hh.state === "half-hold" && hh.half.state === "open" && hh.half.day === 5, hh.half);
+  var hs = J8(br.series);
+  t("judge8 halfsell: EMA 12 back under EMA 26 after the cross → halfsell · half.state broken", hs.state === "halfsell" && hs.half.state === "broken" &&
+    hs.half.since === br.series[br.since][0], hs.half);
+  var qu = J8(c2.series, { qqq: [] });
+  t("judge8 qqq-unknown: no QQQ closes on the cross day → unjudged · reason qqq-unknown · numbers still reported",
+    qu.state === "unjudged" && qu.reason === "qqq-unknown" && qu.half && qu.half.state === "qqq-unknown" && qu.sma === ref.sma, [qu.state, qu.reason, qu.half]);
+  var sl = J8(c2.series, { qqq: QDOWN });
+  t("judge8 sell below SMA 225 with no episode (QQQ below its SMA 150 on the cross) → sell · half null", sl.state === "sell" && sl.half === null && sl.aboveSma === false, [sl.state, sl.half]);
+  var later = M.crossBelowSma(12);
+  var dCut = later.series[c2.cross + 1][0];
+  var qLater = QUP.concat([{ date: "2026-12-01", close: 1 }]);
+  var cutJ = J8(c2.series), lateJ = J8(later.series, { date: dCut, now: nextNoon(dCut), qqq: qLater });
+  t("judge8 is as-of: bars after the date are ignored, QQQ's too", JSON.stringify(lateJ) === JSON.stringify(cutJ), [lateJ.state, lateJ.bars, cutJ.bars]);
+  var en = J8(a3.series);
+  t("all three conditions met (graduated episode) → entry", en.state === "entry" && en.half && en.half.state === "graduated" && en.aboveSma && en.emaUp && en.rocUp, [en.state, en.half]);
+  var hd = J8(rn.series, { qqq: QDOWN });
+  t("above SMA 225 · EMA up · ROC 63 <= 0 · no episode → hold", hd.state === "hold" && hd.half === null && hd.rocUp === false, [hd.state, hd.roc63]);
+  var rdS = M.crossAboveSmaRocNeg(0).series.slice(0, -1);
+  var rd = J8(rdS);
+  t("above SMA 225 · EMA 12 <= EMA 26 · no episode → reduce", rd.state === "reduce" && rd.half === null && rd.aboveSma === true && rd.emaUp === false, [rd.state, rd.half]);
+  var sh = J8(c2.series.slice(0, 200));
+  t("200 closes → unjudged short (no SMA 225) · sma null · nothing missing is 0", sh.state === "unjudged" && sh.reason === "short" && sh.sma === null && sh.aboveSma === null, [sh.state, sh.reason]);
+  var out = J8(c2.series, { symbol: "PTT.BK" });
+  t("outside the list → outside (before QQQ is looked at)", out.state === "outside" && out.inList === false, [out.state]);
+  var lu = J8(c2.series, { watchlist: null });
+  t("list unknown → unjudged list-unknown", lu.state === "unjudged" && lu.reason === "list-unknown", [lu.state, lu.reason]);
+  t("bad input / future → blocked like judge7C", J8(c2.series, { now: "nope" }).blocked === "bad-input" &&
+    J8(c2.series, { date: "2099-01-01", now: "2026-12-29T12:00" }).blocked === "future");
+  t("bad bars inside (null, strings, NaN) are skipped, never 0", (function () {
+    var b = bars(c2.series).concat([null, { date: lastD(c2.series), close: "x" }, { date: "2025-08-20", close: NaN }]);
+    var r = J8(null, { bars: b, date: lastD(c2.series) }); return r.state === "half" && r.close === half.close;
+  })());
+
+  console.log("== M8 verdict8 ==");
+  function V(kind, r) { return E.verdict8(kind, r); }
+  var table = [
+    ["entry", en, "per-rule", "sma,ema,roc", "", "against", "", "uptrend", "buy"],
+    ["half", half, "per-rule", "half", "", "against", "", "half", "buy"],
+    ["half-hold", hh, "against", "", null, "against", "", "half", "none"],
+    ["halfsell", hs, "against", "", null, "per-rule", "halfsell", "", "sell"],
+    ["sell", sl, "against", "", null, "per-rule", "sell", "", "sell"],
+    ["reduce", rd, "against", "", null, "per-rule", "reduce", "", "sell"],
+    ["hold", hd, "against", "", null, "against", "", "uptrend", "none"]
+  ];
+  table.forEach(function (row) {
+    var st = row[0], r = row[1];
+    var b = V("buy", r), s = V("sell", r), h = V("hold", r);
+    t("verdict8 table · " + st + ": buy " + row[2] + " · sell " + row[5] + " · hold n/a · rulesSay " + row[8],
+      r.state === st && b.model === "m8" && b.compliance === row[2] && b.supports.join() === row[3] && (row[4] === null || b.opposes.join() === row[4]) &&
+      s.compliance === row[5] && s.supports.join() === row[6] && s.opposes.join() === row[7] &&
+      h.compliance === "n/a" && b.rulesSay === row[8] && s.rulesSay === row[8] && h.rulesSay === row[8] && typeof b.why === "string" && b.why.length > 0,
+      { state: r.state, buy: b, sell: s });
+  });
+  t("verdict8 buy against lists the conditions not met (half-hold below SMA 225: sma · roc)", V("buy", hh).opposes.indexOf("sma") >= 0 && V("buy", hh).opposes.indexOf("ema") < 0, V("buy", hh));
+  t("verdict8 why: half · half-hold · halfsell · qqq-unknown · short · SELL says SMA225",
+    V("buy", half).why === "EMA12 เพิ่งตัดขึ้น EMA26 · QQQ เหนือ SMA150 → เข้าเงื่อนไขซื้อครึ่งไม้" &&
+    V("buy", hh).why === "ครึ่งไม้ยังถือได้ (EMA12 ยังเหนือ EMA26)" &&
+    V("sell", hs).why === "EMA12 ลงมาใต้ EMA26 → ขายครึ่งไม้" &&
+    V("buy", qu).why === "ไม่มีราคา QQQ วันนั้น ตัดสินครึ่งไม้ไม่ได้" &&
+    V("buy", sh).why === "ราคาย้อนหลังไม่ถึง 225 วัน คิด SMA225 ไม่ได้" &&
+    V("sell", sl).why === "หลุด SMA225 → SELL", [V("buy", half).why, V("buy", hh).why, V("sell", hs).why, V("buy", qu).why, V("buy", sh).why, V("sell", sl).why]);
+  t("verdict8: unjudged → unknown · outside → outside · list-unknown says Model 8 · garbage → unknown, no throw",
+    V("buy", qu).compliance === "unknown" && V("sell", out).compliance === "outside" && V("buy", out).why === "ไม่อยู่ในรายชื่อ Model 8" &&
+    V("buy", lu).why === "อ่านรายชื่อ Model 8 ไม่ได้" && V("buy", null).compliance === "unknown" && V("buy", null).model === "m8");
+
+  // judge7C unchanged — recorded from the engine before judge8 was added (scripts/fixtures/dj-7c-golden.json)
+  var G = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "dj-7c-golden.json"), "utf8"));
+  var WL7 = [{ ticker: "NVDA", grade: "A" }];
+  [["crossBelowSma1", M.crossBelowSma(1)], ["allThreeDay2_3", M.allThreeDay2(3)], ["broken0", M.brokenAfterCross(0)]].forEach(function (p) {
+    var d = lastD(p[1].series), r = E.judge7C(bars(p[1].series), { date: d, nowBangkok: nextNoon(d), symbol: "NVDA", watchlist: WL7 });
+    t("judge7C unchanged · " + p[0] + " deep-equals the answer recorded before judge8 (" + G[p[0]].state + ")", JSON.stringify(r) === JSON.stringify(G[p[0]]), [r.state, G[p[0]].state]);
+  });
+})();
+
 // ---- สรุป (ต้องอยู่ท้ายสุดเสมอ · section ใหม่ให้แทรกเหนือบรรทัดนี้) ----
 console.log("");
 console.log(pass + fail + " checks · " + pass + " passed · " + fail + " failed");

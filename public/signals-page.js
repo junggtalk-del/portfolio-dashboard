@@ -1,7 +1,7 @@
 (function (root) {
   "use strict";
   // ============================================================
-  // /signals — Model 7C signals on a phone (2026-12-17 · round eight)
+  // /signals — Model 8 signals on a phone (2026-12-17 · round eight · Model 8 since 2026-12-29: the coins keep Model 7C)
   // spec: docs/superpowers/specs/2026-12-17-sdt-signals-home-mobile-design.md §2
   //
   // The user: "ทำหน้าเฉพาะที่ให้เปิดบน mobile แล้วเห็นสัญญาณเลย" · chose: the phone scans for itself, with the computer's
@@ -19,26 +19,25 @@
   //      when this browser keeps settings of its own that differ from the set used here (2026-12-18: a note says so)
   //   5. brought back on screen (a home-screen app resumes without a reload): draws again — the day count moves with the
   //      clock — reads the copy again, and scans when needsScan says so (independent review, round eight)
-  // The settings: the copy on the server → the copy kept on this phone → Model 7C's defaults (a yellow note says so).
+  // The settings: the copy on the server → the copy kept on this phone → Model 8's defaults (a yellow note says so).
   // Holdings: AI Portfolio Manager's (this read, else the last good one) when the copy says so — with neither, NO list:
   // judged on empty holdings every SELL / REDUCE of a stock held would vanish (the background scan's rule) — or the
   // copy's own holdings when they are typed by hand.
-  // Shown: SELL → REDUCE 50% → BUY → เติมกลับ, each with day N of 3, the weights (held now → target) and the close in
+  // Shown: SELL → ขายครึ่งไม้ → REDUCE 50% → BUY → ซื้อครึ่งไม้ → เติมกลับ, each with day N of 3, the weights (held now → target) and the close in
   // dollars. No baht, no share counts: the Privacy Lock has nothing to hide here and is not loaded. Nothing is written
   // to the server. window.SignalsPage. ES5.
   // 2026-12-18 — บันทึกว่าไม่ทำ: a signal the user chose not to act on (an entry the full page wrote in Decision Journal) has
   // no card here — a quiet line names it. Decision Journal is read on open and when brought back on screen (GET only:
   // SystemTradingStore.refreshSkips) · unreadable → the list kept on this phone stands. Undone only on the full page.
-  // 2026-12-26 — the Dip rule (the user: grade A / B only, −35% or more from the 1-year high, 4% a dip, armed once it closes
-  // above SMA 200, sold whole once back at or under it): ซื้อ Dip / ขาย Dip cards — ขาย Dip with the sells, ซื้อ Dip last (the
-  // dip takes the cash left last). The dips bought are read from the journal's trades by the same refreshSkips (the
-  // ledger, loaded by signals.html) and kept on this phone (sdtDips_v1) · measured in what is held (the copy has no baht).
+  // 2026-12-29 — Model 8 (the user replaced Model 7C for stocks): scanned with SystemTradingStore.modelInput (QQQ's closes
+  // for the half lot) · a scan kept from the 7C days (isOldScan) is never judged: "กำลังสแกนใหม่สำหรับ Model 8…" and a scan
+  // at once · HALF (ซื้อครึ่งไม้: not held → half the grade's target) and HALFSELL (ขายครึ่งไม้: the half lot held → all of it).
   // ============================================================
   var BKK_MS = 7 * 3600e3;
-  var ORDER = ["SELL", "REDUCE", "DIPSELL", "BUY", "TOPUP", "DIP"];
-  var LABEL = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", DIP: "ซื้อ Dip", DIPSELL: "ขาย Dip" };
-  var SKIP_DOES = { SELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ", DIP: "ไม่ซื้อ Dip", DIPSELL: "ถือไม้ Dip ต่อ" };
-  var KIND_CLASS = { SELL: "sell", REDUCE: "reduce", BUY: "buy", TOPUP: "topup", DIP: "dip", DIPSELL: "dipsell" };
+  var ORDER = ["SELL", "HALFSELL", "REDUCE", "BUY", "HALF", "TOPUP"];
+  var LABEL = { SELL: "SELL", HALFSELL: "ขายครึ่งไม้", REDUCE: "REDUCE 50%", BUY: "BUY", HALF: "ซื้อครึ่งไม้", TOPUP: "เติมกลับ" };
+  var SKIP_DOES = { SELL: "ถือต่อ", HALFSELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ", HALF: "ไม่ซื้อ" };
+  var KIND_CLASS = { SELL: "sell", HALFSELL: "halfsell", REDUCE: "reduce", BUY: "buy", HALF: "half", TOPUP: "topup" };
   var MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 
   function ST() { return root.SystemTrading; }
@@ -53,7 +52,6 @@
   }
   function pct(v) { return typeof v === "number" && isFinite(v) ? String(Math.round(v * 100) / 100) + "%" : "—"; }
   function usd(v) { return typeof v === "number" && isFinite(v) ? "$" + v.toFixed(2) : "—"; }
-  function signedPct(v) { return typeof v === "number" && isFinite(v) ? (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2) + "%" : "—"; }
   function dots(n, total) { var s = ""; for (var i = 1; i <= total; i++) s += i <= n ? "●" : "○"; return s; }
   function has(r, note) { return !!r && Array.isArray(r.notes) && r.notes.indexOf(note) >= 0; }
 
@@ -66,7 +64,7 @@
     var m = { list: null, skipped: [], scanning: !!st.scanning, scannedAt: rec ? rec.scannedAt : null, asOf: null, watchedN: cfg ? cfg.tickers.length : 0, heldN: 0, notes: notes,
       block: null, waiting: null };
     if (st.cfgState === "none" || st.cfgState === "error-default") {
-      notes.push({ tone: "warn", text: "ใช้ค่าตั้งมาตรฐาน (Model 7C 19 ตัว · เป้า 15 / 8 / 5) — ยังไม่มีค่าตั้งจากคอม: ถ้าเคยแก้ค่าตั้งไว้ เปิดหน้า System Daily Trading บนคอมเครื่องนั้นหนึ่งครั้งเพื่อส่งขึ้นมา" +
+      notes.push({ tone: "warn", text: "ใช้ค่าตั้งมาตรฐาน (Model 8 19 ตัว · เป้า 15 / 8 / 5) — ยังไม่มีค่าตั้งจากคอม: ถ้าเคยแก้ค่าตั้งไว้ เปิดหน้า System Daily Trading บนคอมเครื่องนั้นหนึ่งครั้งเพื่อส่งขึ้นมา" +
         (st.cfgState === "error-default" && st.cfgError ? " · อ่านค่าตั้งไม่ได้: " + st.cfgError : "") });
     } else if (st.cfgState === "error-kept") {
       notes.push({ tone: "quiet", text: "อ่านค่าตั้งล่าสุดไม่ได้" + (st.cfgError ? " (" + st.cfgError + ")" : "") + " — ใช้ชุดที่จำไว้ในเครื่องนี้" });
@@ -93,6 +91,13 @@
     }
     // 2026-12-18: the coins need no holdings and no settings — worked out before anything about the stocks can stop
     m.crypto = coinsOf(rec, now);
+    // 2026-12-29 (Model 8): a scan kept from the 7C days (no days 800, no QQQ part) is never judged — it is scanned again
+    // at once (needsScan says so) · its coins still draw (they keep Model 7C) · the scan failed → a retry, no list
+    if (S().isOldScan(rec)) {
+      if (st.scanError && !st.scanning) m.block = { text: st.scanError + " — ลองใหม่อีกครั้ง", retry: true };
+      else m.waiting = "กำลังสแกนใหม่สำหรับ Model 8… (ราว 5–10 วินาที)";
+      return m;
+    }
     var usePm = cfg.source === "pm";
     if (usePm && !(pm.state === "ok" && pm.view)) {
       if (pm.state === "error") m.block = { text: "อ่านหุ้นที่ถือจาก AI Portfolio Manager ไม่ได้ (" + (pm.error || "ไม่ทราบสาเหตุ") + ") — ยังบอกสัญญาณไม่ได้: ถ้าคิดโดยไม่รู้ว่าถืออะไร สัญญาณขาย / REDUCE จะหายไปหมด", retry: true };
@@ -101,9 +106,8 @@
     }
     if (usePm && pm.kept && pm.error) notes.push({ tone: "quiet", text: "อ่าน AI Portfolio Manager ไม่ได้ (" + pm.error + ") — ใช้หุ้นที่ถือจากครั้งก่อน" + (pm.at ? " (" + stampText(pm.at) + ")" : "") });
     var E = ST(), held = S().heldOf(cfg, usePm ? pm : null);
-    var dp = S().dipsFor(cfg, held, rec, usePm ? pm : null);   // 2026-12-26: the dips bought (sdtDips_v1), in % of what is held
-    var res = E.scan({ series: rec.series, holdings: held.holdings, weights: held.weights, outside: held.outsidePct, capital: null, now: rec.scanAt, watchlist: S().watchlistOf(cfg),
-      dips: dp.dips, dipExits: dp.dipExits, soldOut: dp.soldOut });
+    var res = E.scan(Object.assign({ series: rec.series, holdings: held.holdings, weights: held.weights, outside: held.outsidePct, capital: null, now: rec.scanAt,
+      watchlist: S().watchlistOf(cfg) }, S().modelInput(rec)));
     var rows = {};
     res.rows.forEach(function (r) { rows[r.ticker] = r; });
     var live = E.alertsOf(res).filter(function (a) { return E.alertDayOf(a, now) != null; });
@@ -115,13 +119,10 @@
       return !hit.length;
     });
     m.list = live.map(function (a) {
-      var r = rows[a.ticker] || {}, dip = a.kind === "DIP" || a.kind === "DIPSELL" ? (isObj(r.dip) ? r.dip : {}) : null;
+      var r = rows[a.ticker] || {};
       return { kind: a.kind, ticker: a.ticker, grade: a.grade, day: E.alertDayOf(a, now), total: E.ALERT_DAYS, since: a.since, close: r.close, date: r.date,
-        cur: r.currentWeight, target: r.weight, unconfirmed: !!a.unconfirmed, stale: has(r, "stale"), partial: dip ? dip.partial === true : has(r, "partial"),
-        // a SELL that leaves a dip not armed (the full page's keepsDip): sells the part that is not the dip — target = the dip
-        keep: a.kind === "SELL" && isObj(r.dip) && r.dip.open === true && r.dip.action === "HOLD" && r.weight > 0,
-        // the dip's own part: ซื้อ Dip = the weight it buys · ขาย Dip = the weight of the tranche it sells
-        dipW: dip ? (a.kind === "DIP" ? dip.deltaWeight : dip.weight) : null, draw: r.drawPct };
+        cur: r.currentWeight, target: r.weight, unconfirmed: !!a.unconfirmed, stale: has(r, "stale"), partial: has(r, "partial"),
+        noCash: has(r, "no-cash") };
     });
     m.res = res;
     m.asOf = res.asOf;
@@ -190,12 +191,12 @@
 
   // ---------------------------------------------------------------- drawing
   function whatOf(s) {
-    if (s.kind === "SELL" && s.keep) return "ขายส่วนที่ไม่ใช่ไม้ Dip · ถืออยู่ " + pct(s.cur) + " → เหลือไม้ Dip " + pct(s.target);
     if (s.kind === "SELL") return "ขายทั้งหมด" + (s.cur > 0 ? " · ถืออยู่ " + pct(s.cur) : "");
     if (s.kind === "REDUCE") return "ถืออยู่ " + pct(s.cur) + " → ลดเหลือ " + pct(s.target);
     if (s.kind === "TOPUP") return "ถืออยู่ " + pct(s.cur) + " → เติมกลับถึง " + pct(s.target);
-    if (s.kind === "DIP") return "ซื้อไม้ Dip " + pct(s.dipW) + " · ลงจาก High 1 ปี " + signedPct(s.draw) + (s.partial ? " (เงินที่เหลือได้เท่านี้)" : "");
-    if (s.kind === "DIPSELL") return "ขายไม้ Dip ทั้งหมด · ไม้ Dip " + pct(s.dipW) + (s.cur > s.dipW ? " จากที่ถือ " + pct(s.cur) + " — ที่เหลือถือต่อ" : "");
+    if (s.kind === "HALFSELL") return "ถืออยู่ " + pct(s.cur) + " → ขายหมด";
+    // a HALF with no cash left is still shown (weight 0): the user decides — never "ซื้อครึ่งไม้ 0%"
+    if (s.kind === "HALF") return "ยังไม่ถือ → ซื้อครึ่งไม้" + (s.noCash ? " — ระบบไม่มีเงินเหลือสำหรับครึ่งไม้นี้ ซื้อได้ถ้าคุณเติมเงิน" : " " + pct(s.target) + (s.partial ? " (เงินที่เหลือได้เท่านี้)" : ""));
     return "ซื้อถึง " + pct(s.target) + (s.partial ? " (เงินที่เหลือได้เท่านี้)" : "");
   }
   function cardHtml(s) {
@@ -214,7 +215,7 @@
     m = isObj(m) ? m : {};
     var skipped = Array.isArray(m.skipped) ? m.skipped : [];
     var status = m.scanning ? "กำลังสแกนราคาล่าสุด…" : m.scannedAt ? (m.asOf ? "ราคาปิด " + dayText(m.asOf) + " · " : "") + "สแกน " + stampText(m.scannedAt) : "ยังไม่มีผลสแกนในเครื่องนี้";
-    var top = '<header class="sg-top"><div class="sg-head"><h1 class="sg-title">สัญญาณ Model 7C</h1><p class="sg-status" role="status" aria-live="polite">' + esc(status) + "</p></div>" +
+    var top = '<header class="sg-top"><div class="sg-head"><h1 class="sg-title">สัญญาณ Model 8</h1><p class="sg-status" role="status" aria-live="polite">' + esc(status) + "</p></div>" +
       '<button class="sg-scan" type="button" data-sg="scan"' + (m.scanning ? " disabled" : "") + ">" + (m.scanning ? "กำลังสแกน…" : "สแกนใหม่") + "</button></header>";
     var notes = (m.notes || []).map(function (n) { return '<p class="sg-note sg-note-' + (n.tone === "warn" ? "warn" : "quiet") + '">' + esc(n.text) + "</p>"; }).join("");
     var body;
@@ -232,7 +233,7 @@
     }
     body += coinsHtml(m.crypto);   // 2026-12-18: BTC + ETH — under the stocks, whatever stopped them
     var foot = '<footer class="sg-foot"><a class="sg-link" href="/system-daily-trading">เปิดหน้าเต็ม →</a><a class="sg-link" href="/home">Home</a>' +
-      "<p>ตามกฎ Model 7C ที่คุณตั้งไว้ · ราคาปิดของแท่งที่ปิดตลาดแล้ว · ไม่ใช่คำแนะนำการลงทุน</p></footer>";
+      "<p>ตามกฎ Model 8 ที่คุณตั้งไว้ · ราคาปิดของแท่งที่ปิดตลาดแล้ว · ไม่ใช่คำแนะนำการลงทุน</p></footer>";
     return top + notes + body + foot;
   }
 

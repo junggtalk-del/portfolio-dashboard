@@ -142,9 +142,9 @@
 .sdt-sig-reduce { background: var(--sdt-reduce-bg); border-color: rgba(251, 146, 60, 0.45); box-shadow: inset 5px 0 0 var(--sdt-reduce); }
 .sdt-sig-buy { background: var(--sdt-buy-bg); border-color: rgba(52, 211, 153, 0.45); box-shadow: inset 5px 0 0 var(--sdt-buy); }
 .sdt-sig-topup { background: var(--sdt-hold-bg); border-color: rgba(52, 211, 153, 0.45); box-shadow: inset 5px 0 0 var(--sdt-buy); }
-/* Dip (2026-12-26): its own tiles — a dashed edge tells them from the main rule's buy and sell */
-.sdt-sig-dip { background: var(--sdt-buy-bg); border-color: rgba(52, 211, 153, 0.45); border-style: dashed; box-shadow: inset 5px 0 0 var(--sdt-buy); }
-.sdt-sig-dipsell { background: var(--sdt-sell-bg); border-color: rgba(255, 92, 122, 0.45); border-style: dashed; box-shadow: inset 5px 0 0 var(--sdt-sell); }
+/* Model 8 — the half lot: BUY's / SELL's colours (the badge's Thai label says ครึ่งไม้) */
+.sdt-sig-half { background: var(--sdt-buy-bg); border-color: rgba(52, 211, 153, 0.45); box-shadow: inset 5px 0 0 var(--sdt-buy); }
+.sdt-sig-halfsell { background: var(--sdt-sell-bg); border-color: rgba(255, 92, 122, 0.45); box-shadow: inset 5px 0 0 var(--sdt-sell); }
 /* not settled yet (a stock whose price did not load could still take this cash): the warning edge wins over the action's,
    the outline is dashed, and the item says so in words */
 .sdt-sig.sdt-sig-unc { border-style: dashed; box-shadow: inset 5px 0 0 var(--sdt-warn); }
@@ -198,10 +198,11 @@
 .sdt-sum-src { font-size: 12px; color: var(--gc-ink-2); }
 .sdt-sum-after { margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--gc-line); font-size: 12px; color: var(--gc-ink-2); font-variant-numeric: tabular-nums; }
 .sdt-sum-after b { color: var(--gc-ink); font-weight: 700; }
-.sdt-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }
+.sdt-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }
 .sdt-count { display: grid; gap: 2px; }
 .sdt-count span { font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
 .sdt-c-buy span { color: var(--sdt-buy); } .sdt-c-sell span { color: var(--sdt-sell); } .sdt-c-hold span { color: var(--sdt-hold); } .sdt-c-reduce span { color: var(--sdt-reduce); }
+.sdt-c-half span { color: var(--sdt-buy); } .sdt-c-halfsell span { color: var(--sdt-sell); }   /* Model 8: six counts, two rows of three */
 
 /* ---- board: where every stock stands (held · meets the conditions · does not yet) */
 .sdt-board { display: grid; gap: 18px; }
@@ -217,6 +218,8 @@
 .sdt-t-hold { background: var(--sdt-hold-bg); box-shadow: inset 3px 0 0 var(--sdt-hold); }
 .sdt-t-sell { background: var(--sdt-sell-bg); box-shadow: inset 3px 0 0 var(--sdt-sell); }
 .sdt-t-buy { background: var(--sdt-buy-bg); box-shadow: inset 3px 0 0 var(--sdt-buy); }
+.sdt-t-half { background: var(--sdt-buy-bg); box-shadow: inset 3px 0 0 var(--sdt-buy); }
+.sdt-t-halfsell { background: var(--sdt-sell-bg); box-shadow: inset 3px 0 0 var(--sdt-sell); }
 .sdt-t-wait { box-shadow: inset 3px 0 0 var(--sdt-cash); }
 .sdt-t-reduce { background: var(--sdt-reduce-bg); box-shadow: inset 3px 0 0 var(--sdt-reduce); }
 .sdt-t-reduce.sdt-t-done { background: var(--sdt-reduce-bg-done); box-shadow: inset 0 0 0 1px var(--sdt-reduce); }   /* at or below half the target: nothing more to sell */
@@ -224,6 +227,7 @@
 .sdt-t-hold.sdt-t-above { padding-left: 17px; box-shadow: inset 7px 0 0 var(--sdt-hold); }                         /* HOLD, heavier than its OK band: a wider edge, still HOLD's blue */
 .sdt-t-hold .sdt-tile-s { color: var(--sdt-hold); } .sdt-t-sell .sdt-tile-s { color: var(--sdt-sell); } .sdt-t-buy .sdt-tile-s { color: var(--sdt-buy); } .sdt-t-wait .sdt-tile-s { color: var(--sdt-cash); }
 .sdt-t-reduce .sdt-tile-s { color: var(--sdt-reduce); }
+.sdt-t-half .sdt-tile-s { color: var(--sdt-buy); } .sdt-t-halfsell .sdt-tile-s { color: var(--sdt-sell); }
 .sdt-tile .sdt-tile-why { color: var(--gc-ink-2); font-weight: 500; }   /* why a held stock could not be fully judged: plain ink, not the action's colour */
 /* held, but its signals are not complete (no SMA 200 yet · no price): not judged — HOLD's tile, dimmed, the plain edge */
 .sdt-t-hold.sdt-t-unjudged { background: rgba(96, 165, 250, 0.05); box-shadow: inset 3px 0 0 var(--sdt-watch); }
@@ -242,6 +246,7 @@
 .sdt-filter[aria-pressed="true"] { background: var(--sdt-on-bg); color: var(--sdt-on-ink); border-color: var(--sdt-on-bg); }
 .sdt-f-sell:not([aria-pressed="true"]) { color: var(--sdt-sell); } .sdt-f-buy:not([aria-pressed="true"]) { color: var(--sdt-buy); } .sdt-f-hold:not([aria-pressed="true"]) { color: var(--sdt-hold); }
 .sdt-f-reduce:not([aria-pressed="true"]) { color: var(--sdt-reduce); }
+.sdt-f-half:not([aria-pressed="true"]) { color: var(--sdt-buy); } .sdt-f-halfsell:not([aria-pressed="true"]) { color: var(--sdt-sell); }
 .sdt-table { min-width: 1020px; }
 .sdt-table td, .sdt-table th { vertical-align: top; }
 .sdt-row.sdt-sell > td { background: var(--sdt-sell-bg); }
@@ -252,6 +257,10 @@
 .sdt-row.sdt-hold > td:first-child { box-shadow: inset 3px 0 0 var(--sdt-hold); }
 .sdt-row.sdt-reduce > td { background: var(--sdt-reduce-bg); }
 .sdt-row.sdt-reduce > td:first-child { box-shadow: inset 3px 0 0 var(--sdt-reduce); }
+.sdt-row.sdt-half > td { background: var(--sdt-buy-bg); }
+.sdt-row.sdt-halfsell > td { background: var(--sdt-sell-bg); }
+.sdt-row.sdt-half > td:first-child { box-shadow: inset 3px 0 0 var(--sdt-buy); }
+.sdt-row.sdt-halfsell > td:first-child { box-shadow: inset 3px 0 0 var(--sdt-sell); }
 /* a HOLD heavier than its grade's OK band: still a HOLD and still blue — a wider edge says "more than the band", the note says the rest */
 .sdt-row.sdt-hold.sdt-above > td:first-child { box-shadow: inset 7px 0 0 var(--sdt-hold); }
 /* a REDUCE 50% that already weighs no more than half its target: the signal stands, nothing is left to do — lighter tint, outlined badge */
@@ -272,7 +281,6 @@
 .sdt-row.sdt-buy.sdt-unconfirmed > td { background: rgba(16, 196, 128, 0.06); }
 .sdt-row.sdt-unconfirmed > td:first-child, .sdt-row.sdt-hold.sdt-topup.sdt-unconfirmed > td:first-child { box-shadow: inset 3px 0 0 var(--sdt-warn); }
 .sdt-row.sdt-unconfirmed .sdt-b-buy { background: transparent; color: var(--sdt-buy); box-shadow: inset 0 0 0 1px var(--sdt-buy); }
-.sdt-b-dip { letter-spacing: 0; border: 1px dashed currentColor; }
 .sdt-note .sdt-note-warn { color: var(--sdt-warn); }
 .sdt-badge { display: inline-block; min-width: 56px; text-align: center; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800; letter-spacing: 0.05em; white-space: nowrap; }
 .sdt-b-wait, .sdt-b-watch { letter-spacing: 0; font-weight: 700; }   /* Thai labels: no tracking */
@@ -281,6 +289,12 @@
 .sdt-b-buy { background: var(--sdt-buy); color: #04271b; }
 .sdt-b-hold { background: var(--sdt-hold); color: #071c38; }
 .sdt-b-reduce { background: var(--sdt-reduce); color: #2b1203; }
+/* the half lot: outlined — a ring on a tint, so it never reads as a full BUY / SELL */
+.sdt-b-half, .sdt-b-halfsell { letter-spacing: 0; font-weight: 700; }   /* Thai labels: no tracking */
+.sdt-b-half { background: var(--sdt-buy-bg); color: var(--sdt-buy); box-shadow: inset 0 0 0 2px var(--sdt-buy); }
+.sdt-b-halfsell { background: var(--sdt-sell-bg); color: var(--sdt-sell); box-shadow: inset 0 0 0 2px var(--sdt-sell); }
+/* a held half lot (HOLD while EMA 12 stays above EMA 26): a small pill beside its badge */
+.sdt-chip-half { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; color: var(--sdt-buy); box-shadow: inset 0 0 0 1px var(--sdt-buy); }
 .sdt-b-watch { background: transparent; color: var(--sdt-watch); box-shadow: inset 0 0 0 1px var(--sdt-chip-line); }
 .sdt-b-cash { background: transparent; color: var(--sdt-cash); box-shadow: inset 0 0 0 1px var(--sdt-cash); }
 .sdt-tkcell { min-width: 200px; }
@@ -335,6 +349,8 @@
 .sdt-al-reduce { background: var(--sdt-reduce-bg); border-color: rgba(251, 146, 60, 0.55); box-shadow: inset 5px 0 0 var(--sdt-reduce); }
 .sdt-al-buy { background: var(--sdt-buy-bg); border-color: rgba(52, 211, 153, 0.55); box-shadow: inset 5px 0 0 var(--sdt-buy); }
 .sdt-al-topup { background: var(--sdt-hold-bg); border-color: rgba(52, 211, 153, 0.55); box-shadow: inset 5px 0 0 var(--sdt-buy); }
+.sdt-al-half { background: var(--sdt-buy-bg); border-color: rgba(52, 211, 153, 0.55); box-shadow: inset 5px 0 0 var(--sdt-buy); }
+.sdt-al-halfsell { background: var(--sdt-sell-bg); border-color: rgba(255, 92, 122, 0.55); box-shadow: inset 5px 0 0 var(--sdt-sell); }
 /* no alert running, once a scan has judged the stocks: the card keeps its place, calm — no ring, a still grey dot — and
    names the latest signal (a link to its tile in the signals block) */
 .sdt-alert-empty { outline: none; }

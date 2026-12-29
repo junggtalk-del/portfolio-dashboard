@@ -43,20 +43,18 @@
   // window.SystemTradingStore. ES5.
   // ============================================================
 
-  var VERSION = "sdts-4";   // 2026-12-26: Dip — the tranches kept (sdtDips_v1) and passed to every scan · 760 days of prices
+  var VERSION = "sdts-4";
   // skips · skipQueue (2026-12-18): the signals the user chose not to act on, as every page reads them · the full page's
   // queue of Decision Journal entries not on the server yet (= SystemDailyTradingTrades.PENDING_E_KEY)
-  // dips (2026-12-26): the dip tranches open and the last exits, from Decision Journal's fills (SystemTradingLedger.dipsOf)
   var KEYS = { config: "sdtConfig_v2", configV1: "sdtConfig_v1", fx: "sdtFx_v1", alerts: "sdtAlerts_v1", scan: "sdt_scan_v1", pm: "sdt_pm_v1", due: "sdtScanDue_v1", remote: "sdtRemoteConfig_v1",
-    skips: "sdtSkips_v1", skipQueue: "sdtJournalPendingEntries_v1", dips: "sdtDips_v1" };
+    skips: "sdtSkips_v1", skipQueue: "sdtJournalPendingEntries_v1" };
   var ALERTS_EVENT = "sdt-alerts-changed";
   var MAX_TICKERS = 40;
   var NAME_MAX = 6;        // characters in a grade's name
   var LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-  // calendar days of a stock's prices → ~523 trading days: the rules need ≥ 250, and the Dip rule (2026-12-26) a 1-year high
-  // (252 bars) behind every bar it judges, SMA 200 back to when a tranche was bought, and the closes since its last exit
-  var DAYS = 760;
-  var CRYPTO_DAYS = 420;   // the coins (signals only, no Dip rule): every day is a bar
+  var DAYS = 800;          // calendar days → ~550 trading days (2026-12-29, Model 8: SMA 225 + ROC 63 on ~325 closes back,
+                           //   enough to find a stock's latest EMA cross — 7C needed 420)
+  var QQQ = "QQQ";         // Model 8's half lot: QQQ's close against its own SMA 150, fetched with every stock scan
   var PARALLEL = 5;        // price requests in flight
   var FX_URL = "https://api.frankfurter.dev/v1/latest?base=USD&symbols=THB";   // ECB · free · no key · nothing of the user's goes with it
   var PM_HOLDINGS_URL = "/api/portfolio-holdings", PM_PORTFOLIO_URL = "/api/portfolio";
@@ -323,8 +321,8 @@
     var ST = engine(), out = {}, k = 0;
     function next() {
       if (k >= jobs.length) return Promise.resolve();
-      var tk = jobs[k++], C = cryptoMod(), days = C && C.TICKERS.indexOf(tk) >= 0 ? CRYPTO_DAYS : DAYS;
-      return getJson("/api/ohlc?symbol=" + encodeURIComponent(tk) + "&days=" + days).then(function (j) {
+      var tk = jobs[k++];
+      return getJson("/api/ohlc?symbol=" + encodeURIComponent(tk) + "&days=" + DAYS).then(function (j) {
         var arrived = Date.now(), fetched = j && typeof j.fetchedAt === "string" ? Date.parse(j.fetchedAt) : NaN;
         var at = isFinite(fetched) ? fetched : arrived;
         var bars = j && Array.isArray(j.bars) ? j.bars : [];
@@ -337,19 +335,48 @@
   }
   // 2026-12-18: the stocks, then BTC-USD and ETH-USD in the same queue. rec.crypto = the coins' part (cryptoPartOf) — or
   // absent with no crypto module on the page.
+  // 2026-12-29 (Model 8): QQQ last, as its own part rec.qqq (qqqPartOf) — the half lot needs QQQ's SMA 150 — and
+  // rec.days = DAYS, so a scan kept from the 7C days (420 days, no QQQ) is known for what it is (isOldScan)
   function fetchSeries(list) {
     list = (Array.isArray(list) ? list : []).slice();
     var C = cryptoMod(), coins = C ? C.TICKERS.filter(function (tk) { return list.indexOf(tk) < 0; }) : [];
-    return fetchAll(list.concat(coins)).then(function (out) {
+    var extra = list.indexOf(QQQ) < 0 ? [QQQ] : [];
+    return fetchAll(list.concat(coins, extra)).then(function (out) {
       var series = {}, failed = [], cached = false, at = 0, oldest = 0;
       list.forEach(function (tk) {
         var g = out[tk];
         if (g && g.series.length) { series[tk] = g.series; if (g.cached) cached = true; if (g.at > at) at = g.at; if (!oldest || g.at < oldest) oldest = g.at; } else failed.push(tk);
       });
-      var rec = { v: 1, series: series, failed: failed, cached: cached, scanAt: at || null, oldestAt: oldest || null, scannedAt: Date.now(), tickers: list, ok: failed.length < list.length };
-      if (!C) return rec;
-      return loadScan().then(function (kept) { rec.crypto = cryptoPartOf(out, kept ? kept.crypto : null); return rec; });
+      var rec = { v: 1, series: series, failed: failed, cached: cached, scanAt: at || null, oldestAt: oldest || null, scannedAt: Date.now(), tickers: list, ok: failed.length < list.length, days: DAYS };
+      return loadScan().then(function (kept) {
+        rec.qqq = qqqPartOf(out[QQQ], kept ? kept.qqq : null);
+        if (C) rec.crypto = cryptoPartOf(out, kept ? kept.crypto : null);
+        return rec;
+      });
     });
+  }
+  // QQQ's part (Model 8) from what was fetched (`g` = fetchAll's answer for QQQ) and the part kept before (`prev`):
+  //   { series: [[date, close]], at: ms the server fetched it (null: never got any), tried: ms this computer last asked }
+  // An answer that brought nothing, or something older than the part kept (olderThanKept), keeps the part kept. Nothing
+  // ever got → a part with no series: Model 8 then gives no half signal (qqq-unknown), and the record is still a Model 8
+  // record — a QQQ that keeps failing must not make every visit rescan.
+  function qqqPartOf(g, prev) {
+    var now = Date.now(), prevSeries = prev && Array.isArray(prev.series) ? prev.series : null, prevAt = prev && typeof prev.at === "number" ? prev.at : null;
+    if (g && g.series.length && !olderThanKept(g, prevSeries, prevAt)) return { series: g.series, at: g.at, tried: now };
+    if (prevSeries && prevSeries.length) return { series: prevSeries, at: prevAt, tried: now };
+    return { series: [], at: null, tried: now };
+  }
+  function qqqPartRead(q) {
+    if (!isObj(q) || !Array.isArray(q.series)) return null;
+    return { series: q.series, at: typeof q.at === "number" && isFinite(q.at) ? q.at : null, tried: typeof q.tried === "number" && isFinite(q.tried) ? q.tried : null };
+  }
+  // a scan kept from before Model 8 (2026-12-29: no days 800, or no QQQ part) is never drawn or alerted from — it is
+  // rescanned (needsScan says so). Nothing at all is old too.
+  function isOldScan(rec) { return !isObj(rec) || rec.days !== DAYS || !isObj(rec.qqq); }
+  // what every caller hands the engine for Model 8 besides the prices: scan(Object.assign({ …, }, modelInput(rec)))
+  function modelInput(rec) {
+    var q = isObj(rec) && isObj(rec.qqq) && Array.isArray(rec.qqq.series) ? rec.qqq.series : null;
+    return { model: "8", qqq: q };
   }
   // the coins' part of a scan from what was fetched (`out`) and the part kept before (`prev`):
   //   { v: 1, series: { coin: [[date, close]] }, ats: { coin: ms the server fetched it — the bars are judged at it },
@@ -438,7 +465,7 @@
         return { v: 1, series: r.series, failed: Array.isArray(r.failed) ? r.failed : [], cached: !!r.cached, scanAt: r.scanAt,
           oldestAt: typeof r.oldestAt === "number" && isFinite(r.oldestAt) ? r.oldestAt : null,
           scannedAt: typeof r.scannedAt === "number" && isFinite(r.scannedAt) ? r.scannedAt : null, tickers: Array.isArray(r.tickers) ? r.tickers : Object.keys(r.series), ok: true,
-          crypto: cryptoPartRead(r.crypto) };
+          crypto: cryptoPartRead(r.crypto), days: typeof r.days === "number" && isFinite(r.days) ? r.days : null, qqq: qqqPartRead(r.qqq) };
       }, function () { return null; });
     } catch (e) { return Promise.resolve(null); }
   }
@@ -665,8 +692,9 @@
   // ticker the settings watch (a market holiday costs one extra scan that brings the same bars) · judged by its OLDEST
   // series: around 00:00 UTC a CDN can hand back yesterday's answer for most tickers and a fresh one for a few — the
   // newest stamp would pass the stale ones off as current all day (independent review, round eight)
+  //   2026-12-29: a scan kept from the 7C days (isOldScan) is out of date whatever its time
   function needsScan(rec, tickers, now) {
-    if (!isObj(rec) || !rec.ok || !Array.isArray(rec.tickers)) return true;
+    if (!isObj(rec) || !rec.ok || !Array.isArray(rec.tickers) || isOldScan(rec)) return true;
     var at = msOf(rec.oldestAt) || msOf(rec.scanAt) || msOf(rec.scannedAt);
     if (!at || at < latestFinal(now)) return true;
     return (Array.isArray(tickers) ? tickers : []).some(function (tk) { return rec.tickers.indexOf(tk) < 0; });
@@ -726,13 +754,18 @@
   }
 
   // ---------------------------------------------------------------- alerts (the menu's count + the page's banner)
-  var KINDS = ["SELL", "REDUCE", "BUY", "TOPUP", "DIP", "DIPSELL"];   // DIP · DIPSELL: the Dip rule's (2026-12-26)
+  var KINDS = ["SELL", "REDUCE", "BUY", "TOPUP", "HALF", "HALFSELL"];   // HALF / HALFSELL: Model 8 (2026-12-29)
   // `last` must be a real date (2026-12-23, review bug 4: "22/12/2026" passed and alertDayOf threw on it — a blank /home)
   function isAlert(a) {
     return isObj(a) && typeof a.ticker === "string" && KINDS.indexOf(a.kind) >= 0 && typeof a.expiresAt === "number" && isFinite(a.expiresAt) &&
       typeof a.last === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.last) && isFinite(Date.parse(a.last + "T00:00:00Z")) && typeof a.bars === "number";
   }
-  function slim(a) { return { ticker: a.ticker, kind: a.kind, grade: a.grade, since: a.since, last: a.last, bars: a.bars, expiresAt: a.expiresAt, unconfirmed: !!a.unconfirmed }; }
+  // a Model 8 alert keeps its model "8" (a 9th key) · one without it is 7C's (kept from before the switch)
+  function slim(a) {
+    var o = { ticker: a.ticker, kind: a.kind, grade: a.grade, since: a.since, last: a.last, bars: a.bars, expiresAt: a.expiresAt, unconfirmed: !!a.unconfirmed };
+    if (a.model === "8") o.model = "8";
+    return o;
+  }
   // a coin's alert (2026-12-18): no grade, no weight — its calendar (cal "7d") and its name to show
   function isCoinAlert(a) { return isObj(a) && a.cal === "7d"; }
   function slimCoin(a) { return { ticker: a.ticker, kind: a.kind, label: typeof a.label === "string" ? a.label : a.ticker, since: a.since, last: a.last, bars: a.bars, expiresAt: a.expiresAt, cal: "7d" }; }
@@ -740,21 +773,27 @@
     var raw = readStore(KEYS.alerts);
     return isObj(raw) && Array.isArray(raw.items) ? raw.items.filter(isAlert) : [];
   }
+  // 2026-12-29 (Model 8 · final review I1): what the readers show — a coin's alert (7C by design) or a stock's from Model 8.
+  // A stock alert without model "8" is 7C's (kept from before the switch, or written by a tab opened before it): it stays
+  // stored as found, but is never shown under a Model 8 label (the page's banner · /home · the menu: sdtAlertsAt)
+  function shownAlert(a) { return isCoinAlert(a) || a.model === "8"; }
   // the alerts still running at `now` (ms · default: this computer's clock) — but for the signals the user chose not to
   // act on (2026-12-18: kept whole, left out here, so an undo brings them back)
   function readAlerts(now) {
     var t = typeof now === "number" && isFinite(now) ? now : Date.now(), sk = readSkips();
-    return storedAlerts().filter(function (a) { return a.expiresAt > t && !isSkipped(a, sk); });
+    return storedAlerts().filter(function (a) { return shownAlert(a) && a.expiresAt > t && !isSkipped(a, sk); });
   }
   function msOf(v) { return typeof v === "number" && isFinite(v) ? v : 0; }
   // the home card (round eight): the alerts still running at `now`, the stocks' scan they came from (from, ms · 0 = none),
   // whether the stocks were judged in this browser at all (a scan with no alert still writes its empty list) and the
   // coins' scan (cryptoFrom). Final review I1: the coins' scan never stands in for the stocks' — "no new signal" for
   // stocks never judged would be a guess, and its time would hide how old the stocks' list is.
+  // 2026-12-29 (Model 8 · final review I1): a list whose stocks' part has no model mark was judged by 7C — the stocks count
+  // as not judged here (from 0 · scanned false): /home asks for a scan, never says "no new signal" from 7C's scan
   function alertsInfo(now) {
     var raw = readStore(KEYS.alerts), kept = isObj(raw) && Array.isArray(raw.items), t = typeof now === "number" && isFinite(now) ? now : Date.now();
-    var from = kept ? msOf(raw.from) : 0, sk = readSkips();
-    return { items: kept ? raw.items.filter(isAlert).filter(function (a) { return a.expiresAt > t && !isSkipped(a, sk); }) : [], from: from, scanned: from > 0,
+    var from = kept && raw.model === "8" ? msOf(raw.from) : 0, sk = readSkips();
+    return { items: kept ? raw.items.filter(isAlert).filter(function (a) { return shownAlert(a) && a.expiresAt > t && !isSkipped(a, sk); }) : [], from: from, scanned: from > 0,
       cryptoFrom: kept ? msOf(raw.cryptoFrom) : 0 };
   }
 
@@ -851,107 +890,12 @@
       var d = body.data;
       if (d != null && !(isObj(d) && Array.isArray(d.entries))) throw new Error(BAD_ANSWER);
       keepSkipsOf(d == null ? [] : d.entries);
-      keepDipsOf(d != null && Array.isArray(d.trades) ? d.trades : []);   // Dip (2026-12-26): the tranches, from the same read
       return { state: "ok", error: null };
     }).then(null, function (err) {
       var hasRes = !!err && own(err, "res");
       return { state: "error", error: hasRes ? failText(err.res, null) : failText(null, err) };
     });
   }
-  // ---------------------------------------------------------------- Dip tranches (2026-12-26)
-  // docs/superpowers/specs/2026-12-26-model7c-dip-design.md. The user: "ขายออก 100% ของไม้ Dip เมื่อเคย armed แล้วและราคา
-  // กลับมา <= SMA 200" — so every scan has to know which part of a holding is its dip tranche, and when each stock's last
-  // tranche was sold (a new one only after a close above the −35% line since: the user's "ต้องรีเซ็ตก่อน"). They come
-  // from Decision Journal's fills (SystemTradingLedger.dipsOf); whoever read the journal last keeps them here, like the
-  // skips (the full page · /signals' refreshSkips), for every page's scan.
-  //   sdtDips_v1 = { v: 1, open: { TICKER: { shares, since, costThb, held? } }, exits: { TICKER: "YYYY-MM-DD" }, soldOut: { TICKER: "YYYY-MM-DD" } }
-  //   final review (2026-12-26): held = the stock's shares the fills hold (C1 — the tranche measured as its share of the
-  //   holding) · soldOut = the day each holding was last sold off (I2 — a DIP's run counts from then)
-  function isRealDay(s) { return isYmdStr(s) && isFinite(Date.parse(s + "T00:00:00Z")); }
-  function isPosNum(v) { return typeof v === "number" && isFinite(v) && v > 0; }
-  function isMap(v) { return isObj(v) && !Array.isArray(v); }
-  // anything → { open, exits, soldOut } with only what is whole: a ticker read as typed, shares a number above 0, a real
-  // date · a cost that is not a number is unknown (null), never 0 · held only when a number above 0 (else left out)
-  function cleanDips(raw) {
-    var out = { open: {}, exits: {}, soldOut: {} };
-    if (!isMap(raw)) return out;
-    var open = isMap(raw.open) ? raw.open : {};
-    Object.keys(open).forEach(function (k) {
-      var tk = parseTicker(k), d = open[k];
-      if (!tk || !isMap(d) || !isPosNum(d.shares) || !isRealDay(d.since)) return;
-      out.open[tk] = { shares: d.shares, since: d.since, costThb: typeof d.costThb === "number" && isFinite(d.costThb) && d.costThb >= 0 ? d.costThb : null };
-      if (isPosNum(d.held)) out.open[tk].held = d.held;
-    });
-    ["exits", "soldOut"].forEach(function (part) {
-      var m = isMap(raw[part]) ? raw[part] : {};
-      Object.keys(m).forEach(function (k) { var tk = parseTicker(k); if (tk && isRealDay(m[k])) out[part][tk] = m[k]; });
-    });
-    return out;
-  }
-  function readDips() { return cleanDips(readStore(KEYS.dips)); }
-  // d = SystemTradingLedger.dipsOf's answer · → true = it changed · not an object, or none kept and none to keep = nothing written
-  function keepDips(d) {
-    if (!isMap(d)) return false;
-    var c = cleanDips(d), ls = local(), text = JSON.stringify({ v: 1, open: c.open, exits: c.exits, soldOut: c.soldOut });
-    if (!ls) return false;
-    try {
-      var was = ls.getItem(KEYS.dips);
-      if (was === text || (was == null && !Object.keys(c.open).length && !Object.keys(c.exits).length && !Object.keys(c.soldOut).length)) return false;
-      ls.setItem(KEYS.dips, text);
-    } catch (e) { return false; }
-    return true;
-  }
-  function ledgerMod() { var l = root && root.SystemTradingLedger; return l && typeof l.dipsOf === "function" ? l : null; }
-  // Decision Journal's trades, just read or just changed → the tranches kept · not a list, or no ledger on the page = nothing
-  function keepDipsOf(trades) {
-    var L = ledgerMod();
-    if (!L || !Array.isArray(trades)) return false;
-    return keepDips(L.dipsOf(trades));
-  }
-  // → the engine's input { dips: { TICKER: { weight, since } }, dipExits: { TICKER: date }, soldOut: { TICKER: date } }
-  //   o = { held (heldOf), kept (readDips' shape · left out = what this browser kept), series (the scan's), now (the scan's
-  //   scanAt), fx (USD/THB), base (what 100% is worth, in baht) }
-  //   weight = the tranche's shares × the latest close × USD/THB ÷ base × 100 — in money, not shares: AI Portfolio Manager's
-  //   quantity is never updated (system-trading-pm-write.js writes value and price) · no rate or no close = its baht cost ÷
-  //   base · never more than the stock weighs · nothing to measure with (no base · no cost and no rate) = the whole holding:
-  //   a tranche not yet armed is always the whole holding when the rules were followed (a DIP is bought only on a stock not
-  //   held, and nothing is bought while the close stays under SMA 200), so the main rule leaves it alone · only a stock held
-  //   carries one (the engine's rule)
-  //   final review (C1): the money measure stays first (it sees shares bought outside the fills; the engine's slack takes
-  //   its noise) · a tranche that tells its stock's shares (held) fills in where money cannot measure (no rate · no close),
-  //   before the cost (which drifts with the price): all of it = the stock's weight exactly · a part = that part of it ·
-  //   no weight known for the stock (none typed — the engine only assumes one) and all of it = 100, even with money
-  function dipsInput(o) {
-    o = isMap(o) ? o : {};
-    var kept = isMap(o.kept) ? cleanDips(o.kept) : readDips();
-    var held = isMap(o.held) ? o.held : {}, holdings = Array.isArray(held.holdings) ? held.holdings : [], weights = isMap(held.weights) ? held.weights : {};
-    var fx = rateOf(o.fx), base = rateOf(o.base), series = isMap(o.series) ? o.series : {}, dips = {}, exits = {}, soldOut = {};
-    Object.keys(kept.exits).forEach(function (tk) { exits[tk] = kept.exits[tk]; });
-    Object.keys(kept.soldOut).forEach(function (tk) { soldOut[tk] = kept.soldOut[tk]; });
-    holdings.forEach(function (tk) {
-      var d = kept.open[tk];
-      if (!d) return;
-      var wv = weights[tk], whole = typeof wv === "number" && isFinite(wv) && wv > 0 && wv <= 100 ? wv : null, w = null;
-      var part = isPosNum(d.held) ? Math.min(1, d.shares / d.held) : null, all = part != null && part >= 1 - 1e-9;
-      var cs = base != null && fx != null ? engine().cleanSeries(series[tk], o.now) : [], close = cs.length ? cs[cs.length - 1][1] : null;
-      if (all && whole == null) w = 100;
-      else if (close != null) w = d.shares * close * fx / base * 100;
-      else if (all) w = whole;
-      else if (part != null && whole != null) w = whole * part;
-      else if (base != null && d.costThb != null) w = d.costThb / base * 100;
-      if (!(w > 0) || !isFinite(w)) w = whole != null ? whole : 100;
-      if (whole != null && w > whole) w = whole;
-      dips[tk] = { weight: Math.min(100, w), since: d.since };
-    });
-    return { dips: dips, dipExits: exits, soldOut: soldOut };
-  }
-  // the same for a scan of `rec` with what is held (heldOf): measured in AI Portfolio Manager's Portfolio Value when that
-  // is the source, else in the capital typed — never a mix of the two (round five) · USD/THB as kept (storedFx)
-  function dipsFor(cfg, held, rec, pm) {
-    var fx = storedFx(), base = held && held.pm ? (isObj(pm) && isObj(pm.view) ? pm.view.baseValue : null) : isObj(cfg) ? cfg.capitalThb : null;
-    return dipsInput({ held: held, series: rec ? rec.series : null, now: rec ? rec.scanAt : null, fx: fx ? fx.thb : null, base: base });
-  }
-
   // the list replaces what was kept — unless that came from a NEWER scan (from = the scannedAt of the scan these were
   // worked out from · none = the oldest): a tab left open on yesterday's scan must not wipe what another tab's Load
   // Latest Data found (independent review, round six) · true = it changed, and "sdt-alerts-changed" was fired once
@@ -962,9 +906,14 @@
     var kept = readStore(KEYS.alerts), keptList = isObj(kept) && Array.isArray(kept.items) ? kept.items.filter(isAlert) : [];
     var keptFrom = isObj(kept) ? msOf(kept.from) : 0, keptCoins = isObj(kept) ? msOf(kept.cryptoFrom) : 0;
     var stocks = keptList.filter(function (a) { return !isCoinAlert(a); }), coins = keptList.filter(isCoinAlert), at = keptFrom, cat = keptCoins;
+    // 2026-12-29 (Model 8 · final review I1): the list says its stocks' part was judged by Model 8 (model "8") — this code
+    // only writes Model 8's; a list from 7C, or rewritten by a tab opened before the switch (its writer drops the mark),
+    // has none, and alertsInfo then says the stocks were not judged here
+    var m8 = isObj(kept) && kept.model === "8";
     if (items !== null && !(isObj(kept) && keptFrom > msOf(from))) {
       stocks = (Array.isArray(items) ? items : []).filter(function (a) { return isAlert(a) && !isCoinAlert(a); }).map(slim);
       at = msOf(from);
+      m8 = true;
     }
     if (isObj(crypto) && !(keptCoins > msOf(crypto.from))) {
       coins = (Array.isArray(crypto.items) ? crypto.items : []).filter(function (a) { return isAlert(a) && isCoinAlert(a); }).map(slimCoin);
@@ -972,6 +921,7 @@
     }
     var list = stocks.concat(coins), doc = { v: 1, items: list, from: at };
     if (cat > 0) doc.cryptoFrom = cat;
+    if (m8) doc.model = "8";
     var text = JSON.stringify(doc);
     var ls = local();
     if (!ls) return false;
@@ -1000,9 +950,8 @@
   function alertsFrom(cfg, rec, pm) {
     if (!rec) return null;
     if (cfg.source === "pm" && !(isObj(pm) && pm.state === "ok")) return null;
-    var ST = engine(), held = heldOf(cfg, pm), dp = dipsFor(cfg, held, rec, pm);
-    var res = ST.scan({ series: rec.series, holdings: held.holdings, weights: held.weights, outside: held.outsidePct, capital: null, now: rec.scanAt, watchlist: watchlistOf(cfg),
-      dips: dp.dips, dipExits: dp.dipExits, soldOut: dp.soldOut });
+    var ST = engine(), held = heldOf(cfg, pm), mi = modelInput(rec);
+    var res = ST.scan({ series: rec.series, holdings: held.holdings, weights: held.weights, outside: held.outsidePct, capital: null, now: rec.scanAt, watchlist: watchlistOf(cfg), model: mi.model, qqq: mi.qqq });
     writeAlerts(ST.alertsOf(res), rec.scannedAt);
     return res;
   }
@@ -1069,10 +1018,9 @@
     storedFx: storedFx, loadFx: loadFx, scanDue: scanDue, clearDue: clearDue, onRevalued: onRevalued,
     readAlerts: readAlerts, writeAlerts: writeAlerts, alertsInfo: alertsInfo,
     skipsOf: skipsOf, readSkips: readSkips, writeSkips: writeSkips, keepSkipsOf: keepSkipsOf, isSkipped: isSkipped, refreshSkips: refreshSkips,
-    readDips: readDips, keepDips: keepDips, keepDipsOf: keepDipsOf, dipsInput: dipsInput, dipsFor: dipsFor,
     copyOf: copyOf, publishConfig: publishConfig, schedulePublish: schedulePublish, readRemoteConfig: readRemoteConfig, keptRemoteConfig: keptRemoteConfig,
     ownConfig: ownConfig, lastCopy: lastCopy, conflictOf: conflictOf, pushMine: pushMine, adoptCopy: adoptCopy,
-    latestFinal: latestFinal, needsScan: needsScan,
+    latestFinal: latestFinal, needsScan: needsScan, isOldScan: isOldScan, modelInput: modelInput, DAYS: DAYS, QQQ: QQQ,
     backgroundScan: backgroundScan, setPageScan: setPageScan, onDataLoaded: onDataLoaded
   };
   if (typeof window !== "undefined") window.SystemTradingStore = SystemTradingStore;

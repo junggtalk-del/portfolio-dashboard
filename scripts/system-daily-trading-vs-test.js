@@ -158,13 +158,17 @@ function step(fn) { steps.push(fn); }
 step(function () {
   console.log("== the module ==");
   var H = card();
-  t("public/system-daily-trading-vs.js loads → window.SystemDailyTradingVs sdtv-3 (2026-12-26: + the Dip rule)", !!H.V && H.V.VERSION === "sdtv-3");
+  t("public/system-daily-trading-vs.js loads → window.SystemDailyTradingVs sdtv-3 (2026-12-29: + Model 8 — QQQ into the book, HALF / HALFSELL)", !!H.V && H.V.VERSION === "sdtv-3");
   if (!H.V) return Promise.reject(new Error("module missing"));
   t("DOC_URL /api/portfolio?doc=sdtport · PENDING_KEY sdtPortPending_v1 · RATES_KEY sdtPortRates_v1",
     H.V.DOC_URL === "/api/portfolio?doc=sdtport" && H.V.PENDING_KEY === "sdtPortPending_v1" && H.V.RATES_KEY === "sdtPortRates_v1");
   t("cardHtml is pure: the same model → the same text, with the title", typeof H.V.cardHtml === "function" &&
     H.V.cardHtml({ read: "ok", run: null, start: { ok: false, why: "x" } }) === H.V.cardHtml({ read: "ok", run: null, start: { ok: false, why: "x" } }) &&
     /พอร์ตจริง vs พอร์ตตามระบบ/.test(H.V.cardHtml({ read: "ok", run: null, start: { ok: true, why: "" } })));
+  // 2026-12-29: a run started now trades Model 8 (the port's book days from M8_FROM) — the card before a run says so
+  var pre8 = H.V.cardHtml({ read: "ok", run: null, start: { ok: true, why: "" } });
+  t("Model 8: before a run, the card's subtitle reads Model 8 เทียบกับที่คุณทำจริง and its intro says the system trades on Model 8's signals — no Model 7C left",
+    /<span class="sdt-tr-sub">Model 8 เทียบกับที่คุณทำจริง<\/span>/.test(pre8) && /ซื้อขายเองตามสัญญาณ Model 8 และจดทุกไม้ไว้ถาวร/.test(pre8) && pre8.indexOf("7C") < 0, pre8.slice(0, 400));
 });
 
 // ---------------------------------------------------------------- 2026-12-24: QQQM bought and held — the chart's third line
@@ -463,27 +467,6 @@ function runTo17() {
 // the rates as kept: 17 + 18 Dec, fetched at `at`
 function keptRates(at) { return { sdtPortRates_v1: { from: "2026-12-07", rates: { "2026-12-17": 35, "2026-12-18": 35 }, fetchedAt: Date.parse(at) } }; }
 step(function () {
-  // 2026-12-26 · the Dip rule in the system's book (sdtp-3): its trades and orders name the dip in the page's words · a SELL
-  //   that leaves an unarmed tranche says how many shares it keeps
-  console.log("== Dip in the system's book ==");
-  var V = card().V, m = benchModel({ ticker: "QQQM", pct: 3.5, date: "2026-12-18" });
-  m.run.trades = [{ date: "2026-12-18", ticker: "CCC", side: "buy", shares: 2.5, price: 10, thb: 875, cost: 2.63, why: "DIP" },
-    { date: "2026-12-18", ticker: "BBB", side: "sell", shares: 3, price: 10, thb: 1050, cost: 3.15, why: "DIPSELL" }];
-  m.run.orders = [{ ticker: "AAA", side: "sell", shares: 20, why: "SELL", keep: 10 }, { ticker: "CCC", side: "buy", shares: 2.5, why: "DIP" }];
-  var x = text(V.cardHtml(m)), xl = text(V.cardHtml(Object.assign({}, m, { locked: true })));
-  t("the book names its dip trades: ซื้อ Dip (CCC) · ขาย Dip (BBB) — not the bare DIP / DIPSELL", /ซื้อ Dip/.test(x) && /ขาย Dip/.test(x) && !/\bDIPSELL\b/.test(x) && !/\(DIP\)/.test(x), x.slice(0, 900));
-  t("the orders line: ขาย AAA 20 หุ้น (SELL) · เก็บไม้ Dip 10 หุ้น · ซื้อ CCC 2.5 หุ้น (ซื้อ Dip)",
-    /ขาย AAA 20 หุ้น \(SELL\) · เก็บไม้ Dip 10 หุ้น/.test(x) && /ซื้อ CCC 2\.5 หุ้น \(ซื้อ Dip\)/.test(x), (/ระบบจะทำวันทำการถัดไป:[^\n]*/.exec(x) || [""])[0].slice(0, 300));
-  t("…locked: the shares kept are XXX like every share count", /เก็บไม้ Dip XXX หุ้น/.test(xl) && !/เก็บไม้ Dip 10/.test(xl));
-  // the model passes keep through from the book (the card opened on a run whose last day ordered a SELL that keeps a tranche)
-  var run = runTo17(), last = run.book[run.book.length - 1];
-  last.system.orders = [{ ticker: "AAA", side: "sell", shares: 5, why: "SELL", keep: 5 }];
-  var H = card({ server: { v: 1, run: run, past: [] }, local: keptRates("2026-12-17T23:00:00.000Z"), ctx: { pm: { state: "ok", sleeve: FS } } });
-  return H.api.open().then(settle).then(function () {
-    t("…read from the book: the orders line says เก็บไม้ Dip 5 หุ้น", /ขาย AAA 5 หุ้น \(SELL\) · เก็บไม้ Dip 5 หุ้น/.test(text(H.html())), text(H.html()).slice(0, 600));
-  });
-});
-step(function () {
   console.log("== final review I4: a rate already kept is final ==");
   // fetched 18 Dec 15:30 UTC — after the ECB published 18 Dec's rate, before the 16:00 UTC rule — and Frankfurter down now
   var H = card({ server: { v: 1, run: runTo17(), past: [] }, local: keptRates("2026-12-18T15:30:00.000Z"), ctx: { pm: { state: "ok", sleeve: FS } } });
@@ -550,6 +533,24 @@ step(function () {
   });
 });
 function isObjT(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
+// ---------------------------------------------------------------- 2026-12-29: Model 8 — the book needs QQQ's closes
+step(function () {
+  console.log("== Model 8: QQQ goes into the book · HALF / HALFSELL said in Thai ==");
+  var QQ = seriesTo("2026-12-18").AAA;
+  var H = card({ server: { v: 1, run: runTo17(), past: [] }, local: keptRates("2026-12-18T17:00:00.000Z"), ctx: { pm: { state: "ok", sleeve: FS }, qqq: QQ } });
+  var seen = [];
+  var real = H.P.advance;
+  H.P.advance = function (run, input) { seen.push(input); return real.apply(this, arguments); };
+  return H.api.open().then(function () { return H.api.update(); }).then(settle).then(function () {
+    H.P.advance = real;
+    t("the advance input carries ctx().qqq (the scan's QQQ part)", seen.length > 0 && seen.every(function (x) { return x && x.qqq === QQ; }),
+      seen.map(function (x) { return x && Array.isArray(x.qqq) ? x.qqq.length : x && x.qqq; }));
+    var m = benchModel({ ticker: "QQQM", pct: 3.5, date: "2026-12-18" });
+    m.run.orders = [{ side: "buy", ticker: "AAA", shares: 3, why: "HALF" }, { side: "sell", ticker: "BBB", shares: 2, why: "HALFSELL" }];
+    var x = text(H.V.cardHtml(m));
+    t("WHY_TH: an order HALF reads (ซื้อครึ่งไม้) · HALFSELL reads (ขายครึ่งไม้)", /\(ซื้อครึ่งไม้\)/.test(x) && /\(ขายครึ่งไม้\)/.test(x), x.slice(0, 600));
+  });
+});
 
 steps.reduce(function (p, fn) { return p.then(fn); }, Promise.resolve()).catch(function (e) {
   fail++;

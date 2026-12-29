@@ -1,6 +1,7 @@
 "use strict";
 // ============================================================
-// /signals — the phone page of Model 7C signals (public/signals-page.js · 2026-12-17 · round eight)
+// /signals — the phone page of Model 8 signals (public/signals-page.js · 2026-12-17 · round eight · Model 8 2026-12-29;
+//   the coins keep Model 7C)
 //   node scripts/signals-page-test.js
 //
 // spec: docs/superpowers/specs/2026-12-17-sdt-signals-home-mobile-design.md §2
@@ -103,7 +104,7 @@ function load(o) {
   vm.createContext(ctx);
   // 2026-12-18: o.crypto loads system-trading-crypto.js (BTC + ETH) as signals.html does — left out, the page is the
   // stocks' page the older checks were written against (their request counts have no coin in them)
-  ["technical-indicators.js", "system-trading-engine.js"].concat(o.crypto ? ["system-trading-crypto.js"] : [], ["foreign-sleeve.js", "system-trading-pm.js", "system-trading-ledger.js", "system-trading-store.js"]).forEach(function (f) { vm.runInContext(read(f), ctx, { filename: f }); });
+  ["technical-indicators.js", "model8-rules.js", "system-trading-engine.js"].concat(o.crypto ? ["system-trading-crypto.js"] : [], ["foreign-sleeve.js", "system-trading-pm.js", "system-trading-store.js"]).forEach(function (f) { vm.runInContext(read(f), ctx, { filename: f }); });
   var src = null;
   try { src = read("signals-page.js"); } catch (e) { src = null; }
   if (src) vm.runInContext(src, ctx, { filename: "signals-page.js" });
@@ -117,7 +118,9 @@ function text(h) { return h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "); }
 function keptScan(tickers, at) {
   var ST = load().ctx.SystemTrading, series = {};
   (tickers || COPY_TK).forEach(function (tk) { series[tk] = ST.cleanSeries(world(tk), at); });
-  return { v: 1, series: series, failed: [], cached: false, scanAt: at, scannedAt: at, tickers: (tickers || COPY_TK).slice(), ok: true };
+  // 2026-12-29 (Model 8): days 800 and a QQQ part — a kept scan without them is a 7C one (isOldScan) and is scanned again
+  return { v: 1, series: series, failed: [], cached: false, scanAt: at, scannedAt: at, tickers: (tickers || COPY_TK).slice(), ok: true, days: 800,
+    qqq: { series: ST.cleanSeries(world("QQQ"), at), at: at, tried: at } };
 }
 var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
 
@@ -131,10 +134,11 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   t("a document still loading: nothing fetched yet", A.log.length === 0);
   (A.doc.listeners.DOMContentLoaded || []).forEach(function (fn) { fn({}); });
   var firstHtml = A.root.innerHTML;
-  t("it draws at once, before any answer: the title and a first-scan line", /สัญญาณ Model 7C/.test(firstHtml) && /กำลัง/.test(firstHtml), firstHtml.slice(0, 300));
+  t("it draws at once, before any answer: the title and a first-scan line", /สัญญาณ Model 8/.test(firstHtml) && !/Model 7C/.test(firstHtml) && /กำลัง/.test(firstHtml), firstHtml.slice(0, 300));
   await A.P.open(A.root);
   var h = A.root.innerHTML;
-  t("the copy was read (GET ?doc=sdt) and the copy's 6 tickers were scanned", A.log.indexOf("GET /api/portfolio?doc=sdt") >= 0 && A.calls.length === 6, { log: A.log.slice(0, 4), n: A.calls.length });
+  t("the copy was read (GET ?doc=sdt) and the copy's 6 tickers were scanned, then QQQ (Model 8's half lot · days 800)", A.log.indexOf("GET /api/portfolio?doc=sdt") >= 0 && A.calls.length === 7 &&
+    A.calls[6] === "/api/ohlc?symbol=QQQ&days=800", { log: A.log.slice(0, 4), n: A.calls.length });
   t("nothing was written to the server (every call a GET)", A.log.every(function (l) { return l.indexOf("GET ") === 0; }), A.log);
   t("source manual: AI Portfolio Manager is still read (harmless), but the copy's holdings are the ones judged", /data-tk="META"/.test(h) && /data-tk="HOOD"/.test(h));
   function pos(s) { return h.indexOf('data-tk="' + s + '"'); }
@@ -167,32 +171,32 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   B.root.click("scan");
   await B.P.state.busy;
   await new Promise(function (r) { setTimeout(r, 5); });
-  t("สแกนใหม่ forces a scan (6 requests)", B.calls.length === 6, B.calls.length);
+  t("สแกนใหม่ forces a scan (6 requests + QQQ)", B.calls.length === 7, B.calls.length);
 
   // ---- the rescan rule ----
   console.log("== when the phone scans again ==");
   var C = load({ remote: COPY, local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: 1, at: 1 } }, big: { sdt_scan_v1: keptScan(null, Date.parse("2026-12-14T23:59:00Z")) } });
   await C.P.open(C.root);
-  t("a kept scan from before Tuesday 00:00Z (Monday's close not final then) → scanned again", C.calls.length === 6, C.calls.length);
+  t("a kept scan from before Tuesday 00:00Z (Monday's close not final then) → scanned again", C.calls.length === 7, C.calls.length);
   var Cm = load({ remote: COPY, now: Date.parse("2026-12-14T03:00:00Z"), local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: 1, at: 1 } }, big: { sdt_scan_v1: keptScan(null, Date.parse("2026-12-12T08:00:00Z")) } });
   await Cm.P.open(Cm.root);
   t("Monday morning with Saturday's scan → no scan (no close over the weekend)", Cm.calls.length === 0, Cm.calls.length);
   var more = JSON.parse(JSON.stringify(COPY)); more.config.tickers.push("NVDA"); more.config.gradeOf.NVDA = "C";
   var D = load({ remote: more, local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: 1, at: 1 } }, big: { sdt_scan_v1: keptScan(null, AT_FRESH) } });
   await D.P.open(D.root);
-  t("the copy now watches NVDA, which the kept scan lacks → scanned again with 7 tickers", D.calls.length === 7 && D.calls.some(function (u) { return u.indexOf("NVDA") > 0; }), D.calls.length);
+  t("the copy now watches NVDA, which the kept scan lacks → scanned again with 7 tickers (+ QQQ)", D.calls.length === 8 && D.calls.some(function (u) { return u.indexOf("NVDA") > 0; }), D.calls.length);
 
   // ---- no copy on the server → defaults ----
   console.log("== no copy ==");
   var E = load({ remote: undefined, pm: PM_OK });
   await E.P.open(E.root);
   var eh = E.root.innerHTML;
-  t("no copy on the server → Model 7C's 19 tickers are scanned", E.calls.length === 19, E.calls.length);
+  t("no copy on the server → the default 19 tickers are scanned (+ QQQ)", E.calls.length === 20, E.calls.length);
   t("…with a yellow note saying so and how to send one", /sg-note sg-note-warn/.test(eh) && /ใช้ค่าตั้งมาตรฐาน/.test(eh) && /System Daily Trading บนคอม/.test(eh), eh.slice(0, 600));
   t("…holdings from AI Portfolio Manager: META (held, crashing) is a SELL", /sg-kind">SELL</.test(card(eh, "META")) && /ถืออยู่ 18\.75%/.test(card(eh, "META")), text(card(eh, "META")));
   var Ek = load({ remote: undefined, pm: PM_OK, local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: 1, at: 1 } } });
   await Ek.P.open(Ek.root);
-  t("the server says there is no copy any more → the kept one is dropped and the defaults are used", !Ek.store.sdtRemoteConfig_v1 && Ek.calls.length === 19 && /ใช้ค่าตั้งมาตรฐาน/.test(Ek.root.innerHTML));
+  t("the server says there is no copy any more → the kept one is dropped and the defaults are used", !Ek.store.sdtRemoteConfig_v1 && Ek.calls.length === 20 && /ใช้ค่าตั้งมาตรฐาน/.test(Ek.root.innerHTML));
   var Ee = load({ remote: 500, local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: 1, at: 1 } }, big: { sdt_scan_v1: keptScan(null, AT_FRESH) } });
   await Ee.P.open(Ee.root);
   t("the copy cannot be read → the kept one is used, with a quiet note", /data-tk="HOOD"/.test(Ee.root.innerHTML) && /อ่านค่าตั้งล่าสุดไม่ได้/.test(Ee.root.innerHTML) && !/sg-note-warn/.test(Ee.root.innerHTML), Ee.root.innerHTML.slice(0, 500));
@@ -249,7 +253,7 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   R.doc.visibilityState = "visible";
   fire(R.doc.listeners.visibilitychange, { type: "visibilitychange" });
   await settle(R);
-  t("brought back after Wednesday 00:00 UTC (Tuesday's close final) → it scans again", R.calls.length === n0 + COPY_TK.length, R.calls.length - n0);
+  t("brought back after Wednesday 00:00 UTC (Tuesday's close final) → it scans again", R.calls.length === n0 + COPY_TK.length + 1, R.calls.length - n0);
   t("…and the status line shows the new scan (16 ธ.ค. 08:00 น.)", /สแกน 16 ธ\.ค\. 08:00 น\./.test(R.root.innerHTML), R.root.innerHTML.slice(0, 300));
   var Q = load({ remote: COPY, big: { sdt_scan_v1: keptScan(null, AT_FRESH) } });
   await Q.P.open(Q.root);
@@ -258,7 +262,7 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   Q.clock.now = Date.parse("2026-12-16T01:00:00.000Z");
   fire(Q.win.pageshow, { type: "pageshow", persisted: true });
   await settle(Q);
-  t("pageshow from the back-forward cache → scans again too", Q.calls.length === nq + COPY_TK.length, Q.calls.length - nq);
+  t("pageshow from the back-forward cache → scans again too", Q.calls.length === nq + COPY_TK.length + 1, Q.calls.length - nq);
   t("…and the day count moved: META SELL is now day 2/3", /วันที่ 2\/3/.test(card(Q.root.innerHTML, "META")), card(Q.root.innerHTML, "META"));
 
   // ---- 2026-12-18 · the user: "หน้าเวบ แสดง 3 สัญญาณ แต่หน้า mobile แสดง 2 สัญญาณ" — this browser keeps settings of its
@@ -268,7 +272,7 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   var W = load({ remote: COPY, local: { sdtConfig_v2: MINE } });
   await W.P.open(W.root);
   var wh = W.root.innerHTML;
-  t("own settings that differ from the copy: still judged with the copy (its 6 tickers scanned · META's SELL shown)", W.calls.length === 6 && /data-tk="META"/.test(wh), W.calls.length);
+  t("own settings that differ from the copy: still judged with the copy (its 6 tickers + QQQ scanned · META's SELL shown)", W.calls.length === 7 && /data-tk="META"/.test(wh), W.calls.length);
   t("…a yellow note says the full page on this browser uses another set, and how they differ: หน้าเต็มมี CRWD · ชุดนี้ไม่มี",
     /sg-note-warn/.test(wh) && text(wh).indexOf("หน้าเต็มในเครื่องนี้ใช้ค่าตั้งอีกชุด") >= 0 && text(wh).indexOf("หน้าเต็มมี CRWD · ชุดนี้ไม่มี") >= 0, text(wh).slice(0, 500));
   t("…and sends the user to the full page to pick", text(wh).indexOf("เปิดหน้าเต็มเพื่อเลือกชุดที่จะใช้") >= 0);
@@ -300,7 +304,7 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   var fullScan = keptScan(MINE.tickers, STALE);
   var X = load({ remote: COPY, local: { sdtConfig_v2: MINE }, big: { sdt_scan_v1: fullScan } });
   await X.P.open(X.root);
-  t("own settings watch CRWD, the copy does not: /signals still scans the copy's 6", X.calls.length === 6 && !X.calls.some(function (u) { return u.indexOf("CRWD") > 0; }), X.calls.length);
+  t("own settings watch CRWD, the copy does not: /signals still scans the copy's 6", X.calls.length === 7 && !X.calls.some(function (u) { return u.indexOf("CRWD") > 0; }), X.calls.length);
   t("…and shows what it scanned (META's SELL)", /data-tk="META"/.test(X.root.innerHTML));
   var xk = X.kept("sdt_scan_v1");
   t("…but the scan the full page reads back is NOT replaced by the narrower one: CRWD's prices stay kept",
@@ -313,7 +317,7 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   var XD = load({ remote: COPY, local: { sdtConfig_v2: { capitalThb: 500000 } }, big: { sdt_scan_v1: keptScan(null, STALE) } });
   await XD.P.open(XD.root);
   var xdk = XD.kept("sdt_scan_v1");
-  t("own settings that never named tickers watch Model 7C's 19: a scan of the copy's 6 is not kept for the full page",
+  t("own settings that never named tickers watch the default 19: a scan of the copy's 6 is not kept for the full page",
     !!xdk && xdk.scannedAt === STALE, xdk && xdk.scannedAt);
 
   // ---- 2026-12-18 · บันทึกว่าไม่ทำ (the user: "เผื่ออยากจะถือ หรือ อยากจะไม่ทำตามกฎ"): a signal the user chose not to act on
@@ -369,7 +373,8 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   var CA = load({ crypto: true, remote: COPY, series: cworld });
   await CA.P.open(CA.root);
   var ch = CA.root.innerHTML, cs = cxSec(ch);
-  t("with the crypto module: one scan = the copy's 6 tickers + BTC-USD + ETH-USD (8 requests)", CA.calls.length === 8 && CA.calls.indexOf("/api/ohlc?symbol=BTC-USD&days=420") >= 0 && CA.calls.indexOf("/api/ohlc?symbol=ETH-USD&days=420") >= 0, CA.calls);
+  t("with the crypto module: one scan = the copy's 6 tickers + BTC-USD + ETH-USD + QQQ last (9 requests)", CA.calls.length === 9 && CA.calls.indexOf("/api/ohlc?symbol=BTC-USD&days=800") >= 0 && CA.calls.indexOf("/api/ohlc?symbol=ETH-USD&days=800") >= 0 &&
+    CA.calls[8] === "/api/ohlc?symbol=QQQ&days=800", CA.calls);
   t("a crypto section under the stocks' cards: คริปโต · signal only · no money · the close judged", cs !== "" && ch.indexOf("sg-list") < ch.indexOf('<section class="sg-crypto') &&
     /คริปโต/.test(cs) && /สัญญาณอย่างเดียว ไม่คิดเงิน/.test(cs) && /นับแท่งทุกวัน/.test(cs) && /ราคาปิด 14 ธ\.ค\./.test(cs), cs.slice(0, 400));
   var cb = coinOf(cs, "BTC-USD"), ce = coinOf(cs, "ETH-USD");
@@ -396,7 +401,7 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   await CK.P.open(CK.root);
   var ckept = CK.kept("sdt_scan_v1");
   t("a kept scan with no coins in it: only BTC-USD and ETH-USD are fetched (2 requests) — the stocks are not fetched again",
-    same(CK.calls, ["/api/ohlc?symbol=BTC-USD&days=420", "/api/ohlc?symbol=ETH-USD&days=420"]), CK.calls);
+    same(CK.calls, ["/api/ohlc?symbol=BTC-USD&days=800", "/api/ohlc?symbol=ETH-USD&days=800"]), CK.calls);
   t("…the coins are kept on that scan (its stocks untouched) · drawn", !!ckept.crypto && ckept.crypto.series["BTC-USD"].length > 200 && same(ckept.tickers, COPY_TK) && ckept.scanAt === AT_FRESH && /sg-k-sell/.test(coinOf(cxSec(CK.root.innerHTML), "BTC-USD")), ckept.tickers);
   var CF = load({ crypto: true, remote: COPY, series: cworld, big: { sdt_scan_v1: ckept } });
   await CF.P.open(CF.root);
@@ -416,81 +421,101 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   t("the coins' prices are the server's backup copy → the crypto section says so (as the full page does)",
     /ข้อมูลสำรองของเซิร์ฟเวอร์/.test(cxSec(CC.root.innerHTML)) && !/ข้อมูลสำรองของเซิร์ฟเวอร์/.test(cxSec(CA.root.innerHTML)), cxSec(CC.root.innerHTML).slice(0, 600));
 
+  // ---- 2026-12-29 · Model 8 (the user replaced Model 7C for stocks): SMA 225 + the half lot (EMA 12 crosses above EMA 26
+  // · QQQ not below its SMA 150 · half the grade's target · 3 days). The phone scans with it — QQQ fetched last — and a scan
+  // kept from the 7C days (no days 800, no QQQ part) is never drawn: it is scanned again. The coins keep Model 7C. ----
+  console.log("== Model 8 ==");
+  var M = load({ remote: COPY }), seen = [], realScan = M.ctx.SystemTrading.scan;
+  M.ctx.SystemTrading.scan = function (inp) { seen.push(inp); return realScan.apply(this, arguments); };
+  await M.P.open(M.root);
+  var lastIn = seen[seen.length - 1];
+  t("scans with model 8: every engine call says model \"8\" and hands it QQQ's closes (the scan's QQQ part)",
+    seen.length > 0 && seen.every(function (i) { return i.model === "8"; }) && !!lastIn && Array.isArray(lastIn.qqq) && lastIn.qqq.length === 288,
+    seen.map(function (i) { return [i.model, Array.isArray(i.qqq) ? i.qqq.length : i.qqq]; }));
+  t("…QQQ is the last request (days 800) and the scan kept has its QQQ part and days 800",
+    M.calls[M.calls.length - 1] === "/api/ohlc?symbol=QQQ&days=800" && M.kept("sdt_scan_v1").days === 800 && M.kept("sdt_scan_v1").qqq.series.length === 288, M.calls);
+  var mal = JSON.parse(M.store.sdtAlerts_v1 || "null");
+  t("…the alerts written carry model 8", !!mal && mal.items.length === 4 && mal.items.every(function (a) { return a.model === "8"; }), mal);
+
+  var OLD = keptScan(null, AT_FRESH);
+  delete OLD.days; delete OLD.qqq;
+  var gateO;
+  var O = load({ remote: COPY, local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: COPY.config.savedAt, at: NOW - 3600e3 } }, big: { sdt_scan_v1: OLD },
+    gate: new Promise(function (r) { gateO = r; }) });
+  var openingO = O.P.open(O.root);
+  await new Promise(function (r) { setTimeout(r, 5); });
+  var oh = O.root.innerHTML;
+  t("old scan triggers a scan: a scan kept from Model 7C (fresh by the clock, no days 800, no QQQ) is not drawn — กำลังสแกนใหม่สำหรับ Model 8…, no card",
+    /กำลังสแกนใหม่สำหรับ Model 8/.test(oh) && !/<article/.test(oh), oh.slice(0, 500));
+  gateO();
+  await openingO;
+  t("…it is scanned again at once (the copy's 6 + QQQ), then judged: META's SELL", O.calls.length === 7 && /sg-kind">SELL</.test(card(O.root.innerHTML, "META")), O.calls.length);
+  t("…the scan kept is a Model 8 one now (days 800 · a QQQ part)", O.kept("sdt_scan_v1").days === 800 && Array.isArray(O.kept("sdt_scan_v1").qqq.series));
+  var OF = load({ remote: COPY, big: { sdt_scan_v1: OLD }, series: function () { return undefined; } });
+  await OF.P.open(OF.root);
+  t("…a Model 7C scan and no price now: still no card from it — a red card with a retry · no alert list written",
+    /sg-block/.test(OF.root.innerHTML) && /data-sg="retry"/.test(OF.root.innerHTML) && !/<article/.test(OF.root.innerHTML) && !OF.store.sdtAlerts_v1, OF.root.innerHTML.slice(0, 500));
+
+  // the half lot: AMZN (B, not held) on a fresh bounce cross → HALF · HOOD (C, held 2% — a half-sized lot) whose cross broke → HALFSELL
+  var L8 = load(), TIx = L8.ctx.AITechnicalIndicators, M8x = L8.ctx.Model8Rules;
+  function upF(cl) { var a = TIx.calculateEMA(cl, 12), b = TIx.calculateEMA(cl, 26); return cl.map(function (_, i) { return typeof a[i] === "number" && typeof b[i] === "number" ? a[i] > b[i] : null; }); }
+  var BOUNCE = chain(300, [[200, 0.5], [60, -2], [40, 1.5]]), BF = upF(BOUNCE), BX = -1;   // a rise, a fall, a bounce
+  for (var bi = 230; bi < BOUNCE.length && BX < 0; bi++) if (BF[bi] === true && BF[bi - 1] === false) BX = bi;
+  function halfC(day) { return BOUNCE.slice(0, BX + day); }   // the cross is day 1
+  function brokenC() { var c = halfC(3).slice(), k = 0; while (upF(c)[c.length - 1] !== false && k++ < 40) c.push(Math.round((c[c.length - 1] - 3) * 100) / 100); return c; }
+  var QQQ_UP = bars(chain(100, [[288, 0.2]]));
+  function world8(tk) { return tk === "QQQ" ? QQQ_UP : tk === "AMZN" ? bars(halfC(2)) : tk === "HOOD" ? bars(brokenC()) : world(tk); }
+  var ep8 = M8x ? M8x.halfEpisode(bars(halfC(2)), QQQ_UP) : null, epH = M8x ? M8x.halfEpisode(bars(brokenC()), QQQ_UP) : null;
+  t("Model 8 fixtures: AMZN's cross is fresh (open · day 2) · HOOD's is broken", !!ep8 && ep8.state === "open" && ep8.day === 2 && !!epH && epH.state === "broken", [BX, ep8, epH]);
+  var H8 = load({ remote: COPY, series: world8 });
+  await H8.P.open(H8.root);
+  var h8 = H8.root.innerHTML;
+  function pos8(s) { return h8.indexOf('data-tk="' + s + '"'); }
+  t("HALF row label and detail — order: SELL (META) → ขายครึ่งไม้ (HOOD) → REDUCE 50% (MSFT) → BUY (SHOP) → ซื้อครึ่งไม้ (AMZN)",
+    pos8("META") > 0 && pos8("META") < pos8("HOOD") && pos8("HOOD") < pos8("MSFT") && pos8("MSFT") < pos8("SHOP") && pos8("SHOP") < pos8("AMZN"),
+    [pos8("META"), pos8("HOOD"), pos8("MSFT"), pos8("SHOP"), pos8("AMZN")]);
+  var cA = card(h8, "AMZN"), cH = card(h8, "HOOD");
+  function dm(ymd) { return Number(String(ymd).slice(8, 10)) + " ธ.ค."; }
+  t("…HALF card: ซื้อครึ่งไม้ · Grade B · ยังไม่ถือ → ซื้อครึ่งไม้ 4% (half of B's 8%) · buy-side class · since the cross",
+    /sg-sig sg-k-half"/.test(cA) && /sg-kind">ซื้อครึ่งไม้</.test(cA) && /Grade B/.test(cA) && /ยังไม่ถือ → ซื้อครึ่งไม้ 4%/.test(text(cA)) &&
+      !!ep8 && text(cA).indexOf("เงื่อนไขครบตั้งแต่ " + dm(ep8.cross)) >= 0 && /aria-label="วันที่ [123] จาก 3"/.test(cA), text(cA));
+  t("…HALFSELL card: ขายครึ่งไม้ · Grade C · ถืออยู่ 2% → ขายหมด · sell-side class · since EMA turned down",
+    /sg-sig sg-k-halfsell"/.test(cH) && /sg-kind">ขายครึ่งไม้</.test(cH) && /Grade C/.test(cH) && /ถืออยู่ 2% → ขายหมด/.test(text(cH)) &&
+      !!epH && text(cH).indexOf("เงื่อนไขครบตั้งแต่ " + dm(epH.since)) >= 0, text(cH));
+  var al8 = JSON.parse(H8.store.sdtAlerts_v1 || "null");
+  t("…the alerts written: AMZN HALF (since the cross) and HOOD HALFSELL beside the others",
+    !!al8 && !!ep8 && al8.items.some(function (a) { return a.ticker === "AMZN" && a.kind === "HALF" && a.since === ep8.cross; }) &&
+      al8.items.some(function (a) { return a.ticker === "HOOD" && a.kind === "HALFSELL"; }), al8 && al8.items.map(function (a) { return a.ticker + ":" + a.kind + ":" + a.since; }));
+  var Y8 = load({ remote: COPY, series: world8, journal: { v: 1, updatedAt: "x", trades: [], entries: [skipE("h1", "AMZN", "HALF", ep8 ? ep8.cross : LAST)] } });
+  await Y8.P.open(Y8.root);
+  t("…a HALF the user chose not to act on: no card · the quiet line says ซื้อครึ่งไม้ AMZN ไม่ซื้อ",
+    card(Y8.root.innerHTML, "AMZN") === "" && /ซื้อครึ่งไม้ AMZN ไม่ซื้อ/.test(text(Y8.root.innerHTML)), text(Y8.root.innerHTML).slice(0, 700));
+  var nc = load().P.html({ list: [{ kind: "HALF", ticker: "AMZN", grade: "B", day: 1, total: 3, since: LAST, close: 10, date: LAST, cur: 0, target: 0, noCash: true }], scannedAt: NOW, asOf: LAST, watchedN: 1, heldN: 0, notes: [] });
+  t("…a HALF with no cash left (weight 0) still shows and says so — the user decides (never ซื้อครึ่งไม้ 0%)",
+    /ยังไม่ถือ → ซื้อครึ่งไม้ — ระบบไม่มีเงินเหลือสำหรับครึ่งไม้นี้ ซื้อได้ถ้าคุณเติมเงิน/.test(text(nc)) && !/ซื้อครึ่งไม้ 0%/.test(nc), text(nc));
+  t("the coins keep Model 7C: the crypto section is still named so", /aria-label="สัญญาณ Model 7C ของคริปโต"/.test(read("signals-page.js")));
+  t("no copy on the server: the yellow note names Model 8's defaults", /ใช้ค่าตั้งมาตรฐาน \(Model 8 19 ตัว/.test(eh) && !/Model 7C/.test(eh), eh.slice(0, 400));
+  t("the footer says the rules are Model 8's", /ตามกฎ Model 8 ที่คุณตั้งไว้/.test(h8) && !/ตามกฎ Model 7C/.test(h8));
+
   // ---- escaping ----
   var K = load();
   var evil = K.P.html({ list: [{ kind: "SELL", ticker: "<img>", grade: "<b>", day: 1, total: 3, since: "2026-12-14", close: 1, date: "2026-12-14", cur: 1, target: 0 }], scannedAt: NOW, asOf: LAST, watchedN: 1, heldN: 1, notes: [] });
   t("what came from storage is escaped", evil.indexOf("<img>") < 0 && evil.indexOf("&lt;img&gt;") >= 0, evil.slice(0, 300));
 
-  // ---- 2026-12-26 · the Dip rule: grade A / B not held, −35% or more from the 1-year high → ซื้อ Dip 4% (the cash left last) ·
-  // a dip bought (read from the journal's trades: the ledger) that closed above SMA 200 since, back at or under it → ขาย Dip ----
-  console.log("== Dip ==");
-  var DIPDROP = function () { return bars(chain(500, [[287, -0.5], [1, -70]])); };   // AMZN (B): −40.50% from its 1-year high today
-  var DCRASH = function () { return bars(chain(100, [[287, 1], [1, -125]])); };     // META: above SMA 200 since its dip was bought, under it today
-  function dipWorld(tk) { return tk === "AMZN" ? DIPDROP() : tk === "META" ? DCRASH() : world(tk); }
-  var DIPFILL = { id: "t_metadip1", createdAt: "2026-11-02T02:00:00.000Z", updatedAt: "2026-11-02T02:00:00.000Z", date: "2026-11-02", symbol: "META", side: "buy", qty: 10, price: 300,
-    currency: "USD", fee: 0, note: "", entryId: null, source: "sdt", thb: 102000, signal: { date: "2026-10-30", close: 300, action: "DIP", thb: 100000, shares: 10 } };
-  var DQ = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [], trades: [DIPFILL] }, series: dipWorld });
-  await DQ.P.open(DQ.root);
-  var dq = DQ.root.innerHTML;
-  var dk = JSON.parse(DQ.store.sdtDips_v1 || "null");
-  t("the dip tranches are read from the journal's trades (the ledger) and kept for this phone (sdtDips_v1): META's from 2 พ.ย.",
-    !!dk && !!dk.open && !!dk.open.META && dk.open.META.since === "2026-11-02" && dk.open.META.shares === 10, dk);
-  t("ขาย Dip card for META: its whole holding is the dip (the copy has no baht: the holding is the measure) — armed, back under SMA 200 → all of it out",
-    /sg-k-dipsell/.test(card(dq, "META")) && /sg-kind">ขาย Dip</.test(card(dq, "META")) && /ขายไม้ Dip ทั้งหมด · ไม้ Dip 15%/.test(text(card(dq, "META"))) && /Grade A/.test(card(dq, "META")) &&
-      /วันที่ 1\/3/.test(card(dq, "META")) && !/sg-kind">SELL</.test(dq), text(card(dq, "META")));
-  t("ซื้อ Dip card for AMZN (grade B, not held): ซื้อไม้ Dip 4% · ลงจาก High 1 ปี −40.50% · its close · day 1 of 3",
-    /sg-k-dip"/.test(card(dq, "AMZN")) && /sg-kind">ซื้อ Dip</.test(card(dq, "AMZN")) && /ซื้อไม้ Dip 4% · ลงจาก High 1 ปี −40\.50%/.test(text(card(dq, "AMZN"))) && /Grade B/.test(card(dq, "AMZN")) &&
-      /\$286\.50/.test(card(dq, "AMZN")) && /วันที่ 1\/3/.test(card(dq, "AMZN")), text(card(dq, "AMZN")));
-  function dpos(tk) { return dq.indexOf('data-tk="' + tk + '"'); }
-  t("order: REDUCE 50% (MSFT) → ขาย Dip (META) → BUY (SHOP) → เติมกลับ (HOOD) → ซื้อ Dip (AMZN: the cash left last)",
-    dpos("MSFT") > 0 && dpos("MSFT") < dpos("META") && dpos("META") < dpos("SHOP") && dpos("SHOP") < dpos("HOOD") && dpos("HOOD") < dpos("AMZN"), [dpos("MSFT"), dpos("META"), dpos("SHOP"), dpos("HOOD"), dpos("AMZN")]);
-  var dal = JSON.parse(DQ.store.sdtAlerts_v1 || "null");
-  t("the alerts written for /home and the menu carry them: META DIPSELL · AMZN DIP (beside MSFT REDUCE · SHOP BUY · HOOD TOPUP)",
-    !!dal && same(dal.items.map(function (a) { return a.ticker + ":" + a.kind; }).sort(), ["AMZN:DIP", "HOOD:TOPUP", "META:DIPSELL", "MSFT:REDUCE", "SHOP:BUY"]), dal && dal.items);
-  t("…no baht, no share count, no ฿ / $ in a title or aria-label", dq.indexOf("฿") < 0 && !/\d[\d,.]*\s*หุ้น/.test(text(dq)) && !/(title|aria-label)="[^"]*[฿$]/.test(dq));
-  var DN = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [], trades: [] }, series: dipWorld });
-  await DN.P.open(DN.root);
-  var dn = DN.root.innerHTML;
-  t("…the same prices with no dip bought: META is the main rule's SELL (ขายทั้งหมด) — no ขาย Dip",
-    /sg-kind">SELL</.test(card(dn, "META")) && /ขายทั้งหมด/.test(card(dn, "META")) && dn.indexOf("ขาย Dip") < 0, text(card(dn, "META")));
-  var DS = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [skipE("e_skd", "AMZN", "DIP", LAST, "ไม่มีเงิน")], trades: [] }, series: dipWorld });
-  await DS.P.open(DS.root);
-  var ds = DS.root.innerHTML;
-  t("a ซื้อ Dip set aside on the full page (บันทึกว่าไม่ทำ): no card here · the quiet line names it — ซื้อ Dip AMZN ไม่ซื้อ Dip (ไม่มีเงิน)",
-    card(ds, "AMZN") === "" && /ซื้อ Dip AMZN ไม่ซื้อ Dip \(ไม่มีเงิน\)/.test(text(ds)), (/sg-skipped[^>]*>([\s\S]*?)<\/p>/.exec(ds) || [])[1]);
-  // final review (I2): the main part sold off while already −35% or more → the DIP's run counts from the sale (a card, an alert)
-  var DEEPRUN = function () { return bars(chain(500, [[248, -0.5], [1, -100], [39, 0]])); };
-  function deepWorld(tk) { return tk === "AMZN" ? DEEPRUN() : world(tk); }
-  function sfill(id, tk, date, side, qty, action) { return { id: id, createdAt: date + "T02:00:00.000Z", updatedAt: date + "T02:00:00.000Z", date: date, symbol: tk, side: side, qty: qty, price: 300,
-    currency: "USD", fee: 0, note: "", entryId: null, source: "sdt", thb: qty * 10200, signal: { date: date, close: 300, action: action, thb: qty * 10000, shares: qty } }; }
-  function sgAl(Q) { var a = JSON.parse(Q.store.sdtAlerts_v1 || "null"); return a ? a.items.filter(function (x) { return x.ticker === "AMZN"; }).map(function (x) { return x.kind; }) : []; }
-  var DR0 = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [], trades: [] }, series: deepWorld });
-  await DR0.P.open(DR0.root);
-  t("I2: AMZN −42% for 40 days, never held → no card here (its run began long ago) · no alert", card(DR0.root.innerHTML, "AMZN") === "" && same(sgAl(DR0), []), text(card(DR0.root.innerHTML, "AMZN")));
-  var DR1 = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [], trades: [sfill("t_ab1", "AMZN", "2026-11-02", "buy", 2, "BUY"), sfill("t_as1", "AMZN", "2026-12-13", "sell", 2, "SELL")] }, series: deepWorld });
-  await DR1.P.open(DR1.root);
-  t("I2: …its main part sold 13 ธ.ค. → the run counts from the sale: a ซื้อ Dip card · the alert (AMZN:DIP)",
-    /sg-kind">ซื้อ Dip</.test(card(DR1.root.innerHTML, "AMZN")) && same(sgAl(DR1), ["DIP"]), [text(card(DR1.root.innerHTML, "AMZN")), sgAl(DR1)]);
-  // final review (I1): a SELL that keeps a dip not armed says so, like the full page — not ขายทั้งหมด (META 15%: 20 shares
-  // bought 2 พ.ย. + a 10-share dip bought 14 ธ.ค., the day it fell under SMA 200 → the dip is a third: 5%)
-  var DKP = load({ remote: COPY, journal: { v: 1, updatedAt: "x", entries: [], trades: [sfill("t_mb1", "META", "2026-11-02", "buy", 20, "BUY"), sfill("t_md1", "META", "2026-12-14", "buy", 10, "DIP")] }, series: dipWorld });
-  await DKP.P.open(DKP.root);
-  t("I1: META's SELL keeps its dip → ขายส่วนที่ไม่ใช่ไม้ Dip · ถืออยู่ 15% → เหลือไม้ Dip 5% (no ขายทั้งหมด)",
-    /sg-kind">SELL</.test(card(DKP.root.innerHTML, "META")) && /ขายส่วนที่ไม่ใช่ไม้ Dip · ถืออยู่ 15% → เหลือไม้ Dip 5%/.test(text(card(DKP.root.innerHTML, "META"))) &&
-      text(card(DKP.root.innerHTML, "META")).indexOf("ขายทั้งหมด") < 0, text(card(DKP.root.innerHTML, "META")));
-  t("I1: …a SELL with no dip still says ขายทั้งหมด (DN above)", /ขายทั้งหมด · ถืออยู่/.test(text(card(dn, "META"))), text(card(dn, "META")));
-
   // ---- the html file and the route ----
   console.log("== signals.html · route ==");
   var html = read("signals.html");
-  var order = ["/api-auth.js?v=", "/big-cache.js?v=", "/technical-indicators.js?v=", "/system-trading-engine.js?v=", "/system-trading-crypto.js?v=", "/foreign-sleeve.js?v=", "/system-trading-pm.js?v=", "/system-trading-ledger.js?v=", "/system-trading-store.js?v=", "/signals-page.js?v="].map(function (s) { return html.indexOf(s); });
-  t("signals.html loads api-auth (the password) → big-cache → indicators → engine → system-trading-crypto (2026-12-18) → foreign-sleeve → pm → ledger (2026-12-26: the dip tranches) → store → page", order.every(function (v, i, a) { return v > 0 && (i === 0 || v > a[i - 1]); }), order);
-  t("…signals-page.js carries the new tag (sg-7, 2026-12-26: the Dip rule)", /\/signals-page\.js\?v=20261226-sg-7"/.test(html));
+  var order = ["/api-auth.js?v=", "/big-cache.js?v=", "/technical-indicators.js?v=", "/model8-rules.js?v=", "/system-trading-engine.js?v=", "/system-trading-crypto.js?v=", "/foreign-sleeve.js?v=", "/system-trading-pm.js?v=", "/system-trading-store.js?v=", "/signals-page.js?v="].map(function (s) { return html.indexOf(s); });
+  t("signals.html loads api-auth (the password) → big-cache → indicators → model8-rules (2026-12-29) → engine → system-trading-crypto (2026-12-18) → foreign-sleeve → pm → store → page", order.every(function (v, i, a) { return v > 0 && (i === 0 || v > a[i - 1]); }), order);
+  t("…signals-page.js and signals.css carry the new tags (sg-7 / sg-3, 2026-12-29: Model 8)", /\/signals-page\.js\?v=20261229-sg-7"/.test(html) && /\/signals\.css\?v=20261229-sg-3"/.test(html));
+  t("…the page's title says Model 8", /<title>สัญญาณ Model 8 · /.test(html) && html.indexOf("Model 7C") < 0, (/<title>[^<]*/.exec(html) || [])[0]);
+  // final review M1 (re-graded: the name under the phone's home-screen icon) — Model 8, not 7C
+  t("…the home-screen name (apple-mobile-web-app-title) says M8, not 7C", /name="apple-mobile-web-app-title" content="สัญญาณ M8"/.test(html) && !/content="[^"]*7C[^"]*"/.test(html), (/apple-mobile-web-app-title" content="[^"]*"/.exec(html) || [])[0]);
   t("…no menu shell, no privacy.js (nothing in baht to hide), no btc-value.js", html.indexOf("app-navigation.js") < 0 && html.indexOf("privacy.js") < 0 && html.indexOf("btc-value.js") < 0);
   t("…made for a phone: viewport, theme-color, add-to-home-screen meta, lang th, #sgRoot", /name="viewport" content="width=device-width, initial-scale=1/.test(html) && /name="theme-color"/.test(html) &&
     /name="apple-mobile-web-app-capable" content="yes"/.test(html) && /<html lang="th">/.test(html) && /id="sgRoot"/.test(html));
   var sdtHtml = read("system-daily-trading.html");
-  ["system-trading-engine.js", "system-trading-crypto.js", "system-trading-pm.js", "system-trading-ledger.js", "system-trading-store.js", "foreign-sleeve.js", "technical-indicators.js"].forEach(function (f) {
+  ["model8-rules.js", "system-trading-engine.js", "system-trading-crypto.js", "system-trading-pm.js", "system-trading-store.js", "foreign-sleeve.js", "technical-indicators.js"].forEach(function (f) {
     var re = new RegExp("/" + f.replace(/\./g, "\\.") + "\\?v=([\\w-]+)"), a = re.exec(html), b = re.exec(sdtHtml);
     t("…" + f + " is the very copy System Daily Trading loads (same tag)", !!a && !!b && a[1] === b[1], [a && a[1], b && b[1]]);
   });
@@ -499,10 +524,9 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
     rw.indexOf("/signals") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-3));
   var css = "";
   try { css = read("signals.css"); } catch (e) { css = ""; }
-  t("signals.css: ซื้อ Dip = BUY's green · ขาย Dip = SELL's red, each with a dashed edge (the full page's Dip look)",
-    /\.sg-k-dip\b[^{]*\{[^}]*#34d399/.test(css) && /\.sg-k-dipsell\b[^{]*\{[^}]*#ff5c7a/.test(css) && /\.sg-k-dip\b[^{]*\{[^}]*dashed/.test(css) && /\.sg-k-dipsell\b[^{]*\{[^}]*dashed/.test(css));
   t("signals.css: kinds in System Daily Trading's colours · the scan button is a 44px target", /\.sg-k-sell\b[^{]*\{[^}]*#ff5c7a/.test(css) && /\.sg-k-reduce\b[^{]*\{[^}]*#fb923c/.test(css) && /\.sg-k-buy\b[^{]*\{[^}]*#34d399/.test(css) &&
     /\.sg-scan(?:,[^{]*)?\s*\{[^}]*min-height:\s*44px/.test(css));
+  t("signals.css (Model 8): ซื้อครึ่งไม้ in the buy colour, ขายครึ่งไม้ in the sell colour", /\.sg-k-half\b[^{]*\{[^}]*#34d399/.test(css) && /\.sg-k-halfsell\b[^{]*\{[^}]*#ff5c7a/.test(css));
   t("signals-page.js is ES5 (no let / const / arrow / template)", !/\b(let|const)\s|=>|`/.test(read("signals-page.js")));
 
   console.log((pass + fail) + " checks · " + pass + " passed · " + fail + " failed");

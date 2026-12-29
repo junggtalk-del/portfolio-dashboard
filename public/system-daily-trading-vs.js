@@ -30,7 +30,7 @@
   // Browser only: window.SystemDailyTradingVs. ES5.
   // ============================================================
 
-  var VERSION = "sdtv-3";   // 2026-12-26: + the Dip rule's trades / orders (ซื้อ Dip · ขาย Dip · เก็บไม้ Dip)
+  var VERSION = "sdtv-3";
   var BENCH = "QQQM";
   var DOC_URL = "/api/portfolio?doc=sdtport";
   var PENDING_KEY = "sdtPortPending_v1";
@@ -54,7 +54,7 @@
   var CASH_KEPT = "หน้า PM ยังไม่ได้กรอกเงินสด — พอร์ตจริงใช้เงินสดล่าสุดที่บันทึก + เงินเข้า / ออก";
   var NO_USD = "ไม่มีราคา USD — ใช้มูลค่าจากหน้า PM";
   var SIDE_TH = { buy: "ซื้อ", sell: "ขาย" };
-  var WHY_TH = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", DIP: "ซื้อ Dip", DIPSELL: "ขาย Dip" };
+  var WHY_TH = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", HALF: "ซื้อครึ่งไม้", HALFSELL: "ขายครึ่งไม้" };
 
   function P() { return window.SystemTradingPort; }
   function E() { return window.SystemTrading; }
@@ -347,8 +347,7 @@
       moneyHtml(run, m, lock) +
       (waits.length ? '<ul class="sdt-vs-waits">' + waits.map(function (w) { return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : "") +
       '<p class="sdt-vs-line sdt-vs-orders">ระบบจะทำวันทำการถัดไป: ' + (orders.length ? orders.map(function (o) {
-        return (SIDE_TH[o.side] || esc(o.side)) + " <b>" + esc(o.ticker) + "</b> " + qty(o.shares, lock) + " หุ้น (" + esc(WHY_TH[o.why] || o.why || "") + ")" +
-          (o.keep ? " · เก็บไม้ Dip " + qty(o.keep, lock) + " หุ้น" : "") + (o.note ? " · " + esc(o.note) : "");
+        return (SIDE_TH[o.side] || esc(o.side)) + " <b>" + esc(o.ticker) + "</b> " + qty(o.shares, lock) + " หุ้น (" + esc(WHY_TH[o.why] || o.why || "") + ")" + (o.note ? " · " + esc(o.note) : "");
       }).join(" · ") : "ไม่มี") + "</p>" +
       '<p class="sdt-vs-line">ระบบจ่ายค่าธรรมเนียม + slippage 0.3% รวม ' + baht(run.cost, lock) + " · ไม่รวมปันผล · ระบบซื้อขายที่ราคาปิดวันทำการถัดจากสัญญาณ</p>" +
       '<p class="sdt-vs-line">พอร์ตจริงตามหน้า PM — เงินสดต้องอัปเดตที่หน้า PM ตัวเลขถึงจะถูก</p>' +
@@ -356,7 +355,7 @@
   }
   function introHtml(m, lock) {
     var s = isObj(m.start) ? m.start : { ok: false, why: "" };
-    return '<p class="sdt-tr-empty">ทั้งสองพอร์ตเริ่มจากหุ้นและเงินสดในหน้า PM ตอนนี้ ราคาเดียวกัน — พอร์ตจริงเปลี่ยนตามหน้า PM ส่วนพอร์ตตามระบบซื้อขายเองตามสัญญาณ Model 7C และจดทุกไม้ไว้ถาวร</p>' +
+    return '<p class="sdt-tr-empty">ทั้งสองพอร์ตเริ่มจากหุ้นและเงินสดในหน้า PM ตอนนี้ ราคาเดียวกัน — พอร์ตจริงเปลี่ยนตามหน้า PM ส่วนพอร์ตตามระบบซื้อขายเองตามสัญญาณ Model 8 และจดทุกไม้ไว้ถาวร</p>' +
       '<p class="sdt-tr-empty">ระบบซื้อขายที่ราคาปิดวันทำการถัดจากสัญญาณ จ่ายค่าธรรมเนียม + slippage 0.3% ต่อไม้ · ไม่รวมปันผล</p>' +
       '<p class="sdt-vs-acts"><button type="button" class="gc-btn sdt-vs-start"' + (s.ok ? "" : " disabled") + ">" + START + "</button>" +
       (s.ok ? "" : '<span class="sdt-vs-why">' + esc(s.why || "") + "</span>") + "</p>" +
@@ -368,7 +367,7 @@
   function cardHtml(m) {
     m = isObj(m) ? m : {};
     var lock = !!m.locked, run = isObj(m.run) ? m.run : null;
-    var sub = run ? "เริ่ม " + thDate(run.d0) + (run.startValue != null ? " · " + baht(run.startValue, lock) + " เท่ากันทั้งสองพอร์ต" : "") : "Model 7C เทียบกับที่คุณทำจริง";
+    var sub = run ? "เริ่ม " + thDate(run.d0) + (run.startValue != null ? " · " + baht(run.startValue, lock) + " เท่ากันทั้งสองพอร์ต" : "") : "Model 8 เทียบกับที่คุณทำจริง";
     return '<section class="gc-card gc-neutral sdt-card sdt-vs" id="sdtVsCard" aria-label="' + TITLE + '"><div class="sdt-tr-head"><h2 class="sdt-tr-h">' + TITLE + "</h2>" +
       '<span class="sdt-tr-sub">' + sub + "</span></div>" + syncHtml(m) + (run ? runHtml(m, run, lock) : introHtml(m, lock)) + "</section>";
   }
@@ -435,7 +434,8 @@
     function context() {
       var c = (typeof ctx === "function" ? ctx() : ctx) || {};
       return { locked: !!c.locked, series: isObj(c.series) ? c.series : {}, scanAt: numOf(c.scanAt), failed: Array.isArray(c.failed) ? c.failed : [],
-        settings: isObj(c.settings) ? c.settings : null, pm: isObj(c.pm) ? c.pm : null, conflict: !!c.conflict, stale: !!c.stale };
+        settings: isObj(c.settings) ? c.settings : null, pm: isObj(c.pm) ? c.pm : null, conflict: !!c.conflict, stale: !!c.stale,
+        qqq: Array.isArray(c.qqq) ? c.qqq : null };
     }
     function run() { return st.doc && isObj(st.doc.run) ? st.doc.run : null; }
     function ratesOf() { return st.rates ? st.rates.rates : {}; }
@@ -520,7 +520,7 @@
         bench: { ticker: BENCH, pct: bAt == null ? null : bAt - 100, date: bAt == null ? null : asOf },
         chart: v.days.map(function (d) { return { date: d.date, r: r3(d.realIdx), s: r3(d.systemIdx), q: r3(bq[d.date] != null ? bq[d.date] : null) }; }),
         flows: flows, flowTotal: round2(total), hints: Pm.cashHints(r, series, rates),
-        orders: state.orders.map(function (o) { return { ticker: o.ticker, side: o.side, shares: o.shares, why: o.why, note: o.note || null, keep: o.keep || null }; }),
+        orders: state.orders.map(function (o) { return { ticker: o.ticker, side: o.side, shares: o.shares, why: o.why, note: o.note || null }; }),
         trades: trades, you: you, held: held, flat: flat, cash: { you: realNow.cashThb, sys: state.cash }, wait: st.wait,
         pmUnread: !!(isObj(lastDay) && lastDay.realNote === "pm-unread"), cashKept: !!(isObj(lastDay) && lastDay.realNote === "cash-kept"),
         behind: last && v.system.date && v.system.date < last ? { last: last, asOf: v.system.date } : null, armDel: st.armDel, openSet: st.openSet };
@@ -728,7 +728,7 @@
         Object.keys(series).forEach(function (tk) {
           cut[tk] = settled ? series[tk].filter(function (b) { return Array.isArray(b) && typeof b[0] === "string" && b[0].slice(0, 10) <= settled; }) : [];
         });
-        var res = P().advance(r2, { series: cut, scanAt: c.scanAt, rates: ratesOf(), settings: c.settings, failed: c.failed, pm: pmSleeve(c), writtenAt: Date.now() });
+        var res = P().advance(r2, { series: cut, qqq: c.qqq, scanAt: c.scanAt, rates: ratesOf(), settings: c.settings, failed: c.failed, pm: pmSleeve(c), writtenAt: Date.now() });
         st.wait = res.waiting;
         if (!st.wait) {
           var lastNow = lastDateOf(res.run) || "", unsettled = cand.filter(function (d) { return d > lastNow && (!settled || d > settled); });
@@ -792,7 +792,7 @@
         // D0's real half is the start as confirmed (the cash corrected here), not PM's cash read again
         var fixed = clone(sleeve);
         fixed.cashThb = cash;
-        var adv = P().advance(s.run, { series: series, scanAt: c.scanAt, rates: rates, settings: c.settings, failed: c.failed, pm: fixed, writtenAt: Date.now() });
+        var adv = P().advance(s.run, { series: series, qqq: c.qqq, scanAt: c.scanAt, rates: rates, settings: c.settings, failed: c.failed, pm: fixed, writtenAt: Date.now() });
         if (adv.added.indexOf(d0) < 0) return "ยังบันทึกวันเริ่มไม่ได้ — " + waitText(adv.waiting || { date: d0, why: "prices" });
         return getJson(DOC_URL).then(function (g) {
           if (!g.ok) return "อ่านสำเนาบนเซิร์ฟเวอร์ไม่ได้ · " + failReason(g);

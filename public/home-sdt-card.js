@@ -1,14 +1,15 @@
 (function (root) {
   "use strict";
   // ============================================================
-  // /home — Model 7C signals card (2026-12-17 · round eight)
+  // /home — System Daily Trading's signals card (2026-12-17 · round eight · Model 8 since 2026-12-29: + ซื้อครึ่งไม้ / ขายครึ่งไม้)
   // spec: docs/superpowers/specs/2026-12-17-sdt-signals-home-mobile-design.md §1
   //
   // The user: "ทำหน้าแสดงสัญญาณตาม model7C ให้แสดงสัญญาณ1-3 วัน ว่า ซื้อ หรือ ขาย หรือ reduce เอาไปใส่ไว้หน้า home เลย"
   //
   // Reads ONLY the alert list the menu badge reads (SystemTradingStore.alertsInfo → localStorage sdtAlerts_v1, written by
   // every scan: System Daily Trading's own, or the background one Load Latest Data runs on any page) — the card, the badge
-  // and the page's banner can never disagree. Fetches nothing. Order SELL → REDUCE 50% → BUY → เติมกลับ (the page's
+  // and the page's banner can never disagree. Fetches nothing. Order SELL → ขายครึ่งไม้ → REDUCE 50% → BUY → ซื้อครึ่งไม้ →
+  // เติมกลับ (the page's
   // labels and colours) · day N of 3 = SystemTrading.alertDayOf · no baht, no share counts.
   // The first card of #mcRoot and, since 2026-12-18 (Model 7C only), the one alert on /home: mission-control-page.js
   // rewrites #mcRoot on every draw — a MutationObserver puts this card back first, above anything mounted there.
@@ -20,10 +21,9 @@
   // ============================================================
   var MOUNT_ID = "hsRoot";
   var DAY_MS = 864e5, BKK_MS = 7 * 3600e3;   // Thai time = UTC+7 all year
-  // 2026-12-26 · the Dip rule: ขาย Dip stands with the sells, ซื้อ Dip last (the dip takes the cash left last)
-  var ORDER = ["SELL", "REDUCE", "DIPSELL", "BUY", "TOPUP", "DIP"];
-  var LABEL = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", DIP: "ซื้อ Dip", DIPSELL: "ขาย Dip" };
-  var KIND_CLASS = { SELL: "sell", REDUCE: "reduce", BUY: "buy", TOPUP: "topup", DIP: "dip", DIPSELL: "dipsell" };
+  var ORDER = ["SELL", "HALFSELL", "REDUCE", "BUY", "HALF", "TOPUP"];   // HALFSELL / HALF: Model 8 (2026-12-29)
+  var LABEL = { SELL: "SELL", HALFSELL: "ขายครึ่งไม้", REDUCE: "REDUCE 50%", BUY: "BUY", HALF: "ซื้อครึ่งไม้", TOPUP: "เติมกลับ" };
+  var KIND_CLASS = { SELL: "sell", HALFSELL: "halfsell", REDUCE: "reduce", BUY: "buy", HALF: "half", TOPUP: "topup" };
   var MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 
   function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
@@ -66,12 +66,12 @@
   function html(info, now) {
     info = info && typeof info === "object" ? info : { items: [], from: 0, scanned: false };
     var items = sorted(Array.isArray(info.items) ? info.items.filter(function (a) { return a && ORDER.indexOf(a.kind) >= 0; }) : []);
-    var urgent = items.some(function (a) { return a.kind === "SELL" || a.kind === "REDUCE" || a.kind === "DIPSELL"; });
+    var urgent = items.some(function (a) { return a.kind === "SELL" || a.kind === "REDUCE" || a.kind === "HALFSELL"; });
     var tone = !items.length ? "gc-neutral" : urgent ? "gc-danger" : "gc-calm";
     var when = stampText(info.from);
     var head = '<div class="hs-head"><h2 class="hs-title" id="hsTitle">🚦 สัญญาณ System Daily Trading' + (items.length ? ' <span class="hs-count">' + items.length + " สัญญาณ</span>" : "") + "</h2>" +
       '<a class="hs-all" href="/system-daily-trading">ดูทั้งหมด →</a></div>' +
-      '<p class="hs-sub">Model 7C · แสดงสัญญาณใน 3 วันทำการแรก — ซื้อ / ขาย / REDUCE 50% / เติมกลับ / ซื้อ-ขาย Dip' + (items.some(isCoin) ? " · คริปโต 3 วันแรก (นับทุกวัน)" : "") + "</p>";
+      '<p class="hs-sub">Model 8 · แสดงสัญญาณใน 3 วันทำการแรก — ซื้อ / ขาย / REDUCE 50% / เติมกลับ / ครึ่งไม้' + (items.some(isCoin) ? " · คริปโต (Model 7C) 3 วันแรก (นับทุกวัน)" : "") + "</p>";
     var body;
     // scanned = the STOCKS were judged here (alertsInfo.from is theirs alone) — a coins-only scan (/signals with the
     // AI Portfolio Manager unreadable) lists its coin alerts but must not pass for "no new stock signal"

@@ -32,7 +32,7 @@
   // Browser only: window.SystemDailyTradingTrades. ES5.
   // ============================================================
   // 2026-12-18 (sdtt-2) — บันทึกว่าไม่ทำ: a signal the user chose not to act on is a Decision Journal ENTRY (not a trade):
-  //   ถือต่อ (SELL · REDUCE · เติมกลับ) or ไม่ทำอะไร (BUY), the reason as its plan, Model 7C's judgment of the day frozen
+  //   ถือต่อ (SELL · REDUCE · เติมกลับ) or ไม่ทำอะไร (BUY), the reason as its plan, Model 8's judgment of the day frozen (judge8 · 2026-12-29; 7C before)
   //   like the journal's own, tagged source "sdt" with the signal it answers { kind, since, date, close }. It waits in a
   //   queue of its own (sdtJournalPendingEntries_v1 · same rules as the fills') and goes up with the fills, in the same
   //   PUT. The skips every page reads (system-trading-store.js sdtSkips_v1) are written from the journal read here and
@@ -62,7 +62,10 @@
   //   · a sell that emptied a holding keeps emptying it when an earlier fill is edited (stored as ขายหมด, its shares
   //     following — Decision Journal counts the same) · a fill recorded before baht-only whose shares match its baht
   //     (±LEGACY_TOL) keeps its real shares and price
-  var VERSION = "sdtt-4";   // 2026-12-26: + the Dip rule (ซื้อ Dip / ขาย Dip fills · บันทึกว่าไม่ทำ on a dip)
+  // 2026-12-29 sdtt-4 · Model 8: ซื้อครึ่งไม้ (HALF) and ขายครึ่งไม้ (HALFSELL) — names, skips (HALF = ไม่ซื้อ · HALFSELL = ถือต่อ),
+  //   sides (HALFSELL = ขายหมด) · a HALF with no cash left hints half the grade's target (the row's halfAllocation) · a skip
+  //   freezes Model 8's judgment (DecisionJournal.judge8 on the kept closes + the scan's QQQ closes)
+  var VERSION = "sdtt-4";
   var DOC_URL = "/api/portfolio?doc=journal";
   var PENDING_KEY = "sdtJournalPending_v1";
   var PENDING_E_KEY = "sdtJournalPendingEntries_v1";   // = SystemTradingStore.KEYS.skipQueue
@@ -80,7 +83,7 @@
   var PM_URL = "/portfolio-manager";
   var OHLC_MAX_DAYS = 800;
   var TICKER_RE = /^[A-Z][A-Z0-9.-]{0,9}$/;
-  var ACTION_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", DIP: "ซื้อ Dip", DIPSELL: "ขาย Dip" };   // DIP · DIPSELL: 2026-12-26
+  var ACTION_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", HALF: "ซื้อครึ่งไม้", HALFSELL: "ขายครึ่งไม้" };
   var DOTS_MAX = 30;
   var LOCKED_EDIT = "ปลดล็อกก่อนแก้ไม้";
   // บันทึกว่าไม่ทำ (2026-12-18): the reasons to tap — one at a time, none required (the label is the entry's plan, a note
@@ -90,10 +93,11 @@
     buy: [["cash", "ไม่มีเงิน / ใช้เงินที่อื่น"], ["wait", "รอดูอีกสักวันสองวัน"], ["distrust", "ไม่เชื่อสัญญาณนี้"]]
   };
   // what not acting on it is, in the journal's words: a stock held stays held (ถือต่อ) · a buy not made is ไม่ทำอะไร
-  var SKIP_ACTION = { SELL: "hold", REDUCE: "hold", TOPUP: "hold", BUY: "none", DIP: "none", DIPSELL: "hold" };
-  var SKIP_DOES = { SELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ", DIP: "ไม่ซื้อ Dip", DIPSELL: "ถือไม้ Dip ต่อ" };
-  var SKIP_KINDS = ["SELL", "REDUCE", "BUY", "TOPUP", "DIP", "DIPSELL"];
-  function isDipKind(k) { return k === "DIP" || k === "DIPSELL"; }
+  var SKIP_ACTION = { SELL: "hold", REDUCE: "hold", TOPUP: "hold", BUY: "none", HALF: "none", HALFSELL: "hold" };
+  var SKIP_DOES = { SELL: "ถือต่อ", REDUCE: "ถือต่อ", TOPUP: "ไม่เติม", BUY: "ไม่ซื้อ", HALF: "ไม่ซื้อ", HALFSELL: "ถือต่อ" };
+  var SKIP_KINDS = ["SELL", "REDUCE", "BUY", "TOPUP", "HALF", "HALFSELL"];
+  // a sell-side signal (its skip offers a sell's reasons · its tile opens a sell)
+  function sellKind(k) { return k === "SELL" || k === "REDUCE" || k === "HALFSELL"; }
 
   function L() { return window.SystemTradingLedger; }
   function DJ() { return window.DecisionJournal; }
@@ -118,7 +122,7 @@
     } catch (e) { /* a browser without time-zone data */ }
     return new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);   // New York's winter offset
   }
-  // now in Bangkok "YYYY-MM-DDTHH:MM" — what Model 7C's judge (DecisionJournal.judge7C) counts a bar as closed by (no
+  // now in Bangkok "YYYY-MM-DDTHH:MM" — what the journal's judge (DecisionJournal.judge8 · judge7C) counts a bar as closed by (no
   //   daylight saving there: UTC+7)
   function bangkokNow() { return new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 16); }
   // the weekday before a YYYY-MM-DD (UTC calendar)
@@ -197,12 +201,17 @@
     return null;
   }
   // a scan row → the signal kept with its fill: the close, the action, and what the system said to trade (|delta|)
-  function signalOfRow(r, kind) {
+  function signalOfRow(r) {
     if (!r || typeof r.close !== "number" || !(r.close > 0)) return null;
-    var notes = Array.isArray(r.notes) ? r.notes : [], d = isDipKind(kind) && isObj(r.dip) ? r.dip : null;
-    var action = d ? kind : r.action === "HOLD" && notes.indexOf("topup") >= 0 ? "TOPUP" : r.action, src = d || r;
-    var thb = typeof src.deltaAllocation === "number" && src.deltaAllocation !== 0 ? Math.abs(src.deltaAllocation) : null;
-    var sh = typeof src.deltaShares === "number" && src.deltaShares !== 0 ? Math.abs(src.deltaShares) : null;
+    var notes = Array.isArray(r.notes) ? r.notes : [];
+    var action = r.action === "HOLD" && notes.indexOf("topup") >= 0 ? "TOPUP" : r.action;
+    var thb = typeof r.deltaAllocation === "number" && r.deltaAllocation !== 0 ? Math.abs(r.deltaAllocation) : null;
+    var sh = typeof r.deltaShares === "number" && r.deltaShares !== 0 ? Math.abs(r.deltaShares) : null;
+    // Model 8: a ซื้อครึ่งไม้ the system has no cash left for still hints the half lot (half the grade's target)
+    if (action === "HALF" && thb == null && typeof r.halfAllocation === "number" && r.halfAllocation > 0) {
+      thb = r.halfAllocation;
+      sh = typeof r.halfShares === "number" && r.halfShares > 0 ? r.halfShares : null;
+    }
     return { date: typeof r.date === "string" ? r.date : null, close: r.close, action: action, thb: thb, shares: sh };
   }
 
@@ -542,7 +551,7 @@
   }
   // บันทึกว่าไม่ทำ (2026-12-18) — f = { mode: "skip", ticker, kind, since, date, close, why, note, msg }. Nothing in it is
   //   the user's money: it reads the same under the lock.
-  function skipSide(kind) { return kind === "SELL" || kind === "REDUCE" || kind === "DIPSELL" ? "sell" : "buy"; }
+  function skipSide(kind) { return sellKind(kind) ? "sell" : "buy"; }
   function skipFormHtml(f) {
     var tk = esc(f.ticker);
     var whys = SKIP_WHY[skipSide(f.kind)].map(function (w) {
@@ -553,7 +562,7 @@
       (f.close != null ? " · ราคาปิดล่าสุด" + (f.date ? " " + thDate(f.date) : "") + " " + px(f.close) : "") + " — บันทึกว่า<b>" + SKIP_DOES[f.kind] + "</b></p>" +
       '<p class="sdt-skf-q">เพราะอะไร <small>(เลือกข้อเดียว · ไม่บังคับ)</small></p><div class="sdt-skf-whys" role="group" aria-label="เหตุผลที่ไม่ทำ">' + whys + "</div>" +
       '<label class="sdt-field sdt-trf-f sdt-skf-note"><span>หมายเหตุ (ไม่บังคับ)</span><input class="gc-field" id="sdtSkNote" value="' + esc(f.note || "") + '" maxlength="' + NOTE_MAX + '" autocomplete="off"></label>' +
-      '<p class="sdt-tr-note">การ์ดของ ' + tk + " จะหลบไปจนกว่าสัญญาณจะเปลี่ยน และแจ้งเตือนของ " + tk + " บนเมนูกับหน้าแรกจะหายไปด้วย · เก็บเป็นบันทึกใน Decision Journal พร้อมสิ่งที่ Model 7C บอกวันนี้" +
+      '<p class="sdt-tr-note">การ์ดของ ' + tk + " จะหลบไปจนกว่าสัญญาณจะเปลี่ยน และแจ้งเตือนของ " + tk + " บนเมนูกับหน้าแรกจะหายไปด้วย · เก็บเป็นบันทึกใน Decision Journal พร้อมสิ่งที่ Model 8 บอกวันนี้" +
       " — ดูย้อนหลังได้ว่าราคาไปทางไหน · เอาการ์ดกลับมาได้ทุกเมื่อ</p>" +
       '<p class="sdt-ed-msg" id="sdtSkMsg" role="status">' + esc(f.msg || "") + "</p>" +
       '<p class="sdt-trf-btns"><button type="button" class="gc-btn sdt-skf-save">บันทึกว่าไม่ทำ</button><button type="button" class="gc-btn gc-btn-ghost sdt-skf-cancel">ยกเลิก</button></p></section>';
@@ -594,8 +603,9 @@
   function SS() { var s = window.SystemTradingStore; return s && typeof s.skipsOf === "function" ? s : null; }
 
   // ---------------------------------------------------------------- the controller (one per page)
-  // attach(root, ctx) — ctx() → { locked, series, fx, tickers, watchlist, onSkips, onPm } read fresh at every draw
-  //   watchlist = [{ ticker, grade }] Model 7C's list now (a skip freezes its judgment · null = not known) · onSkips() =
+  // attach(root, ctx) — ctx() → { locked, series, fx, tickers, watchlist, qqq, onSkips, onPm } read fresh at every draw
+  //   qqq = the scan's QQQ closes (Model 8's half lot — a skip freezes judge8 with them · null = not known)
+  //   watchlist = [{ ticker, grade }] Model 8's list now (a skip freezes its judgment · null = not known) · onSkips() =
   //   the skips changed (the page redraws its signals) · onPm() = AI Portfolio Manager was written (the page reads it again)
   function attach(root, ctx) {
     // sawItems: a journal with something in it was read here (a later "no journal" is then not believed) · unkept: the
@@ -610,7 +620,7 @@
     function context() {
       var c = ctx() || {};
       return { locked: !!c.locked, series: c.series || {}, fx: c.fx || null, tickers: Array.isArray(c.tickers) ? c.tickers : [],
-        watchlist: Array.isArray(c.watchlist) ? c.watchlist : null, onSkips: typeof c.onSkips === "function" ? c.onSkips : null,
+        watchlist: Array.isArray(c.watchlist) ? c.watchlist : null, qqq: Array.isArray(c.qqq) ? c.qqq : null, onSkips: typeof c.onSkips === "function" ? c.onSkips : null,
         onPm: typeof c.onPm === "function" ? c.onPm : null };
     }
     function allTrades() { return tradesOf(st.doc, st.pending); }
@@ -683,16 +693,12 @@
     }
     // the skips every page reads: the journal read here (none read yet → the list kept before stands in) with this
     //   browser's queue over it — kept for the menu, /home and /signals (sdtSkips_v1), and the page told when they changed
-    // 2026-12-26 (Dip): the dip tranches go with them (sdtDips_v1 — SystemTradingLedger.dipsOf of the fills read here and
-    //   this browser's waiting ones) — only once the journal was read: before that the list kept stands · changed = the
-    //   signals are worked out again (onSkips)
     function publishSkips() {
       if (!SS()) return false;
-      var dips = !!st.doc && typeof SS().keepDipsOf === "function" && SS().keepDipsOf(sdtTrades());
       var list = SS().skipsOf(st.doc ? st.doc.entries : null, pendingNow(QE), st.doc ? null : st.skips);
       SS().writeSkips(list);
       var text = JSON.stringify(list);
-      if (text === st.skipsText && !dips) return false;
+      if (text === st.skipsText) return false;
       st.skips = list; st.skipsText = text;
       var c = context();
       if (c.onSkips) c.onSkips();
@@ -780,7 +786,6 @@
     function queue(items, msg) {
       var list = Array.isArray(items) ? items : [items], item = list[0];
       stage(list);
-      publishSkips();   // 2026-12-26: a dip bought or sold here counts at once
       st.msg = "";
       st.form = null;
       if (!item.deletedAt) openCycleOf(item.id);
@@ -862,7 +867,7 @@
     }
     // the closes the form prices from: what it fetched, else the kept scan's
     function seriesFor(tk) { var c = context(), o = {}; o[tk] = st.extra[tk] || (isObj(c.series) ? c.series[tk] : null) || null; return o; }
-    function tileSide(action) { return action === "SELL" || action === "REDUCE" || action === "DIPSELL" ? "sell" : "buy"; }
+    function tileSide(action) { return sellKind(action) ? "sell" : "buy"; }
     // a signal carried in from a tile is that stock's and that side's
     function fromTile(f, tk) { return f.mode === "new" && !!f.signal && f.signal.close > 0 && f.signalTicker === tk && tileSide(f.signal.action) === sideOf(f); }
     // an edit keeps the stored signal while the stock and the side stay
@@ -893,17 +898,13 @@
       focus(f.mode === "new" && !f.ticker ? "#sdtTrTicker" : "#sdtTrThb");
     }
     function blank() { return { mode: "new", id: null, date: today(), ticker: "", side: "buy", thb: "", note: "", signal: null, armed: false, confirmThb: false, msg: "", pm: true }; }
-    // from a signal tile: the ticker, the side (SELL = ขายหมด · REDUCE 50% = ขายบางส่วน), the signal it came from — the
+    // from a signal tile: the ticker, the side (SELL · ขายครึ่งไม้ = ขายหมด · REDUCE 50% = ขายบางส่วน), the signal it came from — the
     //   baht is the user's to type (the system's amount is its hint)
-    // 2026-12-26 (Dip): kind = a dip's tile (DIP · DIPSELL) — a dip is bought · a tranche that is the whole holding is ขายหมด,
-    //   one beside a main part ขายบางส่วน · a main SELL that leaves a tranche not armed is ขายบางส่วน (the dip stays)
-    function prefill(r, kind) {
+    function prefill(r) {
       if (!r) return;
-      var dk = isDipKind(kind) && isObj(r.dip) ? kind : null, f = blank(), sig = signalOfRow(r, dk);
+      var f = blank(), sig = signalOfRow(r);
       f.ticker = r.ticker;
-      if (dk === "DIP") f.side = "buy";
-      else if (dk === "DIPSELL") f.side = r.dip.weight < r.currentWeight ? "sell" : "sellall";
-      else f.side = r.action === "SELL" ? (isObj(r.dip) && r.dip.open && r.dip.action === "HOLD" && r.weight > 0 ? "sell" : "sellall") : r.action === "REDUCE" ? "sell" : "buy";
+      f.side = r.action === "SELL" || r.action === "HALFSELL" ? "sellall" : r.action === "REDUCE" ? "sell" : "buy";
       f.signal = sig;
       f.signalTicker = L().canonical(r.ticker);
       openForm(f);
@@ -1213,22 +1214,24 @@
     // a signal tile's บันทึกว่าไม่ทำ → the short form in the form's slot. row = the scan's row · kind = its signal (SELL ·
     //   REDUCE · BUY · TOPUP). A signal with no first day cannot be told from the next run of it: nothing to record.
     function skip(row, kind) {
-      // a dip's signal (DIP · DIPSELL — 2026-12-26) runs from its own first day
-      var since = row && isDipKind(kind) ? (isObj(row.dip) ? row.dip.since : null) : row ? row.since : null;
-      if (!row || SKIP_KINDS.indexOf(kind) < 0 || typeof since !== "string" || !isYmd(since)) return;
-      st.form = { mode: "skip", ticker: L().canonical(row.ticker), kind: kind, since: since, date: isYmd(row.date) ? row.date : null,
+      if (!row || SKIP_KINDS.indexOf(kind) < 0 || typeof row.since !== "string" || !isYmd(row.since)) return;
+      st.form = { mode: "skip", ticker: L().canonical(row.ticker), kind: kind, since: row.since, date: isYmd(row.date) ? row.date : null,
         close: typeof row.close === "number" && row.close > 0 ? row.close : null, why: null, note: "", msg: "" };
       st.msg = "";
       drawForm(); drawCard(true);
       show("#sdtTrForm");
       focus("#sdtSkNote");
     }
-    // Model 7C's judgment of today, as Decision Journal freezes it (judge7C on the kept closes · ok and blocked are the
-    //   moment's, not the judgment's) — the journal then follows the price after it and never judges it again
+    // Model 8's judgment of today, as Decision Journal freezes it (judge8 on the kept closes + the scan's QQQ closes · ok and
+    //   blocked are the moment's, not the judgment's) — the journal then follows the price after it and never judges it again
+    function barsOf(series) {
+      var out = [];
+      each(series, function (b) { if (Array.isArray(b) && typeof b[0] === "string" && typeof b[1] === "number") out.push({ date: b[0], close: b[1] }); });
+      return out;
+    }
     function rulesNow(tk) {
-      var c = context(), D = DJ(), bars = [];
-      each(c.series[tk], function (b) { if (Array.isArray(b) && typeof b[0] === "string" && typeof b[1] === "number") bars.push({ date: b[0], close: b[1] }); });
-      var full = D.judge7C(bars, { date: today(), nowBangkok: bangkokNow(), symbol: tk, watchlist: c.watchlist });
+      var c = context(), D = DJ(), bars = barsOf(c.series[tk]);
+      var full = D.judge8(bars, { date: today(), nowBangkok: bangkokNow(), symbol: tk, watchlist: c.watchlist, qqqBars: barsOf(c.qqq) });
       var rules = {};
       Object.keys(full).forEach(function (k) { if (k !== "ok" && k !== "blocked") rules[k] = full[k]; });
       return clone(rules);
@@ -1246,11 +1249,11 @@
       var entry = {
         id: D.newId("e"), createdAt: stamp, updatedAt: stamp, deletedAt: null,
         date: today(), symbol: f.ticker, label: "",
-        context: { event: "สัญญาณ " + (ACTION_NAME[f.kind] || f.kind) + " ของ Model 7C (เงื่อนไขครบตั้งแต่ราคาปิด " + f.since + ") — บันทึกว่าไม่ทำ", feelings: [], note: "" },
+        context: { event: "สัญญาณ " + (ACTION_NAME[f.kind] || f.kind) + " ของ Model 8 (เงื่อนไขครบตั้งแต่ราคาปิด " + f.since + ") — บันทึกว่าไม่ทำ", feelings: [], note: "" },
         view: { direction: "unsure", horizonDays: 30 },
         action: { kind: act, plan: plan, tradeIds: [] },
         rules: rules,
-        verdict: D.verdict7C(act, rules),
+        verdict: D.verdict8(act, rules),
         review: { reviewedAt: null, selfVerdict: null, lesson: "" },
         source: "sdt",
         signal: { kind: f.kind, since: f.since, date: f.date, close: f.close }

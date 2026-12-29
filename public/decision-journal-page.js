@@ -5,6 +5,8 @@
   //
   // หน้านี้ไม่คิดกฎเอง: ทุกอย่างที่เป็นการคำนวณมาจาก window.DecisionJournal (เอนจิน pure) — ตัดสินด้วย Model 7C
   //   (judge7C / verdict7C · 2026-12-18 กฎชุดเดิม (dj-rules-1) ถูกยกเลิก ผู้ใช้สั่ง "ต่อไปใช้ model7c เท่านั้น")
+  //   2026-12-29: บันทึกใหม่และการตัดสินใหม่ใช้ Model 8 (judge8 / verdict8 · ราคา QQQ ดึงคู่กัน) — ผู้ใช้เปลี่ยนหุ้นเป็น Model 8 ·
+  //   บันทึกที่ Model 7C ตัดสินแล้วคงคำตัดสินเดิม · การ์ดแสดงตาม model ของบันทึก (m7c = Model 7C + SMA200 · m8 = Model 8 + SMA225)
   // ตัวเลขทุกตัวในคำอธิบาย (แถบทรงตัว · จำนวนแท่งขั้นต่ำ · อายุราคา · ช่วงเวลา) อ่านจากค่าคงที่ของเอนจิน
   // ห้ามพิมพ์ตัวเลขซ้ำในไฟล์นี้ — เปลี่ยนกติกาที่เอนจินแล้วหน้าต้องเปลี่ยนตามเอง
   //
@@ -487,7 +489,8 @@
   //   · createdAt เสีย → 23:59 ของวันที่บันทึก · หุ้นนอกรายชื่อตัดสินได้เลย (ไม่ดึงราคา) · ดึงราคาไม่ได้ = คงของเดิม + ชิปบอกเหตุ
   //   · อ่านรายชื่อไม่ได้ = ไม่ตัดสินเลย (รอเปิดหน้าครั้งถัดไป) · สำรองบันทึกเดิมทั้งก้อนครั้งเดียวก่อน PUT
   //   · ตอน PUT แทนเฉพาะรายการที่สำเนาสดยังไม่ถูกลบ · updatedAt เท่าตอนตัดสิน · ยังไม่ใช่ Model 7C (ไม่ทับสิ่งที่แก้จากที่อื่นระหว่างนั้น)
-  var REJUDGE_BACKUP_KEY = "dj_backup_before_m7c_v1";
+  // 2026-12-29: ก้อนสำรองก่อนตัดสินใหม่ด้วย Model 8 (ก้อนของรอบ 7C ยังอยู่ใน BigCache — ห้ามลบ)
+  var REJUDGE_BACKUP_KEY = "dj_backup_before_m8_v1";
   function bangkokOf(iso) {
     if (typeof iso !== "string") return null;
     var ms = Date.parse(iso);
@@ -499,12 +502,14 @@
     if (at) return at;
     return E().isYmd(e.date) ? e.date + "T23:59" : null;
   }
-  // บันทึกที่ต้องตัดสิน (ใหม่) ด้วย Model 7C: กฎชุดเดิม (dj-rules-1) · หรือบันทึกตอนอ่านรายชื่อ Model 7C ไม่ได้ (m7c ·
+  // (2026-12-18) บันทึกที่ต้องตัดสิน (ใหม่) ด้วย Model 7C: กฎชุดเดิม (dj-rules-1) · หรือบันทึกตอนอ่านรายชื่อ Model 7C ไม่ได้ (m7c ·
   //   unjudged · list-unknown — ผู้ตรวจรอบสุดท้าย I1: ไม่งั้นค้างเป็น "ไม่รู้" ตลอดไป) — ตัดสิน ณ เวลาที่เขียน เท่ากับที่ฟอร์มจะตัดสิน
+  //   2026-12-29 (Model 8): rules ที่ไม่ใช่ทั้ง m7c และ m8 · หรือยังตัดสินไม่ได้เพราะไม่รู้รายชื่อ / ไม่มีราคา QQQ → ตัดสินใหม่ด้วย
+  //   Model 8 · m7c ที่ตัดสินแล้ว (รวม short / outside) คงคำตัดสินเดิมตลอดไป
   function needsRejudge(e) {
-    var r = obj(e.rules);
-    if (r.model !== E().M7C_MODEL) return true;
-    return r.state === "unjudged" && r.reason === "list-unknown";
+    var r = obj(e.rules), D = E();
+    if (r.model !== D.M7C_MODEL && r.model !== D.M8_MODEL) return true;
+    return r.state === "unjudged" && (r.reason === "list-unknown" || r.reason === "qqq-unknown");
   }
   function rejudgeTargets(doc) {
     var out = [];
@@ -516,7 +521,7 @@
     var r = obj(rules);
     return E().refDateOf(r) !== null || (typeof r.close === "number" && isFinite(r.close) && r.close > 0);
   }
-  // rules ที่แช่แข็ง = ผลของ judge7C ไม่รวม ok/blocked + staleSource (รูปเดียวกับที่ฟอร์มบันทึก)
+  // rules ที่แช่แข็ง = ผลของ judge8 (บันทึกเก่า: judge7C) ไม่รวม ok/blocked + staleSource (รูปเดียวกับที่ฟอร์มบันทึก)
   function frozenRules(r, sourceType) {
     var out = {}, k;
     for (k in r) if (Object.prototype.hasOwnProperty.call(r, k) && k !== "ok" && k !== "blocked") out[k] = r[k];
@@ -570,12 +575,17 @@
     // → false (nothing judged) when the new rules would lose the price reference the entry has: prices that no longer
     //   reach its date (0 bars now · a short server cache) — the entry keeps its rules and is tried again next load
     //   (final review C1: the reference is what +7/+30/+90 and คาดถูก are measured from)
-    function judgeOne(e, bars, sourceType, watch) {
-      var r = D.judge7C(bars, { date: e.date, nowBangkok: rejudgeNow(e), symbol: e.symbol, watchlist: watch });
+    // 2026-12-29: Model 8 — QQQ's bars ride along (qqq = { ok, bars }) · → null (judged) or why not ("ref" · "qqq").
+    //   A judgment that needs QQQ (qqq-unknown) while QQQ was unreadable — or that is the same qqq-unknown the entry already
+    //   has — is not written: the entry keeps its rules and is tried again next load (no PUT on every load meanwhile)
+    function judgeOne(e, bars, sourceType, watch, qqq) {
+      var r = D.judge8(bars, { date: e.date, nowBangkok: rejudgeNow(e), symbol: e.symbol, watchlist: watch, qqqBars: qqq.bars });
+      var had = obj(e.rules);
+      if (r.state === "unjudged" && r.reason === "qqq-unknown" && (!qqq.ok || (had.model === D.M8_MODEL && had.reason === "qqq-unknown"))) return "qqq";
       var rules = frozenRules(r, sourceType);
-      if (hasRef(e.rules) && !hasRef(rules)) return false;
-      judged.push({ id: e.id, base: e.updatedAt, rules: rules, verdict: D.verdict7C(obj(e.action).kind, rules) });
-      return true;
+      if (hasRef(e.rules) && !hasRef(rules)) return "ref";
+      judged.push({ id: e.id, base: e.updatedAt, rules: rules, verdict: D.verdict8(obj(e.action).kind, rules) });
+      return null;
     }
     function finish(status, n) {
       if (state.rejudge !== run) return run;     // มีรอบใหม่กว่าเริ่มแล้ว
@@ -591,15 +601,23 @@
         return finish("waiting", 0);
       }
       var watch = list.watchlist;
+      // 2026-12-29 (Model 8): QQQ once, from the earliest date to judge − HISTORY_DAYS — a half lot reads QQQ's SMA 150 on
+      // the cross day · unreadable → judged without it (qqq-unknown only where it matters, and that is not written)
+      var qqq = { ok: false, bars: [] }, minAll = null;
+      each(targets, function (e) { if (D.isYmd(e.date) && (minAll === null || e.date < minAll)) minAll = e.date; });
+      var qqqRead = fetchBars("QQQ", minAll ? D.ymdAdd(minAll, -HISTORY_DAYS) : null).then(function (q) {
+        if (q && q.ok) qqq = { ok: true, bars: q.bars };
+      }, function () { /* stays unreadable */ });
       // every symbol's prices are fetched — those outside the list too: judged "outside" all the same, but the as-of bar
       // and close are what the entry's outcomes are measured from (final review C1 · spec §4.2), as the form records them
       return pool(syms, OHLC_CONCURRENCY, function (sym) {
         var min = null;
         each(bySym[sym], function (e) { if (D.isYmd(e.date) && (min === null || e.date < min)) min = e.date; });
         var start = min ? D.ymdAdd(min, -HISTORY_DAYS) : null;
-        return fetchBars(sym, start).then(function (res) {
+        return Promise.all([fetchBars(sym, start), qqqRead]).then(function (all) {
+          var res = all[0];
           if (!res.ok) { run.failed[sym] = "fetch"; return; }
-          each(bySym[sym], function (e) { if (!judgeOne(e, res.bars, res.sourceType, watch)) run.failed[sym] = "ref"; });
+          each(bySym[sym], function (e) { var why = judgeOne(e, res.bars, res.sourceType, watch, qqq); if (why) run.failed[sym] = why; });
         }).then(null, function (err) {
           logError("ตัดสินบันทึกเก่าใหม่ " + sym, err);
           run.failed[sym] = "fetch";
@@ -1024,7 +1042,7 @@
     var S = window.SystemTradingStore;
     var seq = ++m7cSeq;
     if (!S || typeof S.readRemoteConfig !== "function" || typeof S.cleanConfig !== "function" || typeof S.watchlistOf !== "function") {
-      state.m7c = { status: "unknown", watchlist: null, source: null, error: "โหลดตัวอ่านค่าตั้ง Model 7C ไม่สำเร็จ" };
+      state.m7c = { status: "unknown", watchlist: null, source: null, error: "โหลดตัวอ่านค่าตั้ง System Daily Trading ไม่สำเร็จ" };
       state.m7cPromise = Promise.resolve(state.m7c);
       return state.m7cPromise;
     }
@@ -1059,14 +1077,15 @@
   }
   function m7cReady() { return state.m7cPromise || m7cLoad(); }
 
-  // ---------------- ดูว่ากฎบอกอะไร (Model 7C) ----------------
-  // preview = { status, symbol, date, now, bars, sourceType, notFound, error, watchlist, m7cStatus, memo }
+  // ---------------- ดูว่ากฎบอกอะไร (Model 8 · 2026-12-29 — เดิม Model 7C) ----------------
+  // preview = { status, symbol, date, now, bars, sourceType, notFound, error, watchlist, m7cStatus, qqqBars, qqqOk, memo }
+  //   qqqBars = ราคา QQQ ที่ดึงคู่กัน (ครึ่งไม้ของ Model 8) · ดึงไม่ได้ = [] → qqq-unknown เฉพาะเมื่อต้องใช้
   //   status: loading | bad-symbol | blocked (future/bad-input/stale/no-engine) | failed | no-bars | ok
   //   now + watchlist ถูกแช่ไว้ตอนดู — ตอนบันทึกคิดซ้ำจากแท่ง เวลา และรายชื่อชุดเดิม (สิ่งที่บันทึก = สิ่งที่เห็นบนจอ)
   function rulesFor(p) {
     if (!p.memo) p.memo = {};
     if (!p.memo.r) {
-      var r = E().judge7C(p.bars || [], { date: p.date, nowBangkok: p.now, symbol: p.symbol, watchlist: p.watchlist || null });
+      var r = E().judge8(p.bars || [], { date: p.date, nowBangkok: p.now, symbol: p.symbol, watchlist: p.watchlist || null, qqqBars: p.qqqBars || [] });
       r.staleSource = p.sourceType === "SERVER_CACHED_DATA";   // /api/ohlc ดึงสดไม่ได้ ใช้สำเนาบนเซิร์ฟเวอร์
       p.memo.r = r;
     }
@@ -1089,7 +1108,7 @@
       return Promise.resolve();
     }
     // วันที่ใช้ไม่ได้ / อยู่ในอนาคต → เอนจินบอกได้ทันทีโดยไม่ต้องดึงราคา
-    var pre = D.judge7C([], { date: date, nowBangkok: now, symbol: sym, watchlist: null });
+    var pre = D.judge8([], { date: date, nowBangkok: now, symbol: sym, watchlist: null });
     if (pre.blocked === "bad-input" || pre.blocked === "future") {
       state.preview = { status: "blocked", blocked: pre.blocked, symbol: sym, date: date, now: now, bars: [], memo: {} };
       render();
@@ -1097,7 +1116,7 @@
     }
     state.preview = { status: "loading", symbol: sym, date: date, now: now };
     render();
-    return Promise.all([fetchBars(sym, D.ymdAdd(date, -HISTORY_DAYS)), m7cReady()]).then(function (all) {
+    return Promise.all([fetchBars(sym, D.ymdAdd(date, -HISTORY_DAYS)), m7cReady(), fetchBars("QQQ", D.ymdAdd(date, -HISTORY_DAYS))]).then(function (all) {
       if (seq !== previewSeq) return;
       var res = all[0], list = all[1] || {};
       if (!res.ok) {
@@ -1108,7 +1127,7 @@
       var p = {
         status: "", symbol: sym, date: date, now: now, bars: res.bars, sourceType: res.sourceType, notFound: !!res.notFound,
         watchlist: list.status === "ok" ? list.watchlist : null, m7cStatus: list.status === "ok" ? "ok" : "unknown",
-        m7cError: list.error || "", m7cSplit: !!list.split, memo: {}
+        m7cError: list.error || "", m7cSplit: !!list.split, qqqBars: all[2] && all[2].ok ? all[2].bars : [], qqqOk: !!(all[2] && all[2].ok), memo: {}
       };
       var rules = rulesFor(p);
       p.status = rules.ok ? "ok" : (rules.blocked === "no-bars" ? "no-bars" : "blocked");
@@ -1174,7 +1193,7 @@
       view: { direction: f.direction, horizonDays: f.horizonDays },
       action: { kind: f.action, plan: trimStr(f.plan), tradeIds: [] },
       rules: rules,
-      verdict: D.verdict7C(f.action, rules),
+      verdict: D.verdict8(f.action, rules),
       review: { reviewedAt: null, selfVerdict: null, lesson: "" }
     };
     var trades = [];
@@ -1576,9 +1595,10 @@
   // สถิติ (ตามกฎ · คาดถูก · ตารางสถิติ) นับบันทึกของผู้ใช้ (userEntries) — เดิมกันรายการของกล่อง Action ออกตรงนี้บนหน้านี้ — entry จากกล่อง Action (source "home-action")
   //   ไม่มี view/verdict ไม่ใช่คำทำนายของผู้ใช้ จึงไม่เข้าสถิติ · แต่ยังขึ้นในบันทึกทั้งหมดและนับในกล่อง "บันทึกทั้งหมด"
   //   2026-12-18: นับเฉพาะคำตัดสินของ Model 7C — บันทึกที่ยังรอตัดสินใหม่ (กฎชุดเดิม (dj-rules-1)) ไม่เข้ากล่อง/สถิติ/ตัวกรอง
+  //   2026-12-29: Model 7C (บันทึกเก่า) และ Model 8 (บันทึกใหม่) นับรวมกัน
   function statEntries() {
     var out = [];
-    each(userEntries(state.doc), function (e) { if (isM7c(e.verdict)) out.push(e); });
+    each(userEntries(state.doc), function (e) { if (isJudged(e.verdict)) out.push(e); });
     return out;
   }
   function statsNow() {
@@ -1616,7 +1636,7 @@
       if (c === "per-rule") { per++; judgedC++; } else if (c === "against") judgedC++;
     });
     var out = rule(judgedC ? per + " / " + judgedC : "—",
-      judgedC ? "จากการซื้อ/ขายที่ Model 7C ตัดสินได้" : "ยังไม่มีการซื้อ/ขายที่ Model 7C ตัดสินได้");
+      judgedC ? "จากการซื้อ/ขายที่ระบบตัดสินได้ (Model 8 · บันทึกเก่า Model 7C)" : "ยังไม่มีการซื้อ/ขายที่ระบบตัดสินได้");
     var st = statsNow();
     var bp = st ? st.byPrediction : null;
     var predSub = state.outcomesLoading ? "กำลังดึงราคา… ตัวเลขอาจยังไม่ครบ"
@@ -1717,7 +1737,7 @@
     var D = E(), f = state.filters;
     if (f.symbol && D.canonicalSymbol(e.symbol) !== f.symbol) return false;
     if (f.feeling && arr(obj(e.context).feelings).indexOf(f.feeling) < 0) return false;
-    if (f.compliance && (!isM7c(e.verdict) || obj(e.verdict).compliance !== f.compliance)) return false;
+    if (f.compliance && (!isJudged(e.verdict) || obj(e.verdict).compliance !== f.compliance)) return false;
     if (f.action && obj(e.action).kind !== f.action) return false;
     if (f.q && trimStr(f.q) && !matchesSearch(e, f.q)) return false;
     return true;
@@ -1764,11 +1784,14 @@
 
   // ชิป "Model 7C บอกว่า" จาก rules ที่แช่แข็ง (2026-12-18) · สีตามคำตัดสินที่แช่แข็ง (condCls): สนับสนุนสิ่งที่ทำ = เขียว ·
   //   ค้าน = แดง · อื่น ๆ = เทา · บันทึกที่ rules ยังไม่ใช่ Model 7C (รอตัดสินใหม่) → ชิปสถานะชิปเดียว ไม่แสดงกฎเดิม
-  function isM7c(x) { return obj(x).model === E().M7C_MODEL; }
+  // 2026-12-29: คำตัดสินที่นับ = Model 7C (บันทึกเก่า) หรือ Model 8 (บันทึกใหม่)
+  function isJudged(x) { var m = obj(x).model, D = E(); return m === D.M7C_MODEL || m === D.M8_MODEL; }
+  // an entry waiting to be judged (again) by Model 8 — its chip says so, with the reason the last round could not
+  function pendingOf(e) { return !!e && typeof e === "object" && needsRejudge(e); }
   // บันทึกว่าไม่ทำ จากหน้า System Daily Trading (2026-12-18 · ผู้ใช้: "เผื่ออยากจะถือ หรือ อยากจะไม่ทำตามกฎ"): entry ที่มี
   //   source "sdt" + signal ที่ตอบ — ป้ายบอกตรง ๆ ว่าไม่ได้ทำตามสัญญาณอะไร (ไม่ใช่ "ไม่เกี่ยว") + ชิป System Trading ·
   //   สถิติไม่เปลี่ยน (ถือต่อ / ไม่ทำอะไร = n/a เหมือนเดิม) · ลบที่นี่ = การ์ดสัญญาณกลับมาที่หน้านั้น
-  var SDT_SIGNAL_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", DIP: "ซื้อ Dip", DIPSELL: "ขาย Dip" };   // DIP · DIPSELL: the Dip rule (2026-12-26)
+  var SDT_SIGNAL_NAME = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", TOPUP: "เติมกลับ", HALF: "ซื้อครึ่งไม้", HALFSELL: "ขายครึ่งไม้" };
   function sdtSkipOf(e) {
     var g = e && e.source === "sdt" ? obj(e.signal) : {};
     return Object.prototype.hasOwnProperty.call(SDT_SIGNAL_NAME, g.kind) ? SDT_SIGNAL_NAME[g.kind] : null;
@@ -1777,7 +1800,7 @@
   function verdictView(verdict, e) {
     var skip = sdtSkipOf(e);
     if (skip) return { cls: "is-bad", text: "ไม่ทำตามสัญญาณ " + skip };
-    if (!isM7c(verdict)) return { cls: "is-muted", text: rejudgeChipText(e) };
+    if (!isJudged(verdict) || pendingOf(e)) return { cls: "is-muted", text: rejudgeChipText(e) };
     return VERDICT_VIEW[verdict.compliance] || VERDICT_VIEW["n/a"];
   }
   // บันทึกที่ยังเป็นกฎชุดเดิม (dj-rules-1): รอตัดสินใหม่ · ถ้ารอบล่าสุดตัดสินหุ้นตัวนั้นไม่ได้ บอกเหตุ
@@ -1786,18 +1809,20 @@
     var why = sym !== null && Object.prototype.hasOwnProperty.call(obj(state.rejudge.failed), sym) ? state.rejudge.failed[sym] : null;
     if (why === "fetch") return "ยังตัดสินใหม่ไม่ได้ — ดึงราคาไม่ได้";
     if (why === "ref") return "ยังตัดสินใหม่ไม่ได้ — ราคาที่ได้ไม่ถึงวันของบันทึก (ราคาอ้างอิงเดิมยังอยู่)";
-    if (why === "list") return "ยังตัดสินใหม่ไม่ได้ — อ่านรายชื่อ Model 7C ไม่ได้";
-    if (why === "split") return "ยังตัดสินใหม่ไม่ได้ — ค่าตั้ง Model 7C สองชุดไม่ตรงกัน (เลือกที่หน้า System Daily Trading)";
-    return "รอตัดสินใหม่ด้วย Model 7C";
+    if (why === "qqq") return "ยังตัดสินใหม่ไม่ได้ — ดึงราคา QQQ ไม่ได้";
+    if (why === "list") return "ยังตัดสินใหม่ไม่ได้ — อ่านรายชื่อ Model 8 ไม่ได้";
+    if (why === "split") return "ยังตัดสินใหม่ไม่ได้ — ค่าตั้ง Model 8 สองชุดไม่ตรงกัน (เลือกที่หน้า System Daily Trading)";
+    return "รอตัดสินใหม่ด้วย Model 8";
   }
   function logRuleChips(rules, verdict, e) {
     function chip(cls, text) { return '<span class="dj-rchip ' + cls + '">' + esc(text) + "</span>"; }
-    if (!isM7c(rules)) return chip("is-muted", rejudgeChipText(e));
-    if (rules.state === "outside") return chip("is-muted", "ไม่อยู่ในรายชื่อ Model 7C");
-    var out = chip(condCls("sma", verdict), rules.aboveSma === true ? "เหนือ SMA200" : (rules.aboveSma === false ? "ไม่เหนือ SMA200" : "SMA200 ข้อมูลไม่พอ")) +
+    if (!isJudged(rules) || pendingOf(e)) return chip("is-muted", rejudgeChipText(e));
+    if (rules.state === "outside") return chip("is-muted", "ไม่อยู่ในรายชื่อ " + modelName(rules));
+    var sma = smaName(rules);
+    var out = chip(condCls("sma", verdict), rules.aboveSma === true ? "เหนือ " + sma : (rules.aboveSma === false ? "ไม่เหนือ " + sma : sma + " ข้อมูลไม่พอ")) +
       chip(condCls("ema", verdict), rules.emaUp === true ? "EMA12 เหนือ EMA26" : (rules.emaUp === false ? "EMA12 ไม่เหนือ EMA26" : "EMA ข้อมูลไม่พอ")) +
       chip(condCls("roc", verdict), isNum(rules.roc63) ? "ROC 63 วัน " + fmtPct(rules.roc63, 1) : "ROC 63 วัน ข้อมูลไม่พอ");
-    var sv = M7C_STATE_VIEW[rules.state];
+    var sv = stateViewOf(rules)[rules.state];
     if (sv && rules.state !== "unjudged") out += chip(sv.cls, sv.tag);
     if (rules.inList === true && typeof rules.grade === "string" && rules.grade) out += chip("is-muted", "เกรด " + rules.grade);
     return out;
@@ -1949,10 +1974,10 @@
       (extra || "") + pill(vv.cls, vv.text) + "</div>";
   }
   function rulesSayHtml(rules, verdict, e) {
-    var m = isM7c(rules);
-    return '<div class="dj-entry-rules"><span class="dj-entry-k">Model 7C บอกว่า:</span>' + logRuleChips(rules, verdict, e) +
+    var m = isJudged(rules) && !pendingOf(e);
+    return '<div class="dj-entry-rules"><span class="dj-entry-k">' + (m ? modelName(rules) : "Model 8") + ' บอกว่า:</span>' + logRuleChips(rules, verdict, e) +
       (m && rules.asOfDate ? '<span class="dj-muted">จากราคาปิด ' + esc(rules.asOfDate) + "</span>" : "") + "</div>" +
-      (m && isM7c(verdict) && verdict.why ? '<p class="dj-entry-why">' + esc(verdict.why) + "</p>" : "");
+      (m && isJudged(verdict) && verdict.why ? '<p class="dj-entry-why">' + esc(verdict.why) + "</p>" : "");
   }
   // สิ่งที่คิดตอนนั้น: คาดว่า · เห็นอะไร · รู้สึก · แผน
   function thoughtHtml(ctx, view, act) {
@@ -2061,9 +2086,9 @@
   function rejudgeLine() {
     var r = state.rejudge;
     function line(text) { return '<p class="dj-note dj-rejudge" role="status">' + esc(text) + "</p>"; }
-    if (r.status === "running") return line("กำลังตัดสินบันทึกเก่าใหม่ด้วย Model 7C (" + r.n + " รายการ)");
+    if (r.status === "running") return line("กำลังตัดสินบันทึกเก่าใหม่ด้วย Model 8 (" + r.n + " รายการ)");
     if (r.done > 0) return line("ตัดสินใหม่แล้ว " + r.done + " รายการ" + (r.status === "waiting" ? " · ที่เหลือจะลองอีกครั้งเมื่อเปิดหน้านี้ครั้งถัดไป" : ""));
-    if (r.status === "waiting") return line("ยังตัดสินบันทึกเก่าใหม่ด้วย Model 7C ไม่ได้ — จะลองอีกครั้งเมื่อเปิดหน้านี้ครั้งถัดไป");
+    if (r.status === "waiting") return line("ยังตัดสินบันทึกเก่าใหม่ด้วย Model 8 ไม่ได้ — จะลองอีกครั้งเมื่อเปิดหน้านี้ครั้งถัดไป");
     return "";
   }
   function renderLog() {
@@ -2981,7 +3006,7 @@
       step(4, "amber", "แผน / หมายเหตุ <span class=\"dj-step-opt\">(ไม่บังคับ)</span>", "",
         '<div class="dj-field">' +
         '<textarea id="djPlan" class="dj-textarea is-short gc-field" rows="2" aria-labelledby="djStep4T" placeholder="เช่น ถ้าหลุดแนวรับจะทำอะไรต่อ">' + esc(f.plan) + "</textarea></div>") +
-      step(5, "violet", "ดูว่ากฎบอกอะไร", "ดึงราคาปิดแล้วบอกว่า Model 7C ว่าอย่างไร — ต้องดูก่อนจึงบันทึกได้",
+      step(5, "violet", "ดูว่ากฎบอกอะไร", "ดึงราคาปิดแล้วบอกว่า Model 8 ว่าอย่างไร — ต้องดูก่อนจึงบันทึกได้",
         '<div id="djRulePanel" class="dj-rule-panel" aria-live="polite">' + renderPanel() + "</div>") +
       "</div>" +
       '<div id="djFormMsgBox">' + formMsgHtml() + "</div>" +
@@ -3002,16 +3027,24 @@
     return syncPill() + '<span class="dj-sync-note">' + esc(state.lastSave.symbol + " · " + state.lastSave.date) + "</span>";
   }
 
-  // ---------------- บันทึกใหม่: แผง Model 7C (2026-12-18) ----------------
+  // ---------------- บันทึกใหม่: แผง Model 8 (2026-12-29 · เดิม Model 7C 2026-12-18) ----------------
   var VERDICT_VIEW = {
-    "per-rule": { cls: "is-good", text: "ตามกฎ", note: "Model 7C สนับสนุนสิ่งที่ทำ" },
-    against: { cls: "is-bad", text: "แหกกฎ", note: "Model 7C ไม่สนับสนุนสิ่งที่ทำ" },
-    unknown: { cls: "is-muted", text: "ตัดสินไม่ได้", note: "ข้อมูลไม่พอให้ Model 7C ตัดสิน" },
-    outside: { cls: "is-muted", text: "นอกรายชื่อ", note: "ไม่อยู่ในรายชื่อ Model 7C — ไม่ตัดสิน และไม่นับในสถิติ" },
-    "n/a": { cls: "is-muted", text: "ไม่เกี่ยว", note: "ถือต่อ / ไม่ทำอะไร ไม่ตัดสิน แต่เก็บไว้ว่า Model 7C บอกอะไรในวันนั้น" }
+    "per-rule": { cls: "is-good", text: "ตามกฎ", note: "Model 8 สนับสนุนสิ่งที่ทำ" },
+    against: { cls: "is-bad", text: "แหกกฎ", note: "Model 8 ไม่สนับสนุนสิ่งที่ทำ" },
+    unknown: { cls: "is-muted", text: "ตัดสินไม่ได้", note: "ข้อมูลไม่พอให้ Model 8 ตัดสิน" },
+    outside: { cls: "is-muted", text: "นอกรายชื่อ", note: "ไม่อยู่ในรายชื่อ Model 8 — ไม่ตัดสิน และไม่นับในสถิติ" },
+    "n/a": { cls: "is-muted", text: "ไม่เกี่ยว", note: "ถือต่อ / ไม่ทำอะไร ไม่ตัดสิน แต่เก็บไว้ว่า Model 8 บอกอะไรในวันนั้น" }
   };
   // คำย่อของกติกา (สเปก §3 "The copy" · ข้อความของผู้ใช้)
-  var M7C_SHORT = "ตามกฎ Model 7C: ซื้อเมื่อเหนือ SMA200 + EMA12 เหนือ EMA26 + ROC 63 วันเป็นบวก · ขายเมื่อหลุด SMA200 หรือ EMA12 ลงมาใต้ EMA26 (REDUCE 50%) · ไม่ใช่คำแนะนำการลงทุน";
+  // Model 8 (2026-12-29): ตัวเลขของกติกามาจาก Model8Rules (SMA_N · QQQ_SMA_N · HALF_DAYS) — ไม่พิมพ์ซ้ำในไฟล์นี้
+  function m8Const(k) { var R = window.Model8Rules; return R && typeof R[k] === "number" ? R[k] : null; }
+  function m8Sma() { return "SMA" + (m8Const("SMA_N") || ""); }
+  function m8Short() {
+    var sma = m8Sma();
+    return "ตามกฎ Model 8: ซื้อเมื่อเหนือ " + sma + " + EMA12 เหนือ EMA26 + ROC 63 วันเป็นบวก · ซื้อครึ่งไม้เมื่อ EMA12 เพิ่งตัดขึ้น EMA26 (" +
+      (m8Const("HALF_DAYS") || "") + " วันแรก) และ QQQ ไม่ต่ำกว่า SMA" + (m8Const("QQQ_SMA_N") || "") + " · ขายเมื่อหลุด " + sma +
+      " หรือ EMA12 ลงมาใต้ EMA26 (REDUCE 50% · ครึ่งไม้ขายหมด) · ไม่ใช่คำแนะนำการลงทุน";
+  }
   var M7C_STATE_VIEW = {
     entry: { cls: "is-good", tag: "ENTRY", text: "ENTRY — ซื้อเข้ากฎ" },
     sell: { cls: "is-bad", tag: "SELL", text: "SELL — ขายทั้งหมด" },
@@ -3020,12 +3053,27 @@
     outside: { cls: "is-muted", tag: "นอกรายชื่อ", text: "ไม่อยู่ในรายชื่อ Model 7C — ไม่ตัดสิน" },
     unjudged: { cls: "is-muted", tag: "ตัดสินไม่ได้", text: "ยังตัดสินไม่ได้" }
   };
+  // Model 8 (2026-12-29): สถานะเดิม + ครึ่งไม้สามแบบ · บันทึก m7c ใช้ M7C_STATE_VIEW ข้างบน (คำตัดสินเดิมคงไว้)
+  var M8_STATE_VIEW = {
+    entry: M7C_STATE_VIEW.entry, sell: M7C_STATE_VIEW.sell, reduce: M7C_STATE_VIEW.reduce, hold: M7C_STATE_VIEW.hold,
+    half: { cls: "is-good", tag: "ซื้อครึ่งไม้", text: "ซื้อครึ่งไม้ — EMA12 เพิ่งตัดขึ้น EMA26 และ QQQ ไม่ต่ำกว่าเส้นเฉลี่ย" },
+    "half-hold": { cls: "is-muted", tag: "ถือครึ่งไม้", text: "ถือครึ่งไม้ — EMA12 ยังเหนือ EMA26 (เลยวันซื้อครึ่งไม้แล้ว ไม่ซื้อเพิ่ม)" },
+    halfsell: { cls: "is-bad", tag: "ขายครึ่งไม้", text: "ขายครึ่งไม้ — EMA12 ลงมาใต้ EMA26 ก่อนครบ 3 ข้อ ขายครึ่งไม้ที่ถือทั้งหมด" },
+    outside: { cls: "is-muted", tag: "นอกรายชื่อ", text: "ไม่อยู่ในรายชื่อ Model 8 — ไม่ตัดสิน" },
+    unjudged: M7C_STATE_VIEW.unjudged
+  };
+  function isM8(x) { return obj(x).model === E().M8_MODEL; }
+  function stateViewOf(rules) { return isM8(rules) ? M8_STATE_VIEW : M7C_STATE_VIEW; }
+  function modelName(x) { return obj(x).model === E().M7C_MODEL ? "Model 7C" : "Model 8"; }
+  // the SMA a rule set was judged on: m8 → its own smaN (SMA225) · m7c → SMA200 (its field sma200)
+  function smaName(rules) { var r = obj(rules); return isM8(r) ? "SMA" + (isNum(r.smaN) ? r.smaN : (m8Const("SMA_N") || "")) : "SMA200"; }
+  function smaValue(rules) { var r = obj(rules); return isM8(r) ? r.sma : r.sma200; }
 
   // สีของเงื่อนไขเทียบกับสิ่งที่ทำ: สนับสนุน = เขียว · ค้าน = แดง · อื่น ๆ = เทา
   //   ขายตามกฎ: supports "sell" = แถว SMA200 · "reduce" = แถว EMA · ขายตอนยังเป็นขาขึ้น (opposes "uptrend") = แถว SMA200 + EMA
   function condCls(id, verdict) {
     var sup = arr(obj(verdict).supports), opp = arr(obj(verdict).opposes);
-    if (sup.indexOf(id) >= 0 || (id === "sma" && sup.indexOf("sell") >= 0) || (id === "ema" && sup.indexOf("reduce") >= 0)) return "is-good";
+    if (sup.indexOf(id) >= 0 || (id === "sma" && sup.indexOf("sell") >= 0) || (id === "ema" && sup.indexOf("reduce") >= 0) || (id === "half" && sup.indexOf("halfsell") >= 0)) return "is-good";
     if (opp.indexOf(id) >= 0 || (opp.indexOf("uptrend") >= 0 && (id === "sma" || id === "ema"))) return "is-bad";
     return "is-muted";
   }
@@ -3036,27 +3084,40 @@
       '<div class="dj-rule-chips">' + chips + '</div><div class="dj-rule-hint">' + hint + "</div></li>";
   }
 
-  // สามเงื่อนไขของ Model 7C บนแท่ง as-of — ตัวเลขทุกตัวมาจาก judge7C (ไม่คิดเอง)
-  function m7cRows(rules, verdict) {
-    var D = E();
-    var s1 = typeof rules.aboveSma !== "boolean" ? "ข้อมูลราคาไม่พอ (ต้องมีอย่างน้อย " + esc(D.MIN_SMA_BARS) + " แท่ง)" :
+  // เงื่อนไขของกติกาบนแท่ง as-of — ตัวเลขทุกตัวมาจาก judge8 / judge7C (ไม่คิดเอง) · 2026-12-29: ตาม model ของ rules —
+  //   m8 = SMA225 + แถวครึ่งไม้ · m7c = SMA200 (สามแถวเดิม)
+  function halfCell(h) {
+    var x = obj(h), days = m8Const("HALF_DAYS");
+    if (x.state === "open") return { text: "EMA12 ตัดขึ้น EMA26 เมื่อ " + esc(x.cross) + " · วันที่ " + esc(x.day), pill: days !== null && x.day > days ? "ถือได้ (เลยวันซื้อแล้ว)" : "✓ เข้าเงื่อนไข" };
+    if (x.state === "broken") return { text: "ตัดขึ้นเมื่อ " + esc(x.cross) + " แล้ว EMA12 ลงมาใต้ EMA26 ตั้งแต่ " + esc(x.since), pill: "✗ ตัดลงแล้ว" };
+    if (x.state === "graduated") return { text: "ตัดขึ้นเมื่อ " + esc(x.cross) + " แล้วครบ 3 ข้อ (เป็นการซื้อเต็มไม้)", pill: "ครบ 3 ข้อแล้ว" };
+    if (x.state === "qqq-unknown") return { text: "ไม่มีราคา QQQ ของวันที่ตัดขึ้น (" + esc(x.cross) + ")", pill: "ข้อมูลไม่พอ" };
+    return { text: "ไม่มีจังหวะครึ่งไม้ในตอนนี้", pill: "ไม่มี" };
+  }
+  function ruleRows(rules, verdict) {
+    var D = E(), m8 = isM8(rules), sma = smaName(rules);
+    var minBars = m8 ? (isNum(rules.smaN) ? rules.smaN : m8Const("SMA_N")) : D.MIN_SMA_BARS;
+    var s1 = typeof rules.aboveSma !== "boolean" ? "ข้อมูลราคาไม่พอ (ต้องมีอย่างน้อย " + esc(minBars) + " แท่ง)" :
       "ปิด <span class=\"dj-num\">" + fmtNum(rules.close, 2) + "</span> " + (rules.aboveSma ? "เหนือ" : "ไม่เหนือ") +
-      " SMA200 <span class=\"dj-num\">" + fmtNum(rules.sma200, 2) + "</span>";
+      " " + sma + " <span class=\"dj-num\">" + fmtNum(smaValue(rules), 2) + "</span>";
     var s2 = typeof rules.emaUp !== "boolean" ? "ข้อมูลราคาไม่พอ" :
       "EMA12 <span class=\"dj-num\">" + fmtNum(rules.ema12, 2) + "</span> " + (rules.emaUp ? "เหนือ" : "ไม่เหนือ") +
       " EMA26 <span class=\"dj-num\">" + fmtNum(rules.ema26, 2) + "</span>";
     var s3 = typeof rules.rocUp !== "boolean" ? "ข้อมูลราคาไม่พอ" :
       "ROC 63 วัน <span class=\"dj-num\">" + esc(fmtPct(rules.roc63, 1)) + "</span>";
+    var hc = m8 ? halfCell(rules.half) : null;
     return '<ul class="dj-rules">' +
-      ruleRow("เหนือ SMA200", s1, pill(condCls("sma", verdict), condText(rules.aboveSma)), "ปิดไม่เกิน SMA200 = SELL ขายทั้งหมด") +
-      ruleRow("EMA12 เหนือ EMA26", s2, pill(condCls("ema", verdict), condText(rules.emaUp)), "EMA12 ลงมาไม่เกิน EMA26 ขณะยังเหนือ SMA200 = REDUCE 50%") +
+      ruleRow("เหนือ " + sma, s1, pill(condCls("sma", verdict), condText(rules.aboveSma)), "ปิดไม่เกิน " + sma + " = SELL ขายทั้งหมด") +
+      ruleRow("EMA12 เหนือ EMA26", s2, pill(condCls("ema", verdict), condText(rules.emaUp)), "EMA12 ลงมาไม่เกิน EMA26 ขณะยังเหนือ " + sma + " = REDUCE 50%") +
       ruleRow("ROC 63 วันเป็นบวก", s3, pill(condCls("roc", verdict), condText(rules.rocUp)), "ผ่านครบทั้ง 3 ข้อ = ENTRY ซื้อเข้ากฎ") +
+      (hc ? ruleRow("ครึ่งไม้", hc.text, pill(condCls("half", verdict), hc.pill), "EMA12 เพิ่งตัดขึ้น EMA26 (" + esc(m8Const("HALF_DAYS")) + " วันแรก) และ QQQ ไม่ต่ำกว่า SMA" +
+        esc(m8Const("QQQ_SMA_N")) + " = ซื้อครึ่งไม้ · ลงมาใต้ EMA26 ก่อนครบ 3 ข้อ = ขายครึ่งไม้") : "") +
       "</ul>";
   }
-  function m7cStateLine(rules) {
-    var sv = M7C_STATE_VIEW[rules.state] || M7C_STATE_VIEW.unjudged;
+  function stateLine(rules) {
+    var views = stateViewOf(rules), sv = views[rules.state] || views.unjudged;
     var grade = rules.inList === true && typeof rules.grade === "string" && rules.grade ? '<span class="dj-muted">เกรด ' + esc(rules.grade) + "</span>" : "";
-    return '<p class="dj-m7c-state"><span class="dj-entry-k">Model 7C บอกว่า:</span>' + pill(sv.cls, sv.text) + grade + "</p>";
+    return '<p class="dj-m7c-state"><span class="dj-entry-k">' + modelName(rules) + ' บอกว่า:</span>' + pill(sv.cls, sv.text) + grade + "</p>";
   }
 
   function verdictBox(verdict) {
@@ -3081,8 +3142,8 @@
     var p = state.preview;
     var D = E();
     if (!p) {
-      return '<p class="dj-panel-hint">ยังไม่ได้ดู — กด “ดูว่ากฎบอกอะไร” ระบบจะดึงราคาปิดแล้วบอกว่า Model 7C ว่าอย่างไร</p>' +
-        '<p class="dj-panel-hint dj-m7c-short">' + esc(M7C_SHORT) + "</p>";
+      return '<p class="dj-panel-hint">ยังไม่ได้ดู — กด “ดูว่ากฎบอกอะไร” ระบบจะดึงราคาปิดแล้วบอกว่า Model 8 ว่าอย่างไร</p>' +
+        '<p class="dj-panel-hint dj-m7c-short">' + esc(m8Short()) + "</p>";
     }
     var out = "";
     if (p.status !== "loading" && !previewMatchesForm()) {
@@ -3101,21 +3162,21 @@
     if (p.status === "blocked") {
       if (p.blocked === "future") return out + '<div class="dj-panel-msg is-bad">วันที่บันทึกอยู่ในอนาคต — เลือกวันนี้หรือวันก่อนหน้า</div>';
       if (p.blocked === "bad-input") return out + '<div class="dj-panel-msg is-bad">วันที่ไม่ถูกต้อง — เลือกวันที่ที่มีอยู่จริงในปฏิทิน</div>';
-      if (p.blocked === "no-engine") return out + '<div class="dj-panel-msg is-bad">โหลดตัวคำนวณ Model 7C ไม่สำเร็จ — รีเฟรชหน้าแล้วลองใหม่</div>';
+      if (p.blocked === "no-engine") return out + '<div class="dj-panel-msg is-bad">โหลดตัวคำนวณ Model 8 ไม่สำเร็จ — รีเฟรชหน้าแล้วลองใหม่</div>';
       return out + '<div class="dj-panel-msg is-bad"><strong>ราคายังไม่มาถึงวันที่บันทึก (ล่าสุด ' + esc(rules.asOfDate || "—") + ")</strong>" +
         "<span>บันทึกไม่ได้จนกว่าราคาของวันนั้นจะมา — ถ้าราคาเก่ากว่าวันที่บันทึกเกิน " + esc(D.MAX_STALE_DAYS) + " วัน ระบบไม่ตัดสิน</span></div>";
     }
-    var verdict = D.verdict7C(state.form.action, rules);
+    var verdict = D.verdict8(state.form.action, rules);
     // the list unknown: the entry is written "unjudged" and judged on a later load once the list is known (final review I1)
     var listWarn = p.m7cStatus !== "unknown" ? ""
-      : p.m7cSplit ? '<p class="dj-warn">ยังไม่รู้ว่าใช้รายชื่อ Model 7C ชุดไหน — ' + esc(M7C_SPLIT_TEXT) +
+      : p.m7cSplit ? '<p class="dj-warn">ยังไม่รู้ว่าใช้รายชื่อ Model 8 ชุดไหน — ' + esc(M7C_SPLIT_TEXT) +
         " (หน้า /signals บนมือถือใช้ชุดบนเซิร์ฟเวอร์) · บันทึกได้ จะตัดสินให้เมื่อเลือกชุดแล้ว</p>"
-      : '<p class="dj-warn">อ่านรายชื่อ Model 7C ไม่ได้' + (p.m7cError ? " (" + esc(p.m7cError) + ")" : "") +
+      : '<p class="dj-warn">อ่านรายชื่อ Model 8 ไม่ได้' + (p.m7cError ? " (" + esc(p.m7cError) + ")" : "") +
         " — บันทึกได้ จะตัดสินให้เมื่ออ่านรายชื่อได้ (ตอนเปิดหน้านี้ครั้งถัดไป)</p>";
     if (p.status === "no-bars") {
       return out + '<div class="dj-panel-msg is-warn"><strong>ไม่มีราคาย้อนหลังพอ ตัดสินไม่ได้</strong>' +
         (p.notFound ? "<span>ไม่พบราคาของ " + esc(p.symbol) + " ที่แหล่งข้อมูล ถ้าพิมพ์ผิด แก้แล้วกดดูใหม่</span>" : "") +
-        "<span>" + (rules.state === "outside" ? "บันทึกได้ — ไม่อยู่ในรายชื่อ Model 7C จึงไม่ตัดสินอยู่แล้ว" : "บันทึกได้ แต่คำตัดสินจะเป็น “ตัดสินไม่ได้”") +
+        "<span>" + (rules.state === "outside" ? "บันทึกได้ — ไม่อยู่ในรายชื่อ Model 8 จึงไม่ตัดสินอยู่แล้ว" : "บันทึกได้ แต่คำตัดสินจะเป็น “ตัดสินไม่ได้”") +
         "</span></div>" + listWarn + bkHint(p.symbol) + verdictBox(verdict);
     }
     var headBits = '<div class="dj-panel-head"><strong>' + esc(p.symbol) + "</strong>" +
@@ -3129,7 +3190,10 @@
     var stale = rules.staleSource
       ? '<p class="dj-warn">ราคามาจากสำเนาบนเซิร์ฟเวอร์ (ดึงสดไม่สำเร็จ) — ตรวจวันที่ของแท่งด้านบนก่อนบันทึก</p>'
       : "";
-    return out + headBits + stale + listWarn + bkHint(p.symbol) + m7cRows(rules, verdict) + m7cStateLine(rules) + verdictBox(verdict);
+    // 2026-12-29: QQQ could not be read and Model 8 needs it here (a cross to judge) — saved as ตัดสินไม่ได้, judged later
+    var qqqWarn = rules.state === "unjudged" && rules.reason === "qqq-unknown"
+      ? '<p class="dj-warn">ดึงราคา QQQ ไม่ได้ — ตัดสินครึ่งไม้ไม่ได้ · บันทึกได้ จะตัดสินให้เมื่อดึงราคา QQQ ได้ (ตอนเปิดหน้านี้ครั้งถัดไป)</p>' : "";
+    return out + headBits + stale + listWarn + qqqWarn + bkHint(p.symbol) + ruleRows(rules, verdict) + stateLine(rules) + verdictBox(verdict);
   }
 
   // อัปเดตเฉพาะจุดเมื่อเปลี่ยนช่องในฟอร์ม (ไม่วาดทั้งหน้า → โฟกัส/คีย์บอร์ดมือถือไม่หลุด และคลิกปุ่มถัดไปไม่หาย)
@@ -3189,29 +3253,33 @@
   }
 
   function renderMethod() {
-    var D = E();
+    var D = E(), sma = m8Sma();
     var hz = [];
     each(D.HORIZONS, function (h) { hz.push("+" + h + " (" + horizonLabel(h) + ")"); });
     var body =
       '<details class="dj-method" data-dj-method="1"' + (state.methodOpen ? " open" : "") +
-      '><summary>Model 7C · วิธีตัดสิน · ราคาที่ใช้ · ผลจริง · สถิติ · ไม้จริง</summary><div class="dj-method-body">' +
-      "<h3>Model 7C (ระบบเทรดของคุณ · หน้า System Daily Trading)</h3>" +
+      '><summary>Model 8 · วิธีตัดสิน · ราคาที่ใช้ · ผลจริง · สถิติ · ไม้จริง</summary><div class="dj-method-body">' +
+      "<h3>Model 8 (ระบบเทรดของคุณ · หน้า System Daily Trading)</h3>" +
       "<ul>" +
-      "<li><b>ENTRY ซื้อเข้ากฎ</b> — ราคาปิดเหนือ SMA200 และ EMA12 เหนือ EMA26 และ ROC 63 วันเป็นบวก ครบทั้ง 3 ข้อ</li>" +
-      "<li><b>SELL ขายทั้งหมด</b> — ราคาปิดไม่เกิน SMA200</li>" +
-      "<li><b>REDUCE 50%</b> — EMA12 ลงมาไม่เกิน EMA26 ขณะราคายังเหนือ SMA200</li>" +
-      "<li><b>HOLD</b> — เหนือ SMA200 และ EMA12 เหนือ EMA26 แต่ ROC 63 วันยังไม่เป็นบวก: ถือต่อ ไม่ซื้อเพิ่ม</li>" +
-      "<li>รายชื่อหุ้น = รายชื่อของ Model 7C วันนี้ (ค่าตั้งของเครื่องนี้หรือสำเนาบนเซิร์ฟเวอร์ ตัวที่บันทึกทีหลัง) · หุ้นนอกรายชื่อ คริปโต และกองทุน = นอกรายชื่อ ไม่ตัดสิน</li>" +
+      "<li><b>ENTRY ซื้อเข้ากฎ</b> — ราคาปิดเหนือ " + sma + " และ EMA12 เหนือ EMA26 และ ROC 63 วันเป็นบวก ครบทั้ง 3 ข้อ</li>" +
+      "<li><b>ซื้อครึ่งไม้</b> — EMA12 เพิ่งตัดขึ้น EMA26 (" + esc(m8Const("HALF_DAYS")) + " วันแรก) ยังไม่ครบ 3 ข้อ และวันที่ตัดขึ้น QQQ ปิดไม่ต่ำกว่า SMA" +
+        esc(m8Const("QQQ_SMA_N")) + " · ครบ 3 ข้อทีหลัง = เติมเป็นเต็มไม้</li>" +
+      "<li><b>ขายครึ่งไม้</b> — EMA12 ลงมาใต้ EMA26 ก่อนครบ 3 ข้อ: ขายครึ่งไม้ที่ถือทั้งหมด</li>" +
+      "<li><b>SELL ขายทั้งหมด</b> — ราคาปิดไม่เกิน " + sma + "</li>" +
+      "<li><b>REDUCE 50%</b> — EMA12 ลงมาไม่เกิน EMA26 ขณะราคายังเหนือ " + sma + "</li>" +
+      "<li><b>HOLD</b> — เหนือ " + sma + " และ EMA12 เหนือ EMA26 แต่ ROC 63 วันยังไม่เป็นบวก: ถือต่อ ไม่ซื้อเพิ่ม</li>" +
+      "<li>รายชื่อหุ้น = รายชื่อของ Model 8 วันนี้ (ค่าตั้งของเครื่องนี้หรือสำเนาบนเซิร์ฟเวอร์ ตัวที่บันทึกทีหลัง) · หุ้นนอกรายชื่อ คริปโต และกองทุน = นอกรายชื่อ ไม่ตัดสิน</li>" +
       "<li>ตัดสินหุ้นทีละตัวจากราคาปิดของมันเอง ไม่ดูเงินสดหรือช่วงน้ำหนักของพอร์ต (ไม่มีใครรู้ว่าวันนั้นถืออะไรเท่าไร)</li>" +
+      "<li>บันทึกก่อนวันเปลี่ยนตัดสินด้วย Model 7C และคงคำตัดสินเดิมไว้</li>" +
       "</ul>" +
       "<h3>ตามกฎ / แหกกฎ</h3>" +
       "<ul>" +
       "<li>คิดตอนกดบันทึก แล้วล็อกไว้ แก้ย้อนหลังไม่ได้</li>" +
-      "<li><b>ซื้อ</b>: ตามกฎ = Model 7C บอก ENTRY · ซื้อตอน SELL / REDUCE / HOLD = แหกกฎ</li>" +
-      "<li><b>ขาย</b>: ตามกฎ = Model 7C บอก SELL หรือ REDUCE · ขายตอนยังเป็นขาขึ้น (ENTRY / HOLD) = แหกกฎ</li>" +
-      "<li>ถือต่อ / ไม่ทำอะไร = ไม่ตัดสิน แต่เก็บไว้ว่า Model 7C บอกอะไรในวันนั้น</li>" +
-      "<li>ราคาย้อนหลังไม่ถึง " + esc(D.MIN_SMA_BARS) + " แท่ง หรืออ่านรายชื่อ Model 7C ไม่ได้ = ตัดสินไม่ได้ (บันทึกได้ แต่ไม่นับเป็นตามกฎหรือแหกกฎ)</li>" +
-      "<li>บันทึกที่เขียนก่อนเปลี่ยนมาใช้ Model 7C ถูกตัดสินใหม่ครั้งเดียว จากราคาที่รู้ได้ตอนเขียนบันทึกนั้น แล้วล็อกไว้</li>" +
+      "<li><b>ซื้อ</b>: ตามกฎ = Model 8 บอก ENTRY หรือซื้อครึ่งไม้ · ซื้อตอน SELL / REDUCE / HOLD / ขายครึ่งไม้ / ถือครึ่งไม้ = แหกกฎ</li>" +
+      "<li><b>ขาย</b>: ตามกฎ = Model 8 บอก SELL / REDUCE / ขายครึ่งไม้ · ขายตอนยังเป็นขาขึ้น (ENTRY / HOLD / ครึ่งไม้ที่ยังถือได้) = แหกกฎ</li>" +
+      "<li>ถือต่อ / ไม่ทำอะไร = ไม่ตัดสิน แต่เก็บไว้ว่า Model 8 บอกอะไรในวันนั้น</li>" +
+      "<li>ราคาย้อนหลังไม่ถึง " + esc(m8Const("SMA_N")) + " แท่ง อ่านรายชื่อ Model 8 ไม่ได้ หรือไม่มีราคา QQQ ในวันที่ต้องใช้ = ตัดสินไม่ได้ (บันทึกได้ แต่ไม่นับเป็นตามกฎหรือแหกกฎ)</li>" +
+      "<li>บันทึกที่ยังตัดสินไม่ได้ (ไม่รู้รายชื่อ · ไม่มีราคา QQQ) ถูกตัดสินใหม่ด้วย Model 8 จากราคาที่รู้ได้ตอนเขียนบันทึกนั้น แล้วล็อกไว้</li>" +
       "</ul>" +
       "<h3>ราคาที่ใช้</h3>" +
       "<ul>" +
@@ -3245,7 +3313,7 @@
       "<li>ถ้ามีการแตกพาร์ ให้แก้จำนวน/ราคาไม้เองตามโบรกเกอร์</li>" +
       "</ul>" +
       "</div></details>";
-    var disclaimer = '<p class="dj-disclaimer">หน้านี้บอกแค่ว่า Model 7C (ระบบเทรดของคุณ) พูดว่าอะไร และราคาจริงเป็นอย่างไรภายหลัง — ไม่ใช่คำแนะนำการลงทุน</p>';
+    var disclaimer = '<p class="dj-disclaimer">หน้านี้บอกแค่ว่า Model 8 (ระบบเทรดของคุณ) พูดว่าอะไร และราคาจริงเป็นอย่างไรภายหลัง — ไม่ใช่คำแนะนำการลงทุน</p>';
     return block("djMethod", "วิธีคิด", "", body + '<div id="djBackup" class="dj-backup">' + backupInner() + "</div>" + disclaimer,
       { ico: "info", hue: "slate", cls: GLASS_SECTION });
   }

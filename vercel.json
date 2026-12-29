@@ -153,6 +153,10 @@
       "destination": "/model7c.html"
     },
     {
+      "source": "/model8",
+      "destination": "/model8.html"
+    },
+    {
       "source": "/api/market-data",
       "destination": "/api/price-history"
     },
