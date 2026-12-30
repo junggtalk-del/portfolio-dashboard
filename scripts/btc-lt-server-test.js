@@ -272,9 +272,13 @@ function sameSeries(a, b) {
   var TICK_URL = "https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT", TICK_US = "https://api.binance.us/api/v3/ticker/24hr?symbol=BTCUSDT";
   var CLOSE_MS = Date.now() - 20000;
   var TICK = { symbol: "BTCUSDT", lastPrice: "60123.45000000", priceChangePercent: "-1.237", closeTime: CLOSE_MS };
-  function liveRoutes(tick, tickUs, coreRoute) {
+  // the signals block for page 8 (2026-12-30) rides along: ?lt=desksig through our CDN (built in deskSignalsProvider)
+  var SIG = { v: 1, at: new Date().toISOString(), s: { ok: true, asOf: "2026-12-29", n: 24, j: 22, short: ["CBRS", "SPCX"], ns: 2 }, c: { ok: true, asOf: "2026-12-29" },
+    list: [{ m: "8", t: "NVDA", k: "BUY", d: "2026-12-29", n: 1 }, { m: "7c", t: "BTC", k: "REDUCE", d: "2026-12-28", n: 2 }], more: 0 };
+  function liveRoutes(tick, tickUs, coreRoute, sigRoute) {
     var m = {};
     m[BASE + "/api/bitcoin?lt=deskcore"] = coreRoute || { status: 200, body: core };
+    m[BASE + "/api/bitcoin?lt=desksig"] = sigRoute || { status: 200, body: SIG };
     if (tick) m[TICK_URL] = tick;
     if (tickUs) m[TICK_US] = tickUs;
     return m;
@@ -283,12 +287,26 @@ function sameSeries(a, b) {
   r = await callMode("desk");
   var lv = r.body || {};
   t("200 · CDN 30 s + stale 30 s — every ask 2 min apart gets a price fetched seconds before", r.status === 200 && r.headers["cache-control"] === "public, s-maxage=30, stale-while-revalidate=30", { status: r.status, cc: r.headers["cache-control"] });
-  t("2 requests: our cached core + Binance's 24 h ticker", calls.length === 2 && calls.indexOf(BASE + "/api/bitcoin?lt=deskcore") >= 0 && calls.indexOf(TICK_URL) >= 0, calls);
+  t("3 requests: our cached core + Binance's 24 h ticker + our cached signals block", calls.length === 3 && calls.indexOf(BASE + "/api/bitcoin?lt=deskcore") >= 0 && calls.indexOf(TICK_URL) >= 0 && calls.indexOf(BASE + "/api/bitcoin?lt=desksig") >= 0, calls);
+  t("sig rides through unchanged", JSON.stringify(lv.sig) === JSON.stringify(SIG), lv.sig);
   t("price · 24 h change (Binance's rolling 24 h) · the price's time all from the ticker", lv.btc && lv.btc.p === 60123.45 && lv.btc.ch === -1.24 && lv.btc.t === Math.floor(CLOSE_MS / 1000), lv.btc);
   t("vs 200-day follows the fresh price", lv.vs200 === Math.round((60123.45 / core.sma - 1) * 100 * 10) / 10, { live: lv.vs200, sma: core.sma });
   function rest(x) { return JSON.stringify([x.lt, x.q, x.acc, x.zone, x.fg, x.mz, x.nupl, x.rsi, x.btc && x.btc.sp, x.btc && x.btc.lo, x.btc && x.btc.hi, x.asOf]); }
   t("everything else is the core's, untouched (signal · 5 answers · picture · market · sparkline)", rest(lv) === rest(core));
   t("the Nasdaq block rides through unchanged", core.nq && JSON.stringify(lv.nq) === JSON.stringify(core.nq));
+  reset(liveRoutes({ status: 200, body: TICK }, null, null, { status: 502, body: { ok: false } }));
+  r = await callMode("desk");
+  t("desksig 502 → no sig key · desk still 200 with price + core", r.status === 200 && !("sig" in r.body) && r.body.btc && r.body.btc.p === 60123.45, { status: r.status, keys: r.body && Object.keys(r.body) });
+  reset(liveRoutes({ status: 200, body: TICK }, null, null, { status: 200, body: { ok: true, list: [] } }));
+  r = await callMode("desk");
+  t("desksig body without v 1 → no sig key", r.status === 200 && !("sig" in r.body), r.body && r.body.sig);
+  reset(liveRoutes({ status: 200, body: TICK }, null, null, { hang: true }));
+  process.env.DESK_SIG_WAIT_MS = "300";
+  var t0s = Date.now();
+  r = await callMode("desk");
+  var tookS = Date.now() - t0s;
+  delete process.env.DESK_SIG_WAIT_MS;
+  t("a hanging desksig: the desk answers after the short wait · 200 with price, no sig", r.status === 200 && !("sig" in r.body) && r.body.btc && r.body.btc.p === 60123.45 && tookS < 3000, { status: r.status, took: tookS });
   reset(liveRoutes({ status: 451, body: { msg: "restricted location" } }, { status: 200, body: TICK }));
   r = await callMode("desk");
   t("binance.com geo-blocked (451) → binance.us, like the main Binance fetch", r.status === 200 && r.body.btc && r.body.btc.p === 60123.45 && calls.indexOf(TICK_US) >= 0, { calls: calls, btc: r.body && r.body.btc });
@@ -310,6 +328,44 @@ function sameSeries(a, b) {
   });
   t("on Vercel the core comes from the production domain — never from a forged Host header",
     calls.indexOf("https://prod.example.test/api/bitcoin?lt=deskcore") >= 0 && calls.every(function (u) { return u.indexOf("https://prod.example.test/") === 0 || u.indexOf("https://api.binance.") === 0; }), calls);
+  delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+
+  console.log("== ?lt=desksig: the signals block for the desk's page 8 (2026-12-30) ==");
+  // Model 8 stocks = the site's own /api/ohlc?mode=8 (the /model8 page's answer) · crypto = the BTC / ETH bars the
+  // website's crypto card reads, run through public/system-trading-crypto.js — the same deskSignalsProvider.sigBlock
+  var P = require(path.join(ROOT, "lib/data-providers/deskSignalsProvider.js"));
+  var M8 = { ok: true, v: 1, computedAt: new Date().toISOString(), asOf: ymd(Date.now() - DAY), count: 3, signals: [{ ticker: "NVDA", kind: "BUY", date: ymd(Date.now() - DAY), day: 1, close: 1, roc: 1 }], quiet: ["AMD"], stale: [], short: ["CBRS"], failed: [], qqqOk: true };
+  function coinBars(p0) { var out = []; for (var k = 0; k < 400; k++) { var c = p0 + k; out.push({ date: ymd(Date.now() - (400 - k) * DAY), open: c, high: c, low: c, close: c, volume: 1 }); } return out; }
+  var FA = new Date().toISOString();
+  var BTCB = { symbol: "BTC-USD", fetchedAt: FA, bars: coinBars(50000) }, ETHB = { symbol: "ETH-USD", fetchedAt: FA, bars: coinBars(3000) };
+  function sigRoutes(m8, b, e) {
+    var m = {};
+    m[BASE + "/api/ohlc?mode=8"] = m8 || { status: 200, body: M8 };
+    m[BASE + "/api/ohlc?symbol=BTC-USD&days=800"] = b || { status: 200, body: BTCB };
+    m[BASE + "/api/ohlc?symbol=ETH-USD&days=800"] = e || { status: 200, body: ETHB };
+    return m;
+  }
+  reset(sigRoutes());
+  r = await callMode("desksig");
+  t("200 · CDN 5 min + stale 10 min", r.status === 200 && r.headers["cache-control"] === "public, s-maxage=300, stale-while-revalidate=600", { status: r.status, cc: r.headers["cache-control"], body: String(r.raw).slice(0, 200) });
+  t("3 requests: mode=8 + the two coins' bars (the URLs the website's card uses → one CDN entry)", calls.length === 3 &&
+    calls.indexOf(BASE + "/api/ohlc?mode=8") >= 0 && calls.indexOf(BASE + "/api/ohlc?symbol=BTC-USD&days=800") >= 0 && calls.indexOf(BASE + "/api/ohlc?symbol=ETH-USD&days=800") >= 0, calls);
+  var exp = P.sigBlock({ m8: M8, crypto: { "BTC-USD": BTCB, "ETH-USD": ETHB }, now: Date.parse(r.body && r.body.at) });
+  t("the body is sigBlock of the same inputs · stocks and coins read as ok", r.body && JSON.stringify(r.body) === JSON.stringify(exp) && r.body.s.ok === true && r.body.c.ok === true, { got: r.body, exp: exp });
+  reset(sigRoutes({ status: 502, body: {} }, { status: 502, body: {} }, { throws: "ECONNRESET" }));
+  r = await callMode("desksig");
+  t("nothing readable → 502 no-store", r.status === 502 && /no-store/.test(r.headers["cache-control"] || ""), { status: r.status, cc: r.headers["cache-control"] });
+  reset(sigRoutes({ status: 502, body: {} }));
+  r = await callMode("desksig");
+  t("mode=8 down, coins fine → 200 with s.ok false (the board says it does not know — never 'no signal')", r.status === 200 && r.body.s && r.body.s.ok === false && r.body.c && r.body.c.ok === true, r.body);
+  process.env.VERCEL_PROJECT_PRODUCTION_URL = "prod.example.test";
+  reset({});
+  await new Promise(function (resolve) {
+    var res = { statusCode: 200, headers: {}, setHeader: function () {}, end: function () { resolve(this.statusCode); } };
+    handler({ url: "/api/bitcoin?lt=desksig", method: "GET", headers: { host: "evil.example" } }, res);
+  });
+  t("on Vercel the signals come from the production domain — never from a forged Host header",
+    calls.length === 3 && calls.every(function (u) { return u.indexOf("https://prod.example.test/api/ohlc?") === 0; }), calls);
   delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
 
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");

@@ -22,6 +22,7 @@ const { fetchCryptoQuantBtc } = require("../lib/data-providers/cryptoquantBtcPro
 const { mergeFreeBitcoinData } = require("../lib/data-providers/freeBitcoinDataMerger");
 const { fetchLongTermHistory, fetchBgeoMetric } = require("../lib/data-providers/btcLongTermProvider");
 const { buildDesk, buildDeskLive } = require("../lib/data-providers/btcDeskProvider");
+const { buildDeskSig } = require("../lib/data-providers/deskSignalsProvider");
 
 function send(res, status, payload, cacheControl) {
   res.statusCode = status;
@@ -39,6 +40,10 @@ const NO_STORE = "no-store";
 //                     readable = 502) — the heavy part: runs the page's own Long-term model
 //   ?lt=desk          the board's one request (every 2 min): deskcore through our CDN + the price fetched now from
 //                     Binance's 24 h ticker (CDN 30 s + stale 30 s → the desk's price is ≤ ~3 min old · core unreadable = 502)
+//                     + `sig` = ?lt=desksig through our CDN (absent when it cannot be read)
+//   ?lt=desksig       the desk's page-8 signals block (2026-12-30): Model 8 stocks from our /api/ohlc?mode=8 + BTC / ETH
+//                     7C from our /api/ohlc bars, lib/data-providers/deskSignalsProvider.js (CDN 5 min · stale 10 min ·
+//                     nothing readable = 502)
 // our own address for the desk to read the cached endpoints: on Vercel the production domain (not the request's Host —
 // a forged Host must not point the server elsewhere; the per-deployment URL sits behind Vercel login), locally the request
 function selfBase(req) {
@@ -52,6 +57,11 @@ async function longTerm(mode, params, res, req) {
     const out = await buildDeskLive(selfBase(req));
     if (!out) return send(res, 502, { ok: false, error: "desk core unreadable" }, NO_STORE);
     return send(res, 200, out, "public, s-maxage=30, stale-while-revalidate=30");
+  }
+  if (mode === "desksig") {
+    const out = await buildDeskSig(selfBase(req));
+    if (!out) return send(res, 502, { ok: false, error: "no signals readable" }, NO_STORE);
+    return send(res, 200, out, "public, s-maxage=300, stale-while-revalidate=600");
   }
   if (mode === "deskcore") {
     const out = await buildDesk(selfBase(req));

@@ -1,11 +1,14 @@
 // ESP32 desk display for the portfolio dashboard — "Cheap Yellow Display" (ESP32-2432S028R, 320×240 touch)
-// Screens: 1 Bitcoin today · 2 five questions · 3 the history picture · 4 market mood · 5 Nasdaq เทรนด์ ·
-//          6 ความกลัว Nasdaq · 7 clock + markets — each can be switched off in the settings menu
-// Data: ONE request, <site>/api/bitcoin?lt=desk (~6 KB with the Nasdaq block, built by the site with its own engines),
-// every 2 minutes — the site fetches the price fresh on each ask, so the price on screen is at most ~3 minutes old
-// (page 1 prints its time).
+// Screens (30 s each): 1 the watch dial — clock + Model 8 / crypto 7C chart signals (dial.ino; a new signal brings it up
+//          by itself and blinks until the screen is tapped) · 2 Bitcoin today — either can be switched off in the
+//          settings menu. (The five-questions, history, BTC-mood, two Nasdaq and clock pages were taken out 2026-12-30:
+//          the user's call — the dial carries the clock.)
+// Data: ONE request, <site>/api/bitcoin?lt=desk (built by the site with its own engines), every 2 minutes — the board
+// keeps only the fields these two pages use (a JSON filter) · the site fetches the price fresh on each ask, so the
+// price on screen is at most ~3 minutes old (page 2 prints its time).
 // Wi-Fi: set from a phone — the board opens "DeskBTC-Setup" when it has no Wi-Fi it knows.
-// Touch: tap = next screen · hold 3 s = the settings menu (pages on/off · fetch now · Wi-Fi setup · calibrate touch).
+// Touch: tap = next screen (on a waiting dial: acknowledge) · hold 3 s = the settings menu (pages on/off · fetch now ·
+// Wi-Fi setup · calibrate touch).
 // Thai text = images rendered in Chrome (thai_text.c), recoloured at run time; numbers use LVGL's Montserrat.
 // lv_conf.h sits next to this file: the core puts the sketch folder on every include path, LVGL finds it there.
 #include <Arduino.h>
@@ -28,7 +31,14 @@
 
 // types used in function signatures go first: the Arduino build puts its generated prototypes above the first function
 struct Gauge { lv_obj_t *clip, *m; lv_meter_indicator_t *needle; };   // half-circle gauge
-struct Mkt { bool open; int day, h, m; };                                // a market: open now · or its next open (Thai time)
+// page 1 (the watch dial): the signal block ?lt=desk carries as `sig` — Model 8 stocks + crypto 7C, days 1–3 (dial.ino)
+struct SigRow { char m[3]; char t[8]; char k[10]; char d[11]; uint8_t n; };   // m "8" | "7c" · kind · first day · day N
+struct Sig {
+  bool have; uint32_t at; uint32_t gotMs;                      // at = when the site built it (unix s) · gotMs = millis() then
+  bool sOk; char asOf[11]; int n, j, ns; char shortTk[3][8]; int nShort;   // stocks: list size · judged · short history
+  bool cOk; char cAsOf[11];                                    // crypto: both coins closed and fresh
+  SigRow list[8]; int count, more;
+};
 
 // ---------------------------------------------------------------- colours (the website's palette)
 #define C_BG 0x05070d
@@ -48,33 +58,40 @@ static lv_color_t hex(uint32_t c) { return lv_color_hex(c); }
 
 static LGFX_CYD lcd;
 static WiFiManager wm;
-static const int NPAGES = 7;
-// how long each screen stays: BTC today · 5 questions · history · BTC mood · Nasdaq เทรนด์ · ความกลัว Nasdaq · clock
-// (the user's choice for the BTC pages and the clock; 10 / 5 for the two Nasdaq pages)
-static const uint8_t PAGE_SECS[NPAGES] = { 10, 3, 3, 5, 10, 5, 10 };
+static const int NPAGES = 2;
+static const int PG_DIAL = 0, PG_BTC = 1;   // page 1 the watch dial · page 2 Bitcoin today
+// how long each screen stays (the user's choice, 2026-12-30)
+static const uint8_t PAGE_SECS[NPAGES] = { 30, 30 };
 
-// ---------------------------------------------------------------- the data (what ?lt=desk sends)
-struct Q { char id[12]; float s; char t[6]; };
+// ---------------------------------------------------------------- the data (the part of ?lt=desk these pages use)
 struct Desk {
   float p = NAN, ch = NAN; uint32_t pt = 0; int sp[60]; int nsp = 0; int lo = 0, hi = 0;   // pt = the price's time (unix s)
-  float fg = NAN, mz = NAN, nupl = NAN, rsi = NAN, vs200 = NAN;
+  float fg = NAN, mz = NAN;
   int ltS = -1, ltD30 = 0; bool hasD30 = false; char ltK[10] = "";
-  Q q[5]; int nq = 0;
-  bool hasAcc = false; char accK[10] = ""; int accUp = -1; float accMed = NAN, accDd = NAN; int accEps = -1, accN = 0; bool accThin = true;
 } D;
-// the Nasdaq block (nq): 126 daily points, ints as the site sends them — ndx / m50 / m200 · vxn ×10 · term ×1000 ·
-// vvix · pc5 ×1000 · NIL = no value that day. Two globals (3.5 KB each): NQ = on screen, nqIn = being parsed —
-// kept off the loop task's stack. A fetch without a usable nq keeps the last good one on screen.
-static const int NQN = 126;
-static const int32_t NIL = INT32_MIN;
-struct Nq { int n; char d0[11], d[11]; int32_t ndx[NQN], m50[NQN], m200[NQN], vxn[NQN], term[NQN], vvix[NQN], pc5[NQN]; };
-static Nq NQ, nqIn;
+// the signal block: SIG = on screen, sigIn = being parsed · dialPending = a fresh block has a row not acknowledged yet
+// (declared here, not in dial.ino: the Arduino build appends the other tabs after this file)
+static Sig SIG = {}, sigIn = {};
+static bool dialPending = false;
+// dial.ino, used above it
+static bool parseSig(JsonObjectConst o);
+static void afterSig();
+static bool sigFresh();
+static int newCount();
+static void dialAck();
+static void buildDial(lv_obj_t *p);
+static void fillDial();
+static void tickDial();
+static void forgetSeen();
+static void devTick();   // devtools.ino: serial commands (shot · px · page · demo …)
 static uint32_t lastOkMs = 0, lastTryMs = 0;
 static bool everOk = false, lastFailed = false, fetchedOnce = false;
 
 // ---------------------------------------------------------------- LVGL glue
 static lv_disp_draw_buf_t drawBuf;
-static lv_color_t buf1[320 * 24];
+// 10 lines (6.4 KB): every KB of static RAM is heap that Wi-Fi and TLS need (two ~17 KB TLS buffers per connect)
+static const int DRAW_LINES = 10;
+static lv_color_t buf1[320 * DRAW_LINES];
 static void flushCb(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *px) {
   uint32_t w = a->x2 - a->x1 + 1, h = a->y2 - a->y1 + 1;
   lcd.startWrite();
@@ -153,38 +170,21 @@ static void fmtMoney(char *out, size_t n, float v) {   // 91234.5 → "$91,235"
 }
 
 // ---------------------------------------------------------------- words · tones (the website's rules)
-// gauge needle at 100 − score (cheap = left) · bands = the answer tones (score ≥65 green · ≥45 grey · ≥30 amber · else red)
-static uint32_t toneCol(const char *t) { return !strcmp(t, "green") ? C_G : !strcmp(t, "amber") ? C_A : !strcmp(t, "red") ? C_R : C_Y; }
-static const lv_img_dsc_t *verdict(float s) {
-  if (isnan(s)) return &tx_v_n;
-  return s >= 80 ? &tx_v_xg : s >= 65 ? &tx_v_g : s >= 45 ? &tx_v_y : s >= 30 ? &tx_v_a : s >= 15 ? &tx_v_r : &tx_v_xr;
-}
+// Long-term Signal: gauge needle at 100 − score (cheap = left) · the state's word and colour
 static const lv_img_dsc_t *stateImg(const char *k) {
   return !strcmp(k, "strong") ? &tx_st_strong : !strcmp(k, "accum") ? &tx_st_accum : !strcmp(k, "neutral") ? &tx_st_neutral : !strcmp(k, "risk") ? &tx_st_risk : &tx_st_hot;
 }
 static uint32_t stateCol(const char *k) { return !strcmp(k, "strong") || !strcmp(k, "accum") ? C_G : !strcmp(k, "neutral") ? C_Y : !strcmp(k, "risk") ? C_A : C_R; }
-static const lv_img_dsc_t *qLabel(const char *id) {
-  return !strcmp(id, "lthCost") ? &tx_q_lthCost : !strcmp(id, "lthFlow") ? &tx_q_lthFlow : !strcmp(id, "lthProfit") ? &tx_q_lthProfit : !strcmp(id, "value") ? &tx_q_value : &tx_q_cycle;
-}
-static const lv_img_dsc_t *qWarn(const char *id) {
-  return !strcmp(id, "lthCost") ? &tx_w_lthCost : !strcmp(id, "lthFlow") ? &tx_w_lthFlow : !strcmp(id, "lthProfit") ? &tx_w_lthProfit : !strcmp(id, "value") ? &tx_w_value : &tx_w_cycle;
-}
 // Fear & Greed: fear = the cheap side = green (the website's colours)
 static int fgClass(float v) { return v < 25 ? 0 : v < 45 ? 1 : v <= 55 ? 2 : v <= 75 ? 3 : 4; }
 static const lv_img_dsc_t *FG_IMG[] = { &tx_fg0, &tx_fg1, &tx_fg2, &tx_fg3, &tx_fg4 };
 static const uint32_t FG_COL[] = { C_G, C_LIME, C_Y, C_A, C_R };
 static int mzClass(float z) { return z < 0 ? 0 : z < 2 ? 1 : z < 5 ? 2 : z < 7 ? 3 : 4; }
 static const lv_img_dsc_t *MZ_IMG[] = { &tx_mz0, &tx_mz1, &tx_mz2, &tx_mz3, &tx_mz4 };
-static const lv_img_dsc_t *MZL_IMG[] = { &tx_mzl0, &tx_mzl1, &tx_mzl2, &tx_mzl3, &tx_mzl4 };
 static const uint32_t CLS_COL[] = { C_G, C_G, C_Y, C_A, C_R };
-static int npClass(float v) { return v < 0 ? 0 : v < 0.25f ? 1 : v < 0.5f ? 2 : v < 0.75f ? 3 : 4; }
-static const lv_img_dsc_t *NP_IMG[] = { &tx_np0, &tx_np1, &tx_np2, &tx_np3, &tx_np4 };
-static const lv_img_dsc_t *DW_IMG[] = { &tx_dw0, &tx_dw1, &tx_dw2, &tx_dw3, &tx_dw4, &tx_dw5, &tx_dw6 };
-static const lv_img_dsc_t *SD_IMG[] = { &tx_sd0, &tx_sd1, &tx_sd2, &tx_sd3, &tx_sd4, &tx_sd5, &tx_sd6 };
-static const lv_img_dsc_t *MO_IMG[] = { &tx_mo1, &tx_mo2, &tx_mo3, &tx_mo4, &tx_mo5, &tx_mo6, &tx_mo7, &tx_mo8, &tx_mo9, &tx_mo10, &tx_mo11, &tx_mo12 };
 
 // a half-circle gauge (top half of an lv_meter, clipped): colour bands + a needle
-static Gauge makeGauge(lv_obj_t *parent, int d, int width, bool fg) {
+static Gauge makeGauge(lv_obj_t *parent, int d, int width) {
   Gauge g;
   g.clip = box(parent);
   lv_obj_set_size(g.clip, d, d / 2 + 4);
@@ -197,13 +197,10 @@ static Gauge makeGauge(lv_obj_t *parent, int d, int width, bool fg) {
   lv_meter_set_scale_range(g.m, sc, 0, 100, 180, 180);   // 0 = far left · 100 = far right, over the top
   static const int lim[5] = { 0, 35, 55, 70, 100 };
   static const uint32_t col[4] = { C_G, C_BAND_Y, C_A, C_R };
-  static const int flim[6] = { 0, 25, 45, 55, 75, 100 };
-  static const uint32_t fcol[5] = { C_G, C_LIME, C_BAND_Y, C_A, C_R };
-  int n = fg ? 5 : 4;
-  for (int i = 0; i < n; i++) {
-    lv_meter_indicator_t *a = lv_meter_add_arc(g.m, sc, width, hex(fg ? fcol[i] : col[i]), 0);
-    lv_meter_set_indicator_start_value(g.m, a, fg ? flim[i] : lim[i]);
-    lv_meter_set_indicator_end_value(g.m, a, fg ? flim[i + 1] : lim[i + 1]);
+  for (int i = 0; i < 4; i++) {
+    lv_meter_indicator_t *a = lv_meter_add_arc(g.m, sc, width, hex(col[i]), 0);
+    lv_meter_set_indicator_start_value(g.m, a, lim[i]);
+    lv_meter_set_indicator_end_value(g.m, a, lim[i + 1]);
   }
   bool big = d > 80;
   g.needle = lv_meter_add_needle_line(g.m, sc, big ? 3 : 2, hex(C_TEXT), -(width / 2) - 2);
@@ -225,134 +222,18 @@ static void setGauge(Gauge &g, float pos) {   // pos 0..100 from the left · NAN
 // ---------------------------------------------------------------- screens
 static lv_obj_t *pages[NPAGES];
 static lv_obj_t *hdrTitle, *hdrAgeRow, *hdrAgeN, *hdrAgeWord, *hdrAgeLead, *hdrTime, *hdrWifi, *dots[NPAGES], *statusRow, *statusImg;
-static const lv_img_dsc_t *TITLES[NPAGES] = { &tx_h_btc, &tx_h_q5, &tx_h_hist, &tx_h_mood, &tx_h_nq, &tx_h_nqf, &tx_h_clock };
+static const lv_img_dsc_t *TITLES[NPAGES] = { &tx_pg7, &tx_h_btc };   // the dial covers the header: its title never shows
 static int page = 0;
 
-// 1 · Bitcoin
+// 2 · Bitcoin
 static lv_obj_t *p1AtRow, *p1At, *p1Price, *p1Ch, *p1Chart, *p1Range, *p1Score, *p1Chip, *p1ChipImg, *p1DeltaRow, *p1Delta, *p1Fg, *p1FgImg, *p1Mz, *p1MzImg;
 static lv_chart_series_t *p1Ser;
 static Gauge p1G;
-// 2 · five questions
-static Gauge p2G[5];
-static lv_obj_t *p2V[5], *p2L[5], *p2Sum, *p2Warn;
-// 3 · history
-static lv_obj_t *p3Cells[100], *p3Grid, *p3Chip, *p3ChipImg, *p3Big, *p3BigRow, *p3Yr, *p3HalfRow, *p3HalfImg, *p3Half, *p3DdRow, *p3Dd, *p3BaseRow, *p3Eps, *p3Days, *p3Msg;
-// 4 · market mood
-static Gauge p4G;
-static lv_obj_t *p4Fg, *p4FgImg, *p4Side, *p4Rsi, *p4RsiImg, *p4Vs, *p4VsImg, *p4Mz, *p4MzImg, *p4Np, *p4NpImg;
-// 7 · clock
-static lv_obj_t *p5Time, *p5Date, *p5Dw, *p5Day, *p5Mo, *p5Yr, *p5Set, *p5SetImg, *p5SetNext, *p5SetNextDay, *p5SetNextT, *p5Us, *p5UsImg, *p5UsNext, *p5UsNextDay, *p5UsNextT, *p5Btc, *p5BtcCh;
-// Nasdaq เทรนด์ · ความกลัว Nasdaq
-static lv_obj_t *nqBody, *nqEmpty, *nqNdx, *nqChart, *nqStrip, *nqD0, *nqD1, *nqHi, *nqLo;
-static lv_chart_series_t *nqSer[3];
-static lv_obj_t *nfBody, *nfEmpty, *nfChart[4], *nfVal[4];
-static lv_chart_series_t *nfSer[4];
-#define C_M200 0x38bdf8
-struct NfDef { int32_t *src; uint32_t col; int32_t refs[2]; int nref; int div; int dp; int32_t lo, hi; };
-static NfDef NF[4] = {
-  { NQ.vxn, 0xf472b6, { 250, 350 }, 2, 10, 1, 0, 1 },     // VXN ×10 · refs 25 / 35
-  { NQ.term, 0xfacc15, { 1000, 0 }, 1, 1000, 2, 0, 1 },   // VIX ÷ VIX3M ×1000 · ref 1.0
-  { NQ.vvix, 0xa78bfa, { 100, 0 }, 1, 1, 0, 0, 1 },        // VVIX · ref 100
-  { NQ.pc5, 0x60a5fa, { 700, 0 }, 1, 1000, 2, 0, 1 }       // Put/Call 5 วัน ×1000 · ref 0.7
-};
 
-// LVGL 8 chart points are int16: every series is mapped onto 0..1000 first (a raw BTC price would wrap past 32,767)
+// LVGL 8 chart points are int16: the series is mapped onto 0..1000 first (a raw BTC price would wrap past 32,767)
 static void plot(lv_chart_series_t *ser, const int32_t *v, int n, int32_t lo, int32_t hi) {
   int64_t span = hi > lo ? (int64_t)hi - lo : 1;
-  for (int i = 0; i < n; i++) ser->y_points[i] = v[i] == NIL ? LV_CHART_POINT_NONE : (lv_coord_t)(((int64_t)v[i] - lo) * 1000 / span);
-}
-static lv_obj_t *lineChart(lv_obj_t *parent, int x, int y, int w, int h, int width) {
-  lv_obj_t *c = lv_chart_create(parent);
-  lv_obj_set_pos(c, x, y);
-  lv_obj_set_size(c, w, h);
-  lv_obj_set_style_bg_opa(c, LV_OPA_TRANSP, 0);
-  lv_obj_set_style_border_width(c, 0, 0);
-  lv_obj_set_style_pad_all(c, 0, 0);
-  lv_obj_set_style_size(c, 0, LV_PART_INDICATOR);
-  lv_obj_set_style_line_width(c, width, LV_PART_ITEMS);
-  lv_chart_set_div_line_count(c, 0, 0);
-  lv_chart_set_type(c, LV_CHART_TYPE_LINE);
-  lv_chart_set_range(c, LV_CHART_AXIS_PRIMARY_Y, 0, 1000);
-  lv_chart_set_point_count(c, NQN);
-  return c;
-}
-// x of point i across an area of width w (n points, first at the left edge, last at the right)
-static lv_coord_t px(const lv_area_t &a, int i, int n) { return a.x1 + (lv_coord_t)((int32_t)(lv_area_get_width(&a) - 1) * i / (n > 1 ? n - 1 : 1)); }
-// red behind the days NDX closed under its 200-day line (drawn before the lines)
-static void nqShadeCb(lv_event_t *e) {
-  int n = NQ.n;
-  if (n < 2) return;
-  lv_area_t a;
-  lv_obj_get_coords(lv_event_get_target(e), &a);
-  lv_draw_rect_dsc_t r;
-  lv_draw_rect_dsc_init(&r);
-  r.bg_color = hex(C_R);
-  r.bg_opa = LV_OPA_20;
-  int half = (lv_area_get_width(&a) / (n - 1) + 1) / 2, start = -1;
-  for (int i = 0; i <= n; i++) {
-    bool below = i < n && NQ.ndx[i] != NIL && NQ.m200[i] != NIL && NQ.ndx[i] < NQ.m200[i];
-    if (below && start < 0) start = i;
-    if (!below && start >= 0) {
-      lv_area_t s = a;
-      s.x1 = LV_MAX(a.x1, px(a, start, n) - half);
-      s.x2 = LV_MIN(a.x2, px(a, i - 1, n) + half);
-      lv_draw_rect(lv_event_get_draw_ctx(e), &r, &s);
-      start = -1;
-    }
-  }
-}
-// the strip: row 0 = NDX above its 200-day line · row 1 = above its 50-day line · green / red / dark = no line yet
-static void nqStripCb(lv_event_t *e) {
-  int n = NQ.n;
-  if (n < 2) return;
-  lv_area_t a;
-  lv_obj_get_coords(lv_event_get_target(e), &a);
-  lv_draw_rect_dsc_t r;
-  lv_draw_rect_dsc_init(&r);
-  r.bg_opa = LV_OPA_COVER;
-  const int32_t *line[2] = { NQ.m200, NQ.m50 };
-  int rh = (lv_area_get_height(&a) - 4) / 2, half = (lv_area_get_width(&a) / (n - 1) + 1) / 2;
-  for (int row = 0; row < 2; row++) {
-    int start = 0, cur = -2;
-    for (int i = 0; i <= n; i++) {
-      int st = i == n ? -3 : (NQ.ndx[i] == NIL || line[row][i] == NIL) ? -1 : NQ.ndx[i] > line[row][i] ? 1 : 0;
-      if (st == cur) continue;
-      if (cur != -2) {
-        lv_area_t s;
-        s.y1 = a.y1 + row * (rh + 4);
-        s.y2 = s.y1 + rh - 1;
-        s.x1 = LV_MAX(a.x1, px(a, start, n) - half);
-        s.x2 = LV_MIN(a.x2, px(a, i - 1, n) + half);
-        r.bg_color = hex(cur == 1 ? 0x16a34a : cur == 0 ? 0xb91c1c : 0x1f2937);
-        lv_draw_rect(lv_event_get_draw_ctx(e), &r, &s);
-      }
-      cur = st;
-      start = i;
-    }
-  }
-}
-// dashed reference levels on a fear chart (drawn over the line)
-static void nfRefCb(lv_event_t *e) {
-  NfDef *f = (NfDef *)lv_event_get_user_data(e);
-  if (NQ.n < 2) return;
-  lv_area_t a;
-  lv_obj_get_coords(lv_event_get_target(e), &a);
-  lv_draw_line_dsc_t l;
-  lv_draw_line_dsc_init(&l);
-  l.color = hex(0x64748b);
-  l.width = 1;
-  l.dash_width = 3;
-  l.dash_gap = 3;
-  int64_t span = f->hi > f->lo ? (int64_t)f->hi - f->lo : 1;
-  for (int k = 0; k < f->nref; k++) {
-    lv_coord_t y = a.y2 - (lv_coord_t)(((int64_t)f->refs[k] - f->lo) * (lv_area_get_height(&a) - 1) / span);
-    lv_point_t p1 = { a.x1, y }, p2 = { a.x2, y };
-    lv_draw_line(lv_event_get_draw_ctx(e), &l, &p1, &p2);
-  }
-}
-static void fmtDate(char *out, size_t n, const char *iso) {   // "2026-06-01" → "1/6/69" (Buddhist year)
-  if (strlen(iso) < 10) { out[0] = 0; return; }
-  snprintf(out, n, "%d/%d/%02d", atoi(iso + 8), atoi(iso + 5), (atoi(iso) + 543) % 100);
+  for (int i = 0; i < n; i++) ser->y_points[i] = (lv_coord_t)(((int64_t)v[i] - lo) * 1000 / span);
 }
 
 static lv_obj_t *newPage(lv_obj_t *scr) {
@@ -374,7 +255,7 @@ static lv_obj_t *statTile(lv_obj_t *p, int x, int y, int w, int h, const char *c
   if (cap) label(t, &lv_font_montserrat_10, C_MUTED, cap); else timg(t, capImg, C_MUTED);
   *val = label(t, f, C_TEXT, "--");
   lv_obj_set_pos(*val, 0, 14);
-  *word = timg(t, &tx_rsi_mid, C_MUTED);
+  *word = timg(t, &tx_fg2, C_MUTED);   // a placeholder, hidden until the first number comes in
   lv_obj_set_pos(*word, 0, wordY);
   show(*word, false);
   return t;
@@ -410,8 +291,8 @@ static void buildUi() {
     lv_obj_set_style_bg_color(dots[i], hex(C_OFF), 0);
   }
 
-  // ---- 1 · Bitcoin today
-  lv_obj_t *p = pages[0] = newPage(scr);
+  // ---- 2 · Bitcoin today
+  lv_obj_t *p = pages[PG_BTC] = newPage(scr);
   lv_obj_t *capRow = row(p, 4);   // "BTC / USD  ราคา ณ 15:42 น."
   lv_obj_set_pos(capRow, 8, 2);
   label(capRow, &lv_font_montserrat_10, C_MUTED, "BTC / USD");
@@ -445,7 +326,7 @@ static void buildUi() {
   p1Range = label(rgRow, &lv_font_montserrat_10, C_MUTED, "");
   lv_obj_t *rc = column(p, 164, 0, 152, 150);
   at(label(rc, &lv_font_montserrat_10, C_MUTED, "Long-term Signal"), LV_ALIGN_TOP_MID, 0, 4);
-  p1G = makeGauge(rc, 136, 11, false);
+  p1G = makeGauge(rc, 136, 11);
   at(p1G.clip, LV_ALIGN_TOP_MID, 0, 18);
   lv_obj_t *scRow = at(row(rc, 2), LV_ALIGN_TOP_MID, 0, 84);
   p1Score = label(scRow, &lv_font_montserrat_24, C_TEXT, "--");
@@ -462,162 +343,15 @@ static void buildUi() {
   statTile(p, 164, 152, 148, 50, "MVRV-Z", nullptr, &lv_font_montserrat_20, &p1Mz, &p1MzImg, 18);
   lv_obj_set_x(p1MzImg, 56);
 
-  // ---- 2 · five questions
-  p = pages[1] = newPage(scr);
-  p2Sum = row(p, 3);
-  lv_obj_set_pos(p2Sum, 8, 8);
-  for (int i = 0; i < 5; i++) {
-    lv_obj_t *c = column(p, 2 + i * 63, 36, 63, 82);
-    p2G[i] = makeGauge(c, 56, 7, false);
-    at(p2G[i].clip, LV_ALIGN_TOP_MID, 0, 0);
-    p2V[i] = at(timg(c, &tx_v_n, C_MUTED), LV_ALIGN_TOP_MID, 0, 36);
-    p2L[i] = at(timg(c, &tx_q_lthCost, C_MUTED), LV_ALIGN_TOP_MID, 0, 60);
-    show(p2L[i], false);
-  }
-  lv_obj_t *wt = tile(p, 8, 128, 304, 30);
-  p2Warn = at(timg(wt, &tx_w_none, C_MUTED), LV_ALIGN_LEFT_MID, 2, 0);
-  show(p2Warn, false);
-
-  // ---- 3 · the history picture: 10×10 — each dot = 1 in 100 past days like today (filled = higher 1 year later)
-  p = pages[2] = newPage(scr);
-  p3Grid = box(p);
-  lv_obj_set_pos(p3Grid, 10, 14);
-  lv_obj_set_size(p3Grid, 110, 110);
-  for (int i = 0; i < 100; i++) {
-    p3Cells[i] = box(p3Grid);
-    lv_obj_set_size(p3Cells[i], 9, 9);
-    lv_obj_set_pos(p3Cells[i], (i % 10) * 11, (i / 10) * 11);
-    lv_obj_set_style_radius(p3Cells[i], 2, 0);
-    lv_obj_set_style_bg_color(p3Cells[i], hex(C_G), 0);
-    lv_obj_set_style_border_color(p3Cells[i], hex(C_R), 0);
-  }
-  show(p3Grid, false);
-  lv_obj_t *r3 = column(p, 132, 8, 184, 194);
-  p3Chip = chip(r3);
-  lv_obj_set_style_bg_color(p3Chip, hex(C_Y), 0);
-  timg(p3Chip, &tx_core, C_BG);
-  p3ChipImg = timg(p3Chip, &tx_st_neutral, C_BG);
-  show(p3Chip, false);
-  p3BigRow = row(r3, 3);
-  lv_obj_set_pos(p3BigRow, 0, 22);
-  p3Big = label(p3BigRow, &lv_font_montserrat_48, C_TEXT, "--");
-  timg(p3BigRow, &tx_per100, C_MUTED);
-  p3Yr = timg(r3, &tx_yr_higher, C_TEXT);
-  lv_obj_set_pos(p3Yr, 0, 80);
-  p3HalfRow = row(r3, 3);
-  lv_obj_set_pos(p3HalfRow, 0, 102);
-  p3HalfImg = timg(p3HalfRow, &tx_half_up, C_MUTED);
-  p3Half = label(p3HalfRow, &lv_font_montserrat_12, C_G, "");
-  p3DdRow = row(r3, 3);
-  lv_obj_set_pos(p3DdRow, 0, 120);
-  timg(p3DdRow, &tx_dd_line, C_MUTED);
-  p3Dd = label(p3DdRow, &lv_font_montserrat_12, C_A, "");
-  p3BaseRow = row(r3, 3);
-  lv_obj_set_pos(p3BaseRow, 0, 140);
-  timg(p3BaseRow, &tx_from, C_MUTED);
-  p3Eps = label(p3BaseRow, &lv_font_montserrat_10, C_MUTED, "");
-  timg(p3BaseRow, &tx_episodes, C_MUTED);
-  p3Days = label(p3BaseRow, &lv_font_montserrat_10, C_MUTED, "");
-  timg(p3BaseRow, &tx_days, C_MUTED);
-  p3Msg = timg(r3, &tx_thin, C_A);
-  lv_obj_set_pos(p3Msg, 0, 40);
-  show(p3HalfRow, false); show(p3DdRow, false); show(p3BaseRow, false); show(p3Msg, false);
-
-  // ---- 4 · market mood
-  p = pages[3] = newPage(scr);
-  lv_obj_t *l4 = column(p, 4, 0, 150, 200);
-  at(label(l4, &lv_font_montserrat_10, C_MUTED, "Fear & Greed"), LV_ALIGN_TOP_MID, 0, 4);
-  p4G = makeGauge(l4, 136, 11, true);
-  at(p4G.clip, LV_ALIGN_TOP_MID, 0, 18);
-  p4Fg = at(label(l4, &lv_font_montserrat_28, C_TEXT, "--"), LV_ALIGN_TOP_MID, 0, 90);
-  p4FgImg = at(timg(l4, &tx_fg2, C_MUTED), LV_ALIGN_TOP_MID, 0, 124);
-  p4Side = at(timg(l4, &tx_fg_side, C_G), LV_ALIGN_TOP_MID, 0, 144);
-  show(p4FgImg, false); show(p4Side, false);
-  statTile(p, 158, 8, 76, 66, "RSI 14", nullptr, &lv_font_montserrat_20, &p4Rsi, &p4RsiImg, 42);
-  statTile(p, 238, 8, 76, 66, nullptr, &tx_ma200, &lv_font_montserrat_16, &p4Vs, &p4VsImg, 42);
-  statTile(p, 158, 80, 76, 66, "MVRV-Z", nullptr, &lv_font_montserrat_20, &p4Mz, &p4MzImg, 42);
-  statTile(p, 238, 80, 76, 66, "NUPL", nullptr, &lv_font_montserrat_20, &p4Np, &p4NpImg, 42);
-
-  // ---- 5 · Nasdaq เทรนด์: NDX + its 50/200-day lines over 6 months · red = days under the 200-day · 2-row strip
-  p = pages[4] = newPage(scr);
-  nqEmpty = at(timg(p, &tx_v_n, C_MUTED), LV_ALIGN_CENTER, 0, 0);
-  nqBody = column(p, 0, 0, 320, 212);
-  lv_obj_t *nqTop = row(nqBody, 8);
-  lv_obj_set_pos(nqTop, 8, 2);
-  nqNdx = label(nqTop, &lv_font_montserrat_14, C_TEXT, "NDX");
-  timg(nqTop, &tx_l50, C_A);
-  timg(nqTop, &tx_l200, C_M200);
-  // the chart and the strip share x 66 → 312 so a day in the strip sits right under that day on the chart; the left
-  // column holds the NDX high / low of the 6 months and the strip's row names
-  nqChart = lineChart(nqBody, 66, 24, 246, 118, 2);
-  nqHi = label(nqBody, &lv_font_montserrat_10, C_MUTED, "");
-  lv_obj_set_pos(nqHi, 8, 24);
-  nqLo = label(nqBody, &lv_font_montserrat_10, C_MUTED, "");
-  lv_obj_set_pos(nqLo, 8, 128);
-  nqSer[0] = lv_chart_add_series(nqChart, hex(C_M200), LV_CHART_AXIS_PRIMARY_Y);   // drawn first = underneath
-  nqSer[1] = lv_chart_add_series(nqChart, hex(C_A), LV_CHART_AXIS_PRIMARY_Y);
-  nqSer[2] = lv_chart_add_series(nqChart, hex(C_TEXT), LV_CHART_AXIS_PRIMARY_Y);
-  lv_obj_add_event_cb(nqChart, nqShadeCb, LV_EVENT_DRAW_MAIN_BEGIN, nullptr);
-  lv_obj_set_pos(timg(nqBody, &tx_a200, C_MUTED), 8, 146);
-  lv_obj_set_pos(timg(nqBody, &tx_a50, C_MUTED), 8, 160);
-  nqStrip = box(nqBody);
-  lv_obj_set_pos(nqStrip, 66, 149);
-  lv_obj_set_size(nqStrip, 246, 24);
-  lv_obj_add_event_cb(nqStrip, nqStripCb, LV_EVENT_DRAW_MAIN, nullptr);
-  nqD0 = label(nqBody, &lv_font_montserrat_10, C_MUTED, "");
-  lv_obj_set_pos(nqD0, 66, 177);
-  nqD1 = at(label(nqBody, &lv_font_montserrat_10, C_MUTED, ""), LV_ALIGN_TOP_RIGHT, -8, 177);
-  show(nqBody, false);
-
-  // ---- 6 · ความกลัว Nasdaq: 4 small charts over the same 6 months, each with its dashed reference levels
-  p = pages[5] = newPage(scr);
-  nfEmpty = at(timg(p, &tx_v_n, C_MUTED), LV_ALIGN_CENTER, 0, 0);
-  nfBody = column(p, 0, 0, 320, 212);
-  for (int i = 0; i < 4; i++) {
-    lv_obj_t *t = tile(nfBody, i % 2 ? 164 : 8, i < 2 ? 4 : 104, 148, 96);
-    if (i == 0) label(t, &lv_font_montserrat_12, C_MUTED, "VXN");
-    else if (i == 1) timg(t, &tx_t_term, C_MUTED);
-    else if (i == 2) label(t, &lv_font_montserrat_12, C_MUTED, "VVIX");
-    else timg(t, &tx_t_pc5, C_MUTED);
-    nfVal[i] = at(label(t, &lv_font_montserrat_14, NF[i].col, "--"), LV_ALIGN_TOP_RIGHT, 0, -2);
-    nfChart[i] = lineChart(t, 0, 22, 138, 64, 2);
-    nfSer[i] = lv_chart_add_series(nfChart[i], hex(NF[i].col), LV_CHART_AXIS_PRIMARY_Y);
-    lv_obj_add_event_cb(nfChart[i], nfRefCb, LV_EVENT_DRAW_MAIN_END, &NF[i]);
-  }
-  show(nfBody, false);
-
-  // ---- 7 · clock + markets (holidays are not known to the board)
-  p = pages[6] = newPage(scr);
-  p5Time = at(label(p, &lv_font_montserrat_48, C_TEXT, "--:--"), LV_ALIGN_TOP_MID, 0, 12);
-  p5Date = at(row(p, 5), LV_ALIGN_TOP_MID, 0, 74);
-  p5Dw = timg(p5Date, &tx_dw0, C_MUTED);
-  p5Day = label(p5Date, &lv_font_montserrat_14, C_MUTED, "");
-  p5Mo = timg(p5Date, &tx_mo1, C_MUTED);
-  p5Yr = label(p5Date, &lv_font_montserrat_14, C_MUTED, "");
-  show(p5Date, false);
-  lv_obj_t **mk[2][5] = { { &p5Set, &p5SetImg, &p5SetNext, &p5SetNextDay, &p5SetNextT }, { &p5Us, &p5UsImg, &p5UsNext, &p5UsNextDay, &p5UsNextT } };
-  const char *mkName[2] = { "SET", "US" };
-  for (int i = 0; i < 2; i++) {
-    lv_obj_t *t = tile(p, 8 + i * 104, 112, 98, 70);
-    label(t, &lv_font_montserrat_14, C_TEXT, mkName[i]);
-    *mk[i][0] = chip(t);
-    lv_obj_set_pos(*mk[i][0], 40, 0);
-    lv_obj_set_style_bg_color(*mk[i][0], hex(0x334155), 0);
-    *mk[i][1] = timg(*mk[i][0], &tx_closed, C_TEXT);
-    *mk[i][2] = row(t, 3);
-    lv_obj_set_pos(*mk[i][2], 0, 26);
-    timg(*mk[i][2], &tx_opens, C_MUTED);
-    *mk[i][3] = timg(*mk[i][2], &tx_sd1, C_MUTED);
-    *mk[i][4] = label(t, &lv_font_montserrat_12, C_MUTED, "");
-    lv_obj_set_pos(*mk[i][4], 0, 44);
-    show(*mk[i][0], false); show(*mk[i][2], false);
-  }
-  lv_obj_t *tb = tile(p, 216, 112, 96, 70);
-  label(tb, &lv_font_montserrat_14, C_BTC, "BTC");
-  p5Btc = label(tb, &lv_font_montserrat_14, C_TEXT, "--");
-  lv_obj_set_pos(p5Btc, 0, 24);
-  p5BtcCh = label(tb, &lv_font_montserrat_12, C_MUTED, "");
-  lv_obj_set_pos(p5BtcCh, 0, 44);
+  // ---- 1 · the watch dial: a full-screen layer of its own (no header, no dots) on this screen, so the menu, the Wi-Fi
+  //      setup screen and the status pill keep working the same way · drawn by dial.ino
+  p = pages[PG_DIAL] = box(scr);
+  lv_obj_set_pos(p, 0, 0);
+  lv_obj_set_size(p, 320, 240);
+  lv_obj_set_style_bg_color(p, hex(0x050b19), 0);
+  lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+  show(p, false);
+  buildDial(p);
 
   // status pill (Wi-Fi · loading · offline): centred while there is nothing to show, small in the corner after
   statusRow = row(scr, 0);
@@ -632,7 +366,7 @@ static void buildUi() {
   show(statusRow, false);
 }
 
-// page 1: "ราคา ณ 15:42 น." — the price's own time as the site sent it (from another day: "28/11 15:42") · runs every second
+// page 2: "ราคา ณ 15:42 น." — the price's own time as the site sent it (from another day: "28/11 15:42") · runs every second
 // too, so the day check follows the clock and the first NTP sync
 static void updatePriceTime() {
   static char last[16] = "";
@@ -648,59 +382,10 @@ static void updatePriceTime() {
   show(p1AtRow, true);
 }
 
-// ---------------------------------------------------------------- the two Nasdaq pages from NQ
-static void minMax(const int32_t *v, int n, int32_t &lo, int32_t &hi) {
-  for (int i = 0; i < n; i++) if (v[i] != NIL) { if (v[i] < lo) lo = v[i]; if (v[i] > hi) hi = v[i]; }
-}
-static void fillNq() {
-  int n = NQ.n;
-  bool ok = n >= 2;
-  show(nqBody, ok); show(nqEmpty, !ok); show(nfBody, ok); show(nfEmpty, !ok);
-  if (!ok) return;
-  char b[32];
-  // Nasdaq เทรนด์ — one scale for NDX and both lines, with a little room above and below
-  int32_t lo = INT32_MAX, hi = INT32_MIN, nLo = INT32_MAX, nHi = INT32_MIN;
-  minMax(NQ.ndx, n, nLo, nHi);
-  lo = nLo; hi = nHi;
-  minMax(NQ.m50, n, lo, hi); minMax(NQ.m200, n, lo, hi);
-  if (hi > lo) { int32_t pad = (hi - lo) / 20 + 1; lo -= pad; hi += pad; }
-  if (nHi >= nLo) {   // the NDX high / low of these 6 months, beside the chart
-    char m[16];
-    fmtMoney(m, sizeof m, nHi); lv_label_set_text(nqHi, m + 1);
-    fmtMoney(m, sizeof m, nLo); lv_label_set_text(nqLo, m + 1);
-  }
-  lv_chart_set_point_count(nqChart, n);
-  plot(nqSer[0], NQ.m200, n, lo, hi);
-  plot(nqSer[1], NQ.m50, n, lo, hi);
-  plot(nqSer[2], NQ.ndx, n, lo, hi);
-  lv_chart_refresh(nqChart);
-  if (NQ.ndx[n - 1] != NIL) { char m[16]; fmtMoney(m, sizeof m, NQ.ndx[n - 1]); snprintf(b, sizeof b, "NDX %s", m + 1); lv_label_set_text(nqNdx, b); }
-  fmtDate(b, sizeof b, NQ.d0); lv_label_set_text(nqD0, b);
-  fmtDate(b, sizeof b, NQ.d); lv_label_set_text(nqD1, b);
-  lv_obj_invalidate(nqStrip);
-  // ความกลัว Nasdaq — each chart on its own scale, the reference levels always inside it
-  for (int k = 0; k < 4; k++) {
-    NfDef &f = NF[k];
-    int32_t l = INT32_MAX, h = INT32_MIN;
-    minMax(f.src, n, l, h);
-    for (int r = 0; r < f.nref; r++) { if (f.refs[r] < l) l = f.refs[r]; if (f.refs[r] > h) h = f.refs[r]; }
-    if (h <= l) { h = l + 1; }
-    int32_t pad = (h - l) / 12 + 1;
-    f.lo = l - pad; f.hi = h + pad;
-    lv_chart_set_point_count(nfChart[k], n);
-    plot(nfSer[k], f.src, n, f.lo, f.hi);
-    lv_chart_refresh(nfChart[k]);
-    int32_t last = f.src[n - 1];
-    if (last == NIL) lv_label_set_text(nfVal[k], "--");
-    else if (f.dp == 0) { snprintf(b, sizeof b, "%ld", (long)last); lv_label_set_text(nfVal[k], b); }
-    else { snprintf(b, sizeof b, "%.*f", f.dp, (double)last / f.div); lv_label_set_text(nfVal[k], b); }
-  }
-}
-
 // ---------------------------------------------------------------- filling the screens from D
 static void fillUi() {
   char b[48];
-  // 1 · Bitcoin
+  // 2 · Bitcoin
   if (!isnan(D.p)) { fmtMoney(b, sizeof b, D.p); lv_label_set_text(p1Price, b); }
   updatePriceTime();
   if (!isnan(D.ch)) {
@@ -753,191 +438,16 @@ static void fillUi() {
     lv_obj_set_style_text_color(p1Mz, hex(CLS_COL[c]), 0);
     setTimg(p1MzImg, MZ_IMG[c], CLS_COL[c]); show(p1MzImg, true);
   }
-
-  // 2 · five questions — summary dots + counts like the page ("4 ข้อชี้ว่าถูก · 1 ข้อให้ระวัง")
-  lv_obj_clean(p2Sum);
-  int nG = 0, nY = 0, nA = 0, nR = 0, nN = 0;
-  const char *firstWarn = nullptr;
-  for (int i = 0; i < 5; i++) {
-    lv_obj_t *dot = box(p2Sum);
-    lv_obj_set_size(dot, 9, 9);
-    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-    if (i >= D.nq) { lv_obj_set_style_bg_color(dot, hex(C_OFF), 0); setGauge(p2G[i], NAN); continue; }
-    Q &q = D.q[i];
-    bool noData = isnan(q.s);
-    uint32_t col = noData ? C_BAND_Y : toneCol(q.t);
-    lv_obj_set_style_bg_color(dot, hex(col), 0);
-    if (noData) nN++;
-    else if (!strcmp(q.t, "green")) nG++;
-    else if (!strcmp(q.t, "gray")) nY++;
-    else { if (!strcmp(q.t, "amber")) nA++; else nR++; if (!firstWarn) firstWarn = q.id; }
-    setGauge(p2G[i], noData ? NAN : 100 - q.s);
-    setTimg(p2V[i], verdict(q.s), noData ? C_MUTED : col);
-    setTimg(p2L[i], qLabel(q.id), C_MUTED);
-    show(p2L[i], true);
-  }
-  lv_obj_t *gap = box(p2Sum);
-  lv_obj_set_size(gap, 4, 1);
-  struct { int n; uint32_t c; const lv_img_dsc_t *w; } parts[5] = { { nG, C_G, &tx_s_cheap }, { nY, C_Y, &tx_s_mid }, { nA, C_A, &tx_s_warn }, { nR, C_R, &tx_s_dear }, { nN, C_MUTED, &tx_s_na } };
-  for (int i = 0; i < 5; i++) {
-    if (!parts[i].n) continue;
-    snprintf(b, sizeof b, " %d", parts[i].n);
-    label(p2Sum, &lv_font_montserrat_14, parts[i].c, b);
-    timg(p2Sum, &tx_s_item, parts[i].c);
-    timg(p2Sum, parts[i].w, C_TEXT);
-  }
-  if (D.nq) { show(p2Warn, true); if (firstWarn) setTimg(p2Warn, qWarn(firstWarn), C_A); else setTimg(p2Warn, &tx_w_none, C_G); }
-
-  // 3 · the history picture — the page's rule: < 3 episodes or < 60 days = no picture
-  bool pic = D.hasAcc && D.accUp >= 0 && !D.accThin;
-  show(p3Chip, D.hasAcc);
-  if (D.hasAcc) { lv_obj_set_style_bg_color(p3Chip, hex(stateCol(D.accK)), 0); setTimg(p3ChipImg, stateImg(D.accK), C_BG); }
-  show(p3Grid, pic); show(p3BigRow, pic); show(p3Yr, pic); show(p3BaseRow, pic); show(p3Msg, !pic && D.hasAcc);
-  if (pic) {
-    for (int i = 0; i < 100; i++) {
-      bool up = i < D.accUp;
-      lv_obj_set_style_bg_opa(p3Cells[i], up ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-      lv_obj_set_style_border_width(p3Cells[i], up ? 0 : 1, 0);
-    }
-    snprintf(b, sizeof b, "%d", D.accUp);
-    lv_label_set_text(p3Big, b);
-    lv_obj_set_style_text_color(p3Big, hex(stateCol(D.accK)), 0);
-    show(p3HalfRow, !isnan(D.accMed));
-    if (!isnan(D.accMed)) {
-      setTimg(p3HalfImg, D.accMed > 0 ? &tx_half_up : &tx_half_down, C_MUTED);
-      snprintf(b, sizeof b, "%+.0f%%", D.accMed * 100);
-      lv_label_set_text(p3Half, b);
-      lv_obj_set_style_text_color(p3Half, hex(D.accMed > 0 ? C_G : C_R), 0);
-    }
-    bool dd = !isnan(D.accDd) && D.accDd <= -0.005f;
-    show(p3DdRow, dd);
-    if (dd) { snprintf(b, sizeof b, "%.0f%%", D.accDd * 100); lv_label_set_text(p3Dd, b); }
-    snprintf(b, sizeof b, "%d", D.accEps); lv_label_set_text(p3Eps, b);
-    snprintf(b, sizeof b, "· %d", D.accN); lv_label_set_text(p3Days, b);
-  } else {
-    show(p3HalfRow, false); show(p3DdRow, false);
-    setTimg(p3Msg, D.accUp >= 0 ? &tx_thin : &tx_no_year, C_A);
-  }
-
-  // 4 · market mood
-  if (!isnan(D.fg)) {
-    int c = fgClass(D.fg);
-    setGauge(p4G, D.fg);
-    snprintf(b, sizeof b, "%d", (int)lroundf(D.fg));
-    lv_label_set_text(p4Fg, b);
-    lv_obj_set_style_text_color(p4Fg, hex(FG_COL[c]), 0);
-    setTimg(p4FgImg, FG_IMG[c], FG_COL[c]); show(p4FgImg, true);
-    setTimg(p4Side, c < 2 ? &tx_fg_side : &tx_fg_side_hot, FG_COL[c]);
-    show(p4Side, c != 2);
-  }
-  if (!isnan(D.rsi)) {
-    snprintf(b, sizeof b, "%.0f", D.rsi);
-    lv_label_set_text(p4Rsi, b);
-    lv_obj_set_style_text_color(p4Rsi, hex(D.rsi < 30 ? C_G : D.rsi > 70 ? C_A : C_TEXT), 0);
-    setTimg(p4RsiImg, D.rsi < 30 ? &tx_rsi_lo : D.rsi > 70 ? &tx_rsi_hi : &tx_rsi_mid, C_MUTED); show(p4RsiImg, true);
-  }
-  if (!isnan(D.vs200)) {
-    snprintf(b, sizeof b, "%+.1f%%", D.vs200);
-    lv_label_set_text(p4Vs, b);
-    lv_obj_set_style_text_color(p4Vs, hex(D.vs200 < 0 ? C_R : C_G), 0);
-    setTimg(p4VsImg, D.vs200 < 0 ? &tx_below : &tx_above, C_MUTED); show(p4VsImg, true);
-  }
-  if (!isnan(D.mz)) {
-    int c = mzClass(D.mz);
-    snprintf(b, sizeof b, "%.2f", D.mz);
-    lv_label_set_text(p4Mz, b);
-    lv_obj_set_style_text_color(p4Mz, hex(CLS_COL[c]), 0);
-    setTimg(p4MzImg, MZL_IMG[c], C_MUTED); show(p4MzImg, true);
-  }
-  if (!isnan(D.nupl)) {
-    int c = npClass(D.nupl);
-    snprintf(b, sizeof b, "%.2f", D.nupl);
-    lv_label_set_text(p4Np, b);
-    lv_obj_set_style_text_color(p4Np, hex(CLS_COL[c]), 0);
-    setTimg(p4NpImg, NP_IMG[c], C_MUTED); show(p4NpImg, true);
-  }
-
-  // the two Nasdaq pages
-  fillNq();
-
-  // 5 · the price part (the clock part ticks every second)
-  if (!isnan(D.p)) { fmtMoney(b, sizeof b, D.p); lv_label_set_text(p5Btc, b); }
-  if (!isnan(D.ch)) {
-    snprintf(b, sizeof b, "%s %.1f%%", D.ch >= 0 ? LV_SYMBOL_UP : LV_SYMBOL_DOWN, fabsf(D.ch));
-    lv_label_set_text(p5BtcCh, b);
-    lv_obj_set_style_text_color(p5BtcCh, hex(D.ch >= 0 ? C_G : C_R), 0);
-  }
-}
-
-// ---------------------------------------------------------------- markets (weekdays only — holidays are not known)
-// US daylight time: 2nd Sunday of March → 1st Sunday of November
-static bool usDst(int y, int m, int d) {
-  if (m < 3 || m > 11) return false;
-  if (m > 3 && m < 11) return true;
-  struct tm t = {};
-  t.tm_year = y - 1900; t.tm_mon = m - 1; t.tm_mday = 1; t.tm_hour = 12;
-  mktime(&t);
-  int firstSun = 1 + (7 - t.tm_wday) % 7;
-  return m == 3 ? d >= firstSun + 7 : d < firstSun;
-}
-// SET: Mon–Fri 10:00–12:30 · 14:30–16:30 Thai time
-static Mkt setMarket(const struct tm &th) {
-  int mins = th.tm_hour * 60 + th.tm_min, wd = th.tm_wday;
-  bool wk = wd >= 1 && wd <= 5;
-  Mkt r = { wk && ((mins >= 600 && mins < 750) || (mins >= 870 && mins < 990)), wd, 10, 0 };
-  if (wk && mins < 600) return r;
-  if (wk && mins >= 750 && mins < 870) { r.h = 14; r.m = 30; return r; }
-  do { r.day = (r.day + 1) % 7; } while (r.day == 0 || r.day == 6);
-  return r;
-}
-// US: Mon–Fri 09:30–16:00 New York time (= 20:30 or 21:30 Thai time)
-static Mkt usMarket() {
-  time_t now = time(nullptr);
-  time_t est = now - 5 * 3600;
-  struct tm e;
-  gmtime_r(&est, &e);
-  bool dst = usDst(e.tm_year + 1900, e.tm_mon + 1, e.tm_mday);
-  time_t nyT = now - (dst ? 4 : 5) * 3600;
-  struct tm ny;
-  gmtime_r(&nyT, &ny);
-  int nmin = ny.tm_hour * 60 + ny.tm_min;
-  bool nwk = ny.tm_wday >= 1 && ny.tm_wday <= 5;
-  Mkt r = { nwk && nmin >= 570 && nmin < 960, ny.tm_wday, 0, 0 };
-  if (!(nwk && nmin < 570)) { do { r.day = (r.day + 1) % 7; } while (r.day == 0 || r.day == 6); }
-  int thMin = 570 + (dst ? 11 : 12) * 60;   // 09:30 New York in Thai time, same date
-  r.h = thMin / 60; r.m = thMin % 60;
-  return r;
-}
-static void showMarket(lv_obj_t *chipO, lv_obj_t *img, lv_obj_t *next, lv_obj_t *nextDay, lv_obj_t *nextT, const Mkt &k) {
-  char b[8];
-  show(chipO, true);
-  lv_obj_set_style_bg_color(chipO, hex(k.open ? C_G : 0x334155), 0);
-  setTimg(img, k.open ? &tx_open : &tx_closed, k.open ? C_BG : C_TEXT);
-  show(next, !k.open);
-  if (k.open) { lv_label_set_text(nextT, ""); return; }
-  setTimg(nextDay, SD_IMG[k.day], C_MUTED);
-  snprintf(b, sizeof b, "%02d:%02d", k.h, k.m);
-  lv_label_set_text(nextT, b);
 }
 
 static int lastBright = -1;
 static void tickClock() {
+  tickDial();   // the dial keeps its own clock (and hides it until the first NTP sync)
   struct tm th;
   if (!getLocalTime(&th, 0)) return;   // no NTP time yet
   char b[16];
   snprintf(b, sizeof b, "%02d:%02d", th.tm_hour, th.tm_min);
   lv_label_set_text(hdrTime, b);
-  lv_label_set_text(p5Time, b);
-  show(p5Date, true);
-  setTimg(p5Dw, DW_IMG[th.tm_wday], C_MUTED);
-  snprintf(b, sizeof b, "%d", th.tm_mday);
-  lv_label_set_text(p5Day, b);
-  setTimg(p5Mo, MO_IMG[th.tm_mon], C_MUTED);
-  snprintf(b, sizeof b, "%d", th.tm_year + 1900 + 543);   // Buddhist year
-  lv_label_set_text(p5Yr, b);
-  showMarket(p5Set, p5SetImg, p5SetNext, p5SetNextDay, p5SetNextT, setMarket(th));
-  showMarket(p5Us, p5UsImg, p5UsNext, p5UsNextDay, p5UsNextT, usMarket());
   updatePriceTime();
   // night: dim the backlight 22:00–06:59
   int want = th.tm_hour >= 22 || th.tm_hour < 7 ? 25 : 190;
@@ -975,45 +485,90 @@ static void showPage(int i) {
     lv_obj_set_style_bg_color(dots[k], hex(k == page ? C_TEXT : C_OFF), 0);
   }
   setTimg(hdrTitle, TITLES[page], C_TEXT);
+  if (page == PG_DIAL) {   // the dial covers the header and the dots · the status pill stays on top of it
+    lv_obj_move_foreground(pages[PG_DIAL]);
+    lv_obj_move_foreground(statusRow);
+    fillDial();
+  }
 }
 
 // ---------------------------------------------------------------- fetching
 static float jf(JsonVariantConst v) { return v.is<float>() || v.is<long>() ? v.as<float>() : NAN; }
-// nq → nqIn · false when missing or malformed (the last good block then stays on screen)
-static bool parseNq(JsonObjectConst q) {
-  if (q.isNull()) return false;
-  int n = q["n"] | 0;
-  if (n < 2 || n > NQN) return false;
-  nqIn.n = n;
-  strlcpy(nqIn.d0, q["d0"] | "", sizeof nqIn.d0);
-  strlcpy(nqIn.d, q["d"] | "", sizeof nqIn.d);
-  const char *keys[7] = { "ndx", "m50", "m200", "vxn", "term", "vvix", "pc5" };
-  int32_t *dst[7] = { nqIn.ndx, nqIn.m50, nqIn.m200, nqIn.vxn, nqIn.term, nqIn.vvix, nqIn.pc5 };
-  for (int k = 0; k < 7; k++) {
-    int i = 0;
-    for (JsonVariantConst v : q[keys[k]].as<JsonArrayConst>()) { if (i >= n) break; dst[k][i++] = v.is<long>() ? (int32_t)v.as<long>() : NIL; }
-    if (k == 0 && i < n) return false;   // NDX itself must be complete
-    while (i < n) dst[k][i++] = NIL;
+
+// A TLS connect needs two ~17 KB buffers (core 4.0.0 keeps 16 KB records both ways) plus handshake state, all in
+// byte-addressable RAM. Whether it fits depends on the biggest free blocks and on what else is free: connects have worked
+// with a 41 KB largest block and failed ("-141" = out of memory) with 35–41 KB, and always worked at 45 KB and up.
+// ESP.getFreeHeap() also counts ~47 KB of IRAM that only takes 32-bit reads, so the number to watch is the largest block.
+static uint32_t largestBlock() { return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT); }
+
+// Safety net: if the heap ever gets too broken up for TLS, every connect fails and the board would show older and older
+// data until someone unplugs it. Connect failures in a row with the largest block under 48 KB are that case — a Wi-Fi,
+// DNS or server outage usually leaves the heap whole (largest ~57–63 KB) and must not restart the board, which would
+// wipe the last good data off the screen. The largest block can also sit at ~41 KB with TLS still working, so it takes
+// 10 in a row (≈ 10 min at RETRY_MS) — a broken-up heap never heals by itself, a short outage does. Then restart: NVS
+// keeps the settings and the acknowledged signals, and a fresh heap fetches again within seconds.
+static const uint32_t TLS_LOW_BLOCK = 48 * 1024;
+static const int MEM_FAILS_MAX = 10;
+static int memFails = 0;
+
+// ArduinoJson reads a Stream through readBytes(), and in core 4.0.0 that lands in NetworkClient::readBytes — which stops
+// the moment the TLS client has no decrypted byte *yet* (its read() returns -1 for "nothing yet" and readBytes takes that
+// as an error). The JSON then ends early ("IncompleteInput") whenever the body arrives in more than one piece with a gap,
+// as it does on a home Wi-Fi (gaps up to ~0.5 s seen). This stream waits for each byte instead: up to `ms`, or until
+// the connection is closed.
+class WaitStream : public Stream {
+ public:
+  WaitStream(Client &c, uint32_t ms) : c_(c), ms_(ms) { setTimeout(0); }   // timeout 0: Stream's own retry loop adds no wait
+  int available() override { return c_.available(); }
+  int read() override {
+    uint32_t t0 = millis();
+    for (;;) {
+      if (c_.available() > 0) return c_.read();
+      if (!c_.connected() || millis() - t0 >= ms_) return -1;
+      delay(2);
+    }
   }
-  return true;
-}
-static bool fetchDesk() {
-  if (WiFi.status() != WL_CONNECTED) return false;
+  int peek() override { return c_.peek(); }
+  size_t write(uint8_t) override { return 0; }
+ private:
+  Client &c_;
+  uint32_t ms_;
+};
+
+// one fetch into D / sigIn — touches nothing on screen, and everything it allocates is given back when it returns
+static bool fetchDeskOnce(bool &sigOk, unsigned &bytes) {
   WiFiClientSecure client;
   client.setInsecure();   // public, read-only numbers — see README
   HTTPClient http;
   http.setTimeout(15000);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.useHTTP10(true);   // no chunked encoding → the JSON is read straight from the stream, never held as a ~6 KB String
+  // heap before the connect and after the header — printed when the fetch fails
+  uint32_t h0 = ESP.getFreeHeap(), l0 = largestBlock();
   if (!http.begin(client, DESK_URL)) return false;
   int code = http.GET();
-  if (code != 200) { Serial.printf("[desk] HTTP %d\n", code); http.end(); return false; }
+  uint32_t h1 = ESP.getFreeHeap(), l1 = largestBlock();
+  memFails = code < 0 && l0 < TLS_LOW_BLOCK ? memFails + 1 : 0;   // a connect that failed with the heap broken up
+  if (code != 200) {
+    Serial.printf("[desk] HTTP %d · heap at connect %u (largest %u)%s\n", code, h0, l0, memFails ? " · low memory" : "");
+    http.end();
+    return false;
+  }
+  // keep only what the two pages use: the site also sends the Nasdaq block, the five questions and the history picture
+  // for the pages taken out — skipped while reading, so they never take memory while TLS still holds its buffers
+  JsonDocument filter;
+  filter["btc"] = true; filter["fg"] = true; filter["mz"] = true; filter["lt"] = true; filter["sig"] = true;
   JsonDocument doc;
-  DeserializationError err = deserializeJson(doc, http.getStream());
+  WaitStream body(http.getStream(), 15000);
+  DeserializationError err = deserializeJson(doc, body, DeserializationOption::Filter(filter));
   http.end();
-  if (err) { Serial.printf("[desk] JSON %s\n", err.c_str()); return false; }
-  bool nqOk = parseNq(doc["nq"].as<JsonObjectConst>());
-  if (nqOk) NQ = nqIn;
+  if (err) {
+    Serial.printf("[desk] JSON %s · heap at connect %u (largest %u) · after header %u (%u) · now %u (%u)\n", err.c_str(), h0, l0, h1, l1,
+      ESP.getFreeHeap(), largestBlock());
+    return false;
+  }
+  bytes = (unsigned)measureJson(doc);   // the part kept, not the whole answer
+  sigOk = parseSig(doc["sig"].as<JsonObjectConst>());   // no usable sig this round = the last block stays
   Desk n;
   JsonObjectConst btc = doc["btc"].as<JsonObjectConst>();
   if (!btc.isNull()) {
@@ -1022,7 +577,7 @@ static bool fetchDesk() {
     n.lo = btc["lo"] | 0; n.hi = btc["hi"] | 0;
     for (JsonVariantConst v : btc["sp"].as<JsonArrayConst>()) if (n.nsp < 60) n.sp[n.nsp++] = v.as<int>();
   }
-  n.fg = jf(doc["fg"]); n.mz = jf(doc["mz"]); n.nupl = jf(doc["nupl"]); n.rsi = jf(doc["rsi"]); n.vs200 = jf(doc["vs200"]);
+  n.fg = jf(doc["fg"]); n.mz = jf(doc["mz"]);
   JsonObjectConst lt = doc["lt"].as<JsonObjectConst>();
   if (!lt.isNull() && !lt["s"].isNull()) {
     n.ltS = lt["s"].as<int>();
@@ -1030,27 +585,26 @@ static bool fetchDesk() {
     n.hasD30 = !lt["d30"].isNull();
     n.ltD30 = lt["d30"] | 0;
   }
-  for (JsonVariantConst qv : doc["q"].as<JsonArrayConst>()) {
-    if (n.nq >= 5) break;
-    JsonObjectConst q = qv.as<JsonObjectConst>();
-    Q &x = n.q[n.nq++];
-    strlcpy(x.id, q["id"] | "", sizeof x.id);
-    x.s = jf(q["s"]);
-    strlcpy(x.t, q["t"] | "gray", sizeof x.t);
-  }
-  JsonObjectConst acc = doc["acc"].as<JsonObjectConst>();
-  if (!acc.isNull()) {
-    n.hasAcc = true;
-    strlcpy(n.accK, acc["k"] | "neutral", sizeof n.accK);
-    n.accUp = acc["up"].isNull() ? -1 : acc["up"].as<int>();
-    n.accMed = jf(acc["med"]); n.accDd = jf(acc["dd"]);
-    n.accEps = acc["eps"] | -1; n.accN = acc["n"] | 0;
-    n.accThin = acc["thin"] | true;
-  }
   D = n;
+  return true;
+}
+
+static bool fetchDesk() {
+  if (WiFi.status() != WL_CONNECTED) return false;
+  bool sigOk = false;
+  unsigned bytes = 0;
+  bool ok = fetchDeskOnce(sigOk, bytes);   // its client, TLS and JSON memory are all given back when it returns
+  if (!ok && memFails >= MEM_FAILS_MAX) {
+    Serial.printf("[desk] %d connects in a row failed with the largest block under %u B → restarting\n", memFails, TLS_LOW_BLOCK);
+    Serial.flush();
+    ESP.restart();
+  }
+  if (!ok) return false;
+  if (sigOk) afterSig();   // the dial (and its jump) only after the fetch's memory is back
   long age = D.pt && time(nullptr) > 1700000000 ? (long)(time(nullptr) - (time_t)D.pt) : -1;   // -1 = no clock yet / no time sent
-  Serial.printf("[desk] ok %u B · BTC %.0f (price age %ld s) · LT %d %s · F&G %.0f · picture %d/100 · nq %s %d (%s) · heap %u\n", (unsigned)measureJson(doc), D.p, age,
-    D.ltS, D.ltK, D.fg, D.accUp, nqOk ? "new" : "kept", NQ.n, NQ.d, ESP.getFreeHeap());
+  Serial.printf("[desk] ok %u B kept · BTC %.0f (price age %ld s) · LT %d %s · F&G %.0f · MVRV-Z %.2f · sig %d%s new %d fresh %d · heap %u (largest %u)\n",
+    bytes, D.p, age, D.ltS, D.ltK, D.fg, D.mz, SIG.count, sigOk ? "" : " (kept)", newCount(), sigFresh() ? 1 : 0,
+    ESP.getFreeHeap(), largestBlock());
   return true;
 }
 
@@ -1104,11 +658,14 @@ static void logSavedNetwork() {
 static uint32_t pageMs = 0, secMs = 0, touchStart = 0, wifiRetryMs = 0;
 
 // ---------------------------------------------------------------- settings: which pages show (hold the screen 3 s)
-// Kept in the board (NVS "desk"): pages = bit mask of the 7 pages (all on by default) · tcal = the touch calibration.
+// Kept in the board (NVS "desk"): pages = bit mask of the 2 pages (bit 0 the dial · bit 1 Bitcoin today · both on by
+// default) · pv = which page set the mask was saved for (1 = the 8-page firmware with the dial · 2 = these two pages) ·
+// seen = the signals already acknowledged on the dial · tcal = the touch calibration.
 // The menu needs real finger positions, so the first time it opens the board asks for 4 corner taps (LovyanGFX's own
 // calibration screen) and remembers them. Holding 3 s inside the menu calibrates again.
 static Preferences prefs;
-static uint8_t pageMask = 0x7F;
+static const uint8_t ALL_PAGES = (1 << NPAGES) - 1;
+static uint8_t pageMask = ALL_PAGES;
 static bool calOk = false;
 static bool pageOn(int i) { return (pageMask >> i) & 1; }
 static int nextPage(int from) {
@@ -1117,8 +674,13 @@ static int nextPage(int from) {
 }
 static void loadSettings() {
   prefs.begin("desk", false);
-  pageMask = prefs.getUChar("pages", 0x7F) & 0x7F;
-  if (!pageMask) pageMask = 0x7F;
+  pageMask = prefs.getUChar("pages", ALL_PAGES) & ALL_PAGES;
+  if (prefs.getUChar("pv", 0) < 2) {   // a mask from the 7- or 8-page firmware (other bits, other pages): both on, once
+    pageMask = ALL_PAGES;
+    prefs.putUChar("pages", pageMask);
+    prefs.putUChar("pv", 2);
+  }
+  if (!pageMask) pageMask = ALL_PAGES;
   uint16_t cal[8];
   if (prefs.getBytesLength("tcal") == sizeof cal && prefs.getBytes("tcal", cal, sizeof cal) == sizeof cal) { lcd.setTouchCalibrate(cal); calOk = true; }
   Serial.printf("[desk] settings: pages 0x%02X · touch %s\n", pageMask, calOk ? "calibrated" : "not calibrated yet");
@@ -1149,11 +711,12 @@ static void calibrate() {
   Serial.println("[desk] touch calibrated");
 }
 
-// the menu: 7 page tiles in 2 columns · ดึงข้อมูลใหม่ · ตั้ง Wi-Fi ใหม่ (tap twice) · เสร็จ · closes itself after 30 s idle
-static lv_obj_t *menuScr = nullptr, *menuTile[NPAGES], *menuDot[NPAGES], *menuMsg = nullptr, *menuWifiImg = nullptr;
+// the menu: 2 page tiles side by side · ดึงข้อมูลใหม่ · ตั้ง Wi-Fi ใหม่ (tap twice) · เสร็จ · closes itself after 30 s idle
+// (the "keep at least 1 page" note shows for 2 s in place of the subtitle, top right)
+static lv_obj_t *menuScr = nullptr, *menuTile[NPAGES], *menuDot[NPAGES], *menuMsg = nullptr, *menuSub = nullptr, *menuWifiImg = nullptr;
 static uint8_t menuMask = 0;
 static uint32_t menuIdleMs = 0, menuMsgMs = 0, wifiArmMs = 0;
-static const lv_img_dsc_t *PAGE_NAMES[NPAGES] = { &tx_pg0, &tx_pg1, &tx_pg2, &tx_pg3, &tx_pg4, &tx_pg5, &tx_pg6 };
+static const lv_img_dsc_t *PAGE_NAMES[NPAGES] = { &tx_pg7, &tx_pg0 };   // หน้าปัด · สัญญาณ · Bitcoin วันนี้
 static const int MT_Y0 = 24, MT_H = 36, MT_GAP = 6, MB_Y = 196, MB_H = 36;
 static lv_area_t tileArea(int k) {
   lv_area_t a;
@@ -1191,7 +754,7 @@ static void openMenu() {
   lv_obj_set_style_bg_color(menuScr, hex(C_BG), 0);
   lv_obj_set_style_bg_opa(menuScr, LV_OPA_COVER, 0);
   at(timg(menuScr, &tx_set_t, C_TEXT), LV_ALIGN_TOP_LEFT, 8, 2);
-  at(timg(menuScr, &tx_set_s, C_MUTED), LV_ALIGN_TOP_RIGHT, -8, 4);
+  menuSub = at(timg(menuScr, &tx_set_s, C_MUTED), LV_ALIGN_TOP_RIGHT, -8, 4);
   for (int k = 0; k < NPAGES; k++) {
     menuTile[k] = menuBox(tileArea(k), 0x0b0f19, C_LINE);
     menuDot[k] = at(box(menuTile[k]), LV_ALIGN_LEFT_MID, 10, 0);
@@ -1204,9 +767,7 @@ static void openMenu() {
   at(timg(menuBox(btnArea(0), C_TILE, C_LINE), &tx_b_ref, C_TEXT), LV_ALIGN_CENTER, 0, 0);
   menuWifiImg = at(timg(menuBox(btnArea(1), C_TILE, C_LINE), &tx_b_wifi, C_TEXT), LV_ALIGN_CENTER, 0, 0);
   at(timg(menuBox(btnArea(2), 0x14532d, 0x166534), &tx_b_done, C_TEXT), LV_ALIGN_CENTER, 0, 0);
-  lv_area_t free7 = tileArea(7);   // the empty 8th slot holds the "keep at least 1 page" note
-  menuMsg = timg(menuScr, &tx_one_on, C_A);
-  lv_obj_set_pos(menuMsg, free7.x1 + 4, free7.y1 + 10);
+  menuMsg = at(timg(menuScr, &tx_one_on, C_A), LV_ALIGN_TOP_RIGHT, -8, 4);
   show(menuMsg, false);
   menuIdleMs = millis();
   menuMsgMs = wifiArmMs = 0;
@@ -1216,7 +777,8 @@ static void closeMenu() {
   if (!menuScr) return;
   if (menuMask && menuMask != pageMask) { pageMask = menuMask; prefs.putUChar("pages", pageMask); Serial.printf("[desk] pages saved 0x%02X\n", pageMask); }
   lv_obj_del(menuScr);
-  menuScr = menuMsg = menuWifiImg = nullptr;
+  menuScr = menuMsg = menuSub = menuWifiImg = nullptr;
+  if (!pageOn(PG_DIAL)) dialPending = false;   // the dial switched off: no jump, no rotation freeze
   if (!pageOn(page)) showPage(nextPage(page));
   pageMs = millis();
 }
@@ -1225,7 +787,7 @@ static void menuTap(int32_t x, int32_t y) {
   for (int k = 0; k < NPAGES; k++) {
     if (!inArea(tileArea(k), x, y)) continue;
     uint8_t next = menuMask ^ (1 << k);
-    if (!next) { show(menuMsg, true); menuMsgMs = millis(); return; }   // the last page that is on stays on
+    if (!next) { show(menuSub, false); show(menuMsg, true); menuMsgMs = millis(); return; }   // the last page that is on stays on
     menuMask = next;
     paintTile(k);
     return;
@@ -1244,7 +806,7 @@ static void menuTap(int32_t x, int32_t y) {
 static void menuTick() {   // the 2 s note · the 4 s Wi-Fi confirm window · 30 s idle → save and close
   if (!menuScr) return;
   uint32_t now = millis();
-  if (menuMsgMs && now - menuMsgMs > 2000) { show(menuMsg, false); menuMsgMs = 0; }
+  if (menuMsgMs && now - menuMsgMs > 2000) { show(menuMsg, false); show(menuSub, true); menuMsgMs = 0; }
   if (wifiArmMs && now - wifiArmMs > 4000) { wifiArmMs = 0; setTimg(menuWifiImg, &tx_b_wifi, C_TEXT); }
   if (now - menuIdleMs > 30000) closeMenu();
 }
@@ -1256,7 +818,7 @@ void setup() {
   lcd.setRotation(3);   // landscape, the same way up as the factory demo
   lcd.setBrightness(190);
   lv_init();
-  lv_disp_draw_buf_init(&drawBuf, buf1, nullptr, 320 * 24);
+  lv_disp_draw_buf_init(&drawBuf, buf1, nullptr, 320 * DRAW_LINES);
   static lv_disp_drv_t drv;
   lv_disp_drv_init(&drv);
   drv.hor_res = 320;
@@ -1269,7 +831,7 @@ void setup() {
   showPage(pageOn(0) ? 0 : nextPage(0));
   showStatus(&tx_connecting, C_A);
   lv_timer_handler();
-  Serial.printf("[desk] UI built · heap free %u B (largest block %u)\n", ESP.getFreeHeap(), heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  Serial.printf("[desk] UI built · heap free %u B (largest block %u)\n", ESP.getFreeHeap(), largestBlock());
 
   WiFi.onEvent(onWifiEvent);
   WiFi.mode(WIFI_STA);
@@ -1306,9 +868,16 @@ void loop() {
     else { lastFailed = true; if (!everOk) showStatus(&tx_net_err, C_R); else showStatus(nullptr, 0); }
     tickAge();
   }
-  if (now - secMs >= 1000) { secMs = now; tickClock(); tickAge(); }
-  if (now - pageMs >= PAGE_SECS[page] * 1000UL && !touching && !setupScr && !menuScr) { pageMs = now; showPage(nextPage(page)); }
+  if (now - secMs >= 1000) {
+    secMs = now; tickClock(); tickAge();
+    if (dialPending && !sigFresh()) { dialPending = false; fillDial(); }   // gone stale: "not known" never waits for a tap
+  }
+  // a new signal waits on the dial: go there as soon as nothing covers the screen (menu · Wi-Fi setup), and stay there —
+  // no rotation — until a tap acknowledges it
+  if (dialPending && page != PG_DIAL && pageOn(PG_DIAL) && !setupScr && !menuScr) { pageMs = now; showPage(PG_DIAL); }
+  if (now - pageMs >= PAGE_SECS[page] * 1000UL && !touching && !setupScr && !menuScr && !(dialPending && page == PG_DIAL)) { pageMs = now; showPage(nextPage(page)); }
   menuTick();
+  devTick();
 
   // touch: tap = next screen · hold 3 s = the settings menu (in it: tap a tile or a button · hold 3 s = calibrate again)
   lgfx::touch_point_t raw;
@@ -1322,7 +891,7 @@ void loop() {
     if (menuScr) { if (held >= 3000) { calibrate(); menuIdleMs = millis(); } else if (held >= 40) menuTap(touchX, touchY); }
     else if (setupScr) { /* the Wi-Fi setup screen ignores taps */ }
     else if (held >= 3000) { showStatus(nullptr, 0); openMenu(); }
-    else if (held >= 40) { pageMs = now; showPage(nextPage(page)); }
+    else if (held >= 40) { pageMs = now; if (page == PG_DIAL && dialPending) dialAck(); else showPage(nextPage(page)); }   // on the waiting dial a tap = got it
   }
   delay(5);
 }
