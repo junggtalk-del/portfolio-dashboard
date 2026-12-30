@@ -620,7 +620,10 @@ section("method copy reads engine constants (Task 8 · Model 7C 2026-12-18 · Mo
     m.indexOf("±" + D.FLAT_BAND_PCT + "%") >= 0 && D.FLAT_BAND_PCT === 2 && /คาดถูก/.test(m) && /ผลของ/.test(m));
   t("method shows the minimum history Model8Rules.SMA_N แท่ง", m.indexOf(win.Model8Rules.SMA_N + " แท่ง") >= 0 && win.Model8Rules.SMA_N === 225);
   t("method has none of the cancelled three-rule copy", !/กฎ 1|กฎ 2|กฎ 3|ย่อ ≥|ศึกษามาดี|แตะเส้น|ยืนยัน ≥/.test(m));
-  t("method says System Daily Trading counts a day's bar at 00:00 UTC of the next day", /00:00 UTC/.test(m));
+  // 2026-12-30: System Daily Trading counts a US close from 05:00 Thai and a coin's from 07:00 — the same cutoffs as
+  // this page (closedBarCutoff), so the line says so without typing an hour (it used to say 00:00 UTC)
+  t("method says System Daily Trading counts US stocks and crypto at these same times (no 00:00 UTC any more)",
+    /System Daily Trading นับแท่งหุ้นสหรัฐและคริปโตตามเวลาเดียวกันนี้/.test(m) && !/00:00 UTC/.test(m));
   t("method shows every horizon", D.HORIZONS.every(function (h) { return m.indexOf("+" + h) >= 0; }));
   t("method shows stale limit and min-n", m.indexOf(D.MAX_STALE_DAYS + " วัน") >= 0 && m.indexOf(String(D.MIN_STAT_N)) >= 0);
   t("method shows closed-bar hours derived from closedBarCutoff (TH 17:00 · US 05:00 · CRYPTO 07:00)",
@@ -698,11 +701,11 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     var re = /<script src="([^"]+)"/g, m, out = [];
     while ((m = re.exec(body)) !== null) out.push(m[1]);
     return out.join("|") === ["/technical-indicators.js?v=20260617-action-priority",
-      "/model8-rules.js?v=20261229-r16-sdt-8",
-      "/system-trading-engine.js?v=20261229-r16-sdt-8", "/system-trading-store.js?v=20261229-r16-sdt-8",
-      "/decision-journal-engine.js?v=20261229-dj-15",
-      "/decision-journal-page.js?v=20261229-dj-15", "/big-cache.js?v=20261110-bc-2",
-      "/app-navigation.js?v=20261229-nav-55"].join("|");
+      "/model8-rules.js?v=20261230-r17-sdt-8",
+      "/system-trading-engine.js?v=20261230-r17-sdt-8", "/system-trading-store.js?v=20261230-r17-sdt-8",
+      "/decision-journal-engine.js?v=20261230-dj-16",
+      "/decision-journal-page.js?v=20261230-dj-16", "/big-cache.js?v=20261110-bc-2",
+      "/app-navigation.js?v=20261230-nav-56"].join("|");
   })(), dj.slice(dj.indexOf("<body")).match(/<script src="[^"]+"/g));
   t("lang th + viewport", /<html lang="th">/.test(dj) && /name="viewport"[^>]*width=device-width/.test(dj));
 
@@ -864,9 +867,10 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     // nav-54 (2026-12-29): Model 8 — ป้ายบนเมนูนับ HALF / HALFSELL (ไม่มี DIP / DIPSELL แล้ว) · SDT_SCRIPTS โหลด model8-rules.js ·
     //   แท็ก 20261229-r15-sdt-8 · คำอธิบายหน้า System Daily Trading = Model 8 · SMA 225
     // nav-55 (2026-12-29): SDT_SCRIPTS แท็ก 20261229-r16-sdt-8 — Close ≤ SMA 225 = SELL ก่อนครึ่งไม้ · ป้าย "SELL · ครึ่งไม้"
-    t("every HTML that references app-navigation.js uses 20261229-nav-55",
-      navRefs.length >= 15 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261229-nav-55"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261229-nav-55")/.test(readPub(f)); }),
-      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261229-nav-55"/.test(readPub(f)); }));
+    // nav-56 (2026-12-30): SDT_SCRIPTS แท็ก 20261230-r17-sdt-8 — ราคาปิดหุ้นสหรัฐนับตั้งแต่ 05:00 ไทย (22:00 UTC) · คริปโตคง 07:00
+    t("every HTML that references app-navigation.js uses 20261230-nav-56",
+      navRefs.length >= 15 && navRefs.every(function (f) { return /app-navigation\.js\?v=20261230-nav-56"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20261230-nav-56")/.test(readPub(f)); }),
+      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20261230-nav-56"/.test(readPub(f)); }));
     t("every HTML that references privacy.js uses 20261025-pv-2",
       pvRefs.length >= 15 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
       pvRefs.filter(function (f) { return !/privacy\.js\?v=20261025-pv-2"/.test(readPub(f)); }));
@@ -3943,8 +3947,8 @@ section("Copy: the old three rules are gone from every page (Model 7C 2026-12-18
   t("no กฎ 1/2/3 · ย่อ ≥20 · EMA12/26 · SMA200 · ศึกษามาดี · กฎ 3 ข้อ in public/*.html|js", hits.length === 0, hits);
   var sdt = readPub("system-daily-trading.html");
   // dj-12 (2026-12-29): Model 8 — judge8 / verdict8 in the journal engine
-  t("System Daily Trading loads the same journal engine tag as the journal (20261229-dj-15 · SELL before the broken half lot)",
-    /\/decision-journal-engine\.js\?v=20261229-dj-15"/.test(sdt) && /\/decision-journal-engine\.js\?v=20261229-dj-15"/.test(DJ_HTML));
+  t("System Daily Trading loads the same journal engine tag as the journal (20261230-dj-16 · a US close from 05:00 Thai)",
+    /\/decision-journal-engine\.js\?v=20261230-dj-16"/.test(sdt) && /\/decision-journal-engine\.js\?v=20261230-dj-16"/.test(DJ_HTML));
 });
 
 // ============================================================

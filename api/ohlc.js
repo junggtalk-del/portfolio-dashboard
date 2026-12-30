@@ -7,6 +7,8 @@ const { getHistoricalBars } = require("../lib/backtest/marketDataProvider");
 const sevenC = require("../lib/public-7c-signals").handle;
 // ?mode=8 — the public Model 8 signals page (/model8, 2026-12-29): lib/public-8-signals.js, no password
 const eight = require("../lib/public-8-signals").handle;
+// the last day asked for: a stock through tomorrow from 22:00 UTC (05:00 Thai · 2026-12-30) · BTC / ETH through today
+const { ohlcEndDate } = require("../lib/ohlc-end-date");
 
 const CACHE_NORMAL = "s-maxage=300, stale-while-revalidate=600";
 // a 24-hour market's finished day the provider could not price yet (rebuild.missing): kept 60 s and never served stale,
@@ -31,7 +33,7 @@ module.exports = async function handler(req, res) {
     send(res, 400, { error: "Please provide symbol.", bars: [] });
     return;
   }
-  const end = new Date().toISOString().slice(0, 10);
+  const end = ohlcEndDate(symbol, Date.now());
   // Optional explicit start date (YYYY-MM-DD) for long-history consumers (e.g. the
   // Bitcoin Intelligence historical database). Backwards-compatible: when absent, the
   // original days-window behaviour (cap 2600) is used unchanged.

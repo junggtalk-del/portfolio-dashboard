@@ -42,6 +42,11 @@ t("history = the last 1000 days, sliding with today (2026-12-29 → 2024-04-03) 
   typeof L.historyStart === "function" && L.historyStart(Date.parse("2026-12-29T03:00:00Z")) === new Date(Date.parse("2026-12-29T03:00:00Z") - 1000 * DAY).toISOString().slice(0, 10) &&
   L.historyStart(Date.parse("2026-12-29T03:00:00Z")) === "2024-04-03" && /historyStart\(/.test(SRC8.slice(SRC8.indexOf("function defaultDeps"))),
   typeof L.historyStart === "function" ? L.historyStart(Date.parse("2026-12-29T03:00:00Z")) : null);
+// 2026-12-30 (the user): a US close from 05:00 Thai — the fetch asks Yahoo through tomorrow from 22:00 UTC (lib/ohlc-end-date.js,
+// tested in scripts/ohlc-end-date-test.js), not through today's UTC date
+t("the fetch's last day is ohlcEndDate(tk, now) — a stock through tomorrow from 22:00 UTC (not today's UTC date)",
+  SRC8.indexOf('require("./ohlc-end-date")') >= 0 && SRC8.slice(SRC8.indexOf("function defaultDeps")).indexOf("ohlcEndDate(tk, now)") >= 0 &&
+  SRC8.slice(SRC8.indexOf("function defaultDeps"), SRC8.indexOf("function onlyMode8")).indexOf("toISOString().slice(0, 10))") < 0);
 t("the walk, the ticker rules and the settings reader are /model7c's (one walk in the repo) · the zones are Model8Rules.zonesOf",
   /require\("\.\/public-7c-signals(\.js)?"\)/.test(SRC8) && /\.walk\(/.test(SRC8) && /zonesOf\(/.test(SRC8) && /halfEpisode\(/.test(SRC8) &&
   /readDocDefault/.test(SRC8) && !/function walk\(/.test(SRC8));

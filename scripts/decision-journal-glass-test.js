@@ -272,8 +272,9 @@ function runAll() {
   // dj-12 (2026-12-18): page script เท่านั้น — ผู้ตรวจรอบสุดท้าย (C1 ราคาอ้างอิง · I1 list-unknown) + ค่าตั้งสองชุด · CSS ไม่เปลี่ยน
   // dj-13 (2026-12-18): page script เท่านั้น — บันทึกว่าไม่ทำจาก System Daily Trading: ชิป System Trading + ป้าย "ไม่ทำตามสัญญาณ …" · CSS ไม่เปลี่ยน
   // dj-14 (2026-12-29): page script เท่านั้น — บันทึกใหม่ตัดสินด้วย Model 8 (SMA225 + ครึ่งไม้) · บันทึกเก่า 7C คงไว้ · CSS ไม่เปลี่ยน
-  t("HTML: decision-journal.css 20261218-dj-11 · page script 20261229-dj-15 (sdt trades are read-only here · SELL · ครึ่งไม้)",
-    /decision-journal\.css\?v=20261218-dj-11"/.test(DJ_HTML) && /decision-journal-page\.js\?v=20261229-dj-15"/.test(DJ_HTML));
+  // dj-16 (2026-12-30): page script — the rule's text: System Daily Trading counts a US close from 05:00 Thai, like this page
+  t("HTML: decision-journal.css 20261218-dj-11 · page script 20261230-dj-16 (sdt trades are read-only here · a US close from 05:00 Thai)",
+    /decision-journal\.css\?v=20261218-dj-11"/.test(DJ_HTML) && /decision-journal-page\.js\?v=20261230-dj-16"/.test(DJ_HTML));
   t("HTML: the loading placeholder is a neutral glass card",
     /<main id="djRoot" class="dj-page"><div class="dj-empty gc-card gc-neutral"><strong>กำลังโหลด Decision Journal…<\/strong><\/div><\/main>/.test(DJ_HTML));
 

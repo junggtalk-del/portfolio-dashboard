@@ -419,6 +419,12 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   t("fetchSeries: the coins are a part of their own — not in the stocks' tickers · series · failed", same(rc.tickers, ALL) && !("BTC-USD" in rc.series) && !("ETH-USD" in rc.series) && same(rc.failed, ["CBRS"]), rc.failed);
   t("…rec.crypto = { v 1, series cleaned on arrival (Friday's bar final), ats (the server's fetch time), failed [], scannedAt }",
     !!rc.crypto && rc.crypto.v === 1 && rc.crypto.series["BTC-USD"].length === 420 && rc.crypto.series["BTC-USD"][419][0] === FRI && rc.crypto.ats["BTC-USD"] === sat && rc.crypto.ats["ETH-USD"] === sat && same(rc.crypto.failed, []) && rc.crypto.scannedAt === sat, rc.crypto && { failed: rc.crypto.failed, ats: rc.crypto.ats });
+  // 2026-12-30: fetched Friday 22:30 UTC (Sat 05:30 Thai) — a stock's Friday close is final (22:00 UTC), a coin's is not
+  // until Saturday 00:00 UTC (07:00 Thai) — the coins' part is cleaned by the 24-hour rule on arrival
+  var r2230 = await env({ now: "2026-12-11T22:30:00.000Z", series: coins(CDOWN(), CDOWN()) }).S.fetchSeries(["META"]);
+  t("fetched Fri 22:30 UTC: META's Friday close counts · BTC / ETH end Thursday (their Friday closes at 00:00 UTC)",
+    r2230.series.META[r2230.series.META.length - 1][0] === FRI && r2230.crypto.series["BTC-USD"].slice(-1)[0][0] === "2026-12-10" && r2230.crypto.series["ETH-USD"].slice(-1)[0][0] === "2026-12-10",
+    { meta: r2230.series.META.slice(-1), btc: r2230.crypto.series["BTC-USD"].slice(-1) });
   var rg = await env({ series: coins(undefined, undefined) }).S.fetchSeries(["META"]);
   // final review I2: what is remembered is the attempt (tried), not only what came — a coin that keeps failing is not
   // asked for again on every visit
@@ -445,7 +451,7 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   t("cryptoNeedsScan: no scan · a scan with no coins' part → true", Sc.cryptoNeedsScan(null, sat) === true && Sc.cryptoNeedsScan(OLD, sat) === true);
   t("…both fetched by the server today → false (Saturday 05:00 · and 23:59 UTC)", Sc.cryptoNeedsScan(rc, sat) === false && Sc.cryptoNeedsScan(rc, Date.parse("2026-12-12T23:59:00Z")) === false);
   t("…Sunday 00:00 UTC (Saturday's close is final) → true — a 24-hour market has a close every day", Sc.cryptoNeedsScan(rc, Date.parse("2026-12-13T00:00:00Z")) === true);
-  t("…while the stocks' needsScan stays false all weekend (no new stock close)", Sc.needsScan(rc, ALL, Date.parse("2026-12-13T05:00:00Z")) === false && Sc.needsScan(rc, ALL, Date.parse("2026-12-14T23:00:00Z")) === false);
+  t("…while the stocks' needsScan stays false all weekend (no new stock close) — until Monday's close is final (22:00 UTC)", Sc.needsScan(rc, ALL, Date.parse("2026-12-13T05:00:00Z")) === false && Sc.needsScan(rc, ALL, Date.parse("2026-12-14T21:59:00Z")) === false && Sc.needsScan(rc, ALL, Date.parse("2026-12-14T22:00:00Z")) === true);
   t("…one coin that failed today (its series from earlier · tried today) → false — asked again once the next close is final, not on every visit",
     rh.crypto.tried["BTC-USD"] === sat && Sc.cryptoNeedsScan(rh, sat) === false && Sc.cryptoNeedsScan(rh, Date.parse("2026-12-13T00:00:00Z")) === true, rh.crypto.tried);
   var rcb = await env({ cached: true, fetchedAt: "2026-12-11T09:00:00.000Z" }).S.fetchSeries(["META"]);

@@ -1362,17 +1362,18 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   pick(rc, ".sdt-g-cap", "data-g", "0").value = "10"; pick(rc, ".sdt-g-cap", "data-g", "0").fire("change");
   t("…and editing a grade hours later recomputes from the same closes (META still HOLD at $388.00, now 10%)", /sdt-b-hold">HOLD</.test(rowOf(resultsOf(rc), "META")) && rowOf(resultsOf(rc), "META").indexOf("$388.00") >= 0 && />10%</.test(rowOf(resultsOf(rc), "META")), rowOf(resultsOf(rc), "META"));
   async function eodOf(o) { var X = page(o), r = new Root(); await X.P.load(r); return { cfg: asofOf(r), meta: rowOf(resultsOf(r), "META") }; }
-  var F1 = await eodOf({ now: "2026-12-16T00:05:00.000Z", fetchedAt: "2026-12-15T23:55:00.000Z", series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
-  t("a copy the server fetched at 23:55 UTC, delivered at 00:05 (CDN): judged at the server's time → 15 Dec is not final", /<b>14 ธ\.ค\. 2569<\/b>/.test(F1.cfg) && /sdt-b-hold">HOLD</.test(F1.meta), F1.meta);
-  var F2 = await eodOf({ now: "2026-12-16T00:05:00.000Z", fetchedAt: "2026-12-16T00:01:00.000Z", series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
-  t("fetched by the server after midnight UTC → the 15 Dec bar is the close (EOD 15 ธ.ค. · META at $50.00 → SELL)", /<b>15 ธ\.ค\. 2569<\/b>/.test(F2.cfg) && /sdt-b-sell">SELL</.test(F2.meta) && F2.meta.indexOf("$50.00") >= 0, F2.meta);
-  var F3 = await eodOf({ now: "2026-12-16T00:05:00.000Z", fetchedAt: null, series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
-  t("no server stamp → the moment the answer arrived is used (00:05 UTC 16 Dec → 15 Dec counts)", /<b>15 ธ\.ค\. 2569<\/b>/.test(F3.cfg), F3.cfg.slice(0, 120));
+  // 2026-12-30: a US close is final at 22:00 UTC of its own day (05:00 Thai) — the edge these checks sit on
+  var F1 = await eodOf({ now: "2026-12-15T22:05:00.000Z", fetchedAt: "2026-12-15T21:55:00.000Z", series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
+  t("a copy the server fetched at 21:55 UTC, delivered at 22:05 (CDN): judged at the server's time → 15 Dec is not final", /<b>14 ธ\.ค\. 2569<\/b>/.test(F1.cfg) && /sdt-b-hold">HOLD</.test(F1.meta), F1.meta);
+  var F2 = await eodOf({ now: "2026-12-15T22:05:00.000Z", fetchedAt: "2026-12-15T22:01:00.000Z", series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
+  t("fetched by the server after 22:00 UTC (05:00 Thai) → the 15 Dec bar is the close (EOD 15 ธ.ค. · META at $50.00 → SELL)", /<b>15 ธ\.ค\. 2569<\/b>/.test(F2.cfg) && /sdt-b-sell">SELL</.test(F2.meta) && F2.meta.indexOf("$50.00") >= 0, F2.meta);
+  var F3 = await eodOf({ now: "2026-12-15T22:05:00.000Z", fetchedAt: null, series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
+  t("no server stamp → the moment the answer arrived is used (22:05 UTC 15 Dec → 15 Dec counts)", /<b>15 ธ\.ค\. 2569<\/b>/.test(F3.cfg), F3.cfg.slice(0, 120));
   var F4 = await eodOf({ now: "2026-12-17T09:00:00.000Z", fetchedAt: "2026-12-15T20:00:00.000Z", series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
   t("this computer's clock a day fast (or the server's backup saved mid-session): the server's stamp wins → 15 Dec is not final", /<b>14 ธ\.ค\. 2569<\/b>/.test(F4.cfg) && /sdt-b-hold">HOLD</.test(F4.meta), F4.meta);
-  var F5 = await eodOf({ now: "2026-12-16T00:05:00.000Z", fetchedAt: function (tk) { return tk === "META" ? "2026-12-15T23:55:00.000Z" : "2026-12-16T00:01:00.000Z"; },
+  var F5 = await eodOf({ now: "2026-12-15T22:05:00.000Z", fetchedAt: function (tk) { return tk === "META" ? "2026-12-15T21:55:00.000Z" : "2026-12-15T22:01:00.000Z"; },
     series: function (tk) { return tk === "META" || tk === "PLTR" ? WITH_TODAY() : DOWN(); }, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
-  t("each answer is judged at its OWN fetch time: PLTR (fetched 00:01) gives EOD 15 ธ.ค. · META's older copy (23:55) keeps its 14 Dec close — HOLD at $388.00, marked with its date",
+  t("each answer is judged at its OWN fetch time: PLTR (fetched 22:01) gives EOD 15 ธ.ค. · META's older copy (21:55) keeps its 14 Dec close — HOLD at $388.00, marked with its date",
     /<b>15 ธ\.ค\. 2569<\/b>/.test(F5.cfg) && /sdt-b-hold">HOLD</.test(F5.meta) && F5.meta.indexOf("$388.00") >= 0 && /ราคาล่าสุด 14 ธ\.ค\./.test(F5.meta), F5.meta);
   var S = page({ now: "2026-12-15T00:05:00.000Z", fetchedAt: "2026-12-16T00:01:00.000Z", series: todaySeries, storedV2: { source: "manual", capitalThb: 10000, holdings: ["META"] } });
   var rs = new Root();
@@ -1832,8 +1833,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("…the tiles it links to carry that id and a chip of their own (ใหม่ · วันที่ 1/3) · PLTR, nothing new, has neither",
     /<div class="sdt-sig sdt-sig-sell sdt-sig-isnew" id="sdtSig-META"/.test(alr) && /id="sdtSig-SHOP"/.test(alr) && /<span class="sdt-sig-new">ใหม่ · วันที่ 1\/3<\/span>/.test(sigOf(alr, "META")) && /sdt-sig-new/.test(sigOf(alr, "SHOP")) && alr.indexOf('id="sdtSig-PLTR"') < 0, sigOf(alr, "META").slice(0, 300));
   var kept6 = JSON.parse(AL.store.sdtAlerts_v1 || "null");
-  t("…and they are kept for the menu (sdtAlerts_v1): ticker · kind · grade · since · last close · bars · when it ends (Fri 18 Dec 00:00 UTC — Thursday's close is the 4th) · the model (8) · nothing of the user's money",
-    !!kept6 && kept6.v === 1 && same(kept6.items.map(function (a) { return a.ticker + ":" + a.kind; }), ["META:SELL", "SHOP:BUY"]) && kept6.items[0].expiresAt === Date.parse("2026-12-18T00:00:00Z") && kept6.items[0].since === "2026-12-14" && kept6.items[0].bars === 1 &&
+  t("…and they are kept for the menu (sdtAlerts_v1): ticker · kind · grade · since · last close · bars · when it ends (Thu 17 Dec 22:00 UTC = 05:00 Thai Fri — Thursday's close is the 4th) · the model (8) · nothing of the user's money",
+    !!kept6 && kept6.v === 1 && same(kept6.items.map(function (a) { return a.ticker + ":" + a.kind; }), ["META:SELL", "SHOP:BUY"]) && kept6.items[0].expiresAt === Date.parse("2026-12-17T22:00:00Z") && kept6.items[0].since === "2026-12-14" && kept6.items[0].bars === 1 &&
     same(Object.keys(kept6.items[0]).sort(), ["bars", "expiresAt", "grade", "kind", "last", "model", "since", "ticker", "unconfirmed"]) && kept6.items[0].model === "8" && AL.store.sdtAlerts_v1.indexOf("10000") < 0, kept6);
   t("…the menu is told once (sdt-alerts-changed, count 2) — a redraw that changes nothing tells it nothing", (function () {
     var n = AL.events.filter(function (e) { return e.type === "sdt-alerts-changed"; }).length;
@@ -1842,10 +1843,10 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   })(), AL.events);
   AL.clock.now = "2026-12-16T03:00:00.000Z"; AL.fire("portfolio-privacy-changed");
   t("a day later (Tuesday's close is final): the same alerts, on day 2 of 3 — nothing fetched", /วันที่ 2 จาก 3/.test(alItem(alertOf(ral), "META")) && /ใหม่ · วันที่ 2\/3/.test(sigOf(resultsOf(ral), "META")) && AL.calls.length === 20, alItem(alertOf(ral), "META"));
-  AL.clock.now = "2026-12-17T23:59:00.000Z"; AL.fire("portfolio-privacy-changed");
-  t("Thursday night, Wednesday's close final: day 3 of 3 — still up", /วันที่ 3 จาก 3/.test(alItem(alertOf(ral), "META")) && count(alertOf(ral), /class="sdt-alert-item /g) === 2);
-  AL.clock.now = "2026-12-18T00:00:00.000Z"; AL.fire("portfolio-privacy-changed");
-  t("once Thursday's close is final (00:00 UTC Fri) the red banner is gone (no alert item), the chips too, and the menu is told (0 kept) · the signals themselves stay in the block and the table",
+  AL.clock.now = "2026-12-17T21:59:00.000Z"; AL.fire("portfolio-privacy-changed");
+  t("Thursday 21:59 UTC (04:59 Thai Fri), Wednesday's close final: day 3 of 3 — still up", /วันที่ 3 จาก 3/.test(alItem(alertOf(ral), "META")) && count(alertOf(ral), /class="sdt-alert-item /g) === 2);
+  AL.clock.now = "2026-12-17T22:00:00.000Z"; AL.fire("portfolio-privacy-changed");
+  t("once Thursday's close is final (22:00 UTC Thu = 05:00 Thai Fri) the red banner is gone (no alert item), the chips too, and the menu is told (0 kept) · the signals themselves stay in the block and the table",
     alertOf(ral).indexOf("sdt-alert-item") < 0 && resultsOf(ral).indexOf("sdt-sig-new") < 0 && same(JSON.parse(AL.store.sdtAlerts_v1).items, []) && AL.events[AL.events.length - 1].detail.count === 0 && /sdt-b-sell">SELL</.test(rowOf(resultsOf(ral), "META")) && sigOf(resultsOf(ral), "META") !== "", alertOf(ral));
   // the user (2026-12-17): "เพิ่ม card ที่เน้นเรื่อง จับเจอสัญญาณ ซื้อหรือขาย … ฉันหาไม่เจอนะ หรือ มันมี แต่ยังไม่เกิด" — the card
   // stays in its place once a scan has judged the stocks: with no new signal it says so (calm, not red) and names the
@@ -2764,7 +2765,11 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
     tags[0] !== "20261224-r14-sdt-7" && htmls0().every(function (f) { return read(f).indexOf("r14-sdt-7") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r14-sdt-7") >= 0; })]);
   // 2026-12-29 (r16): the engine (Close ≤ SMA 225 = SELL before the broken half lot) and the page (SELL · ครึ่งไม้) changed
   t("…and on from 20261229-r15-sdt-8 together (2026-12-29 · r16) — no html still loads an r15 copy",
-    tags[0] === "20261229-r16-sdt-8" && htmls0().every(function (f) { return read(f).indexOf("r15-sdt-8") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r15-sdt-8") >= 0; })]);
+    tags[0] !== "20261229-r15-sdt-8" && htmls0().every(function (f) { return read(f).indexOf("r15-sdt-8") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r15-sdt-8") >= 0; })]);
+  // 2026-12-30 (r17): a US stock's close counts from 22:00 UTC (05:00 Thai) — the engine, the crypto module (24-hour
+  // rule kept), the store (latestFinal · coins cleaned by the 24-hour rule) and the page (the rule's text) changed
+  t("…and on from 20261229-r16-sdt-8 together (2026-12-30 · r17) — no html still loads an r16 copy",
+    tags[0] === "20261230-r17-sdt-8" && htmls0().every(function (f) { return read(f).indexOf("r16-sdt-8") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r16-sdt-8") >= 0; })]);
   var engPages = htmls0().filter(function (f) { return read(f).indexOf("/system-trading-engine.js?v=") >= 0; });
   t("2026-12-29: every page that loads the engine (" + engPages.join(" · ") + ") loads model8-rules.js after the indicators and right before the engine, with the engine's tag — the engine will not scan without it",
     engPages.length === 4 && engPages.every(function (f) { var h = read(f), a = h.indexOf('/model8-rules.js?v=' + tags[0] + '"'), b = h.indexOf('/system-trading-engine.js?v=' + tags[0] + '"'), i = h.indexOf("/technical-indicators.js?v="); return i > 0 && a > i && b > a && h.slice(a, b).split("<script").length === 2; }),
@@ -2783,8 +2788,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("vercel.json: /system-daily-trading → /system-daily-trading.html, before the SPA catch-all (which stays last)",
     (vj.rewrites || []).some(function (r) { return r.source === "/system-daily-trading" && r.destination === "/system-daily-trading.html"; }) && rw.indexOf("/system-daily-trading") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-4));
   var htmls = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); });
-  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45|20261218-nav-46|20261219-nav-47|20261223-nav-48|20261224-nav-49|20261224-nav-50|20261224-nav-51|20261224-nav-52|20261225-nav-53|20261229-nav-54)"/.test(read(f)); });
-  t("every page loads the new menu (no nav-39 … nav-54 left · 2026-12-29 nav-55: SDT_SCRIPTS at r16 — SELL before the broken half lot)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261229-nav-55") >= 0; }), old);
+  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45|20261218-nav-46|20261219-nav-47|20261223-nav-48|20261224-nav-49|20261224-nav-50|20261224-nav-51|20261224-nav-52|20261225-nav-53|20261229-nav-54|20261229-nav-55)"/.test(read(f)); });
+  t("every page loads the new menu (no nav-39 … nav-55 left · 2026-12-30 nav-56: SDT_SCRIPTS at r17 — a US close from 05:00 Thai)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20261230-nav-56") >= 0; }), old);
   var css = read("system-daily-trading.css");
   // is there a rule that names exactly this selector (alone or in a list) and whose declarations match?
   function ruleWith(sheet, sel, re) {

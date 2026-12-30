@@ -12,7 +12,7 @@
   //      and the last good AI Portfolio Manager read (sdt_pm_v1) — the engine runs on them
   //   2. meanwhile reads the copy (GET ?doc=sdt) and AI Portfolio Manager (its two GETs, read only)
   //   3. scans again (/api/ohlc per ticker) only when SystemTradingStore.needsScan says so: no scan kept, one fetched
-  //      before the newest final close could exist (00:00 UTC after each weekday = 07:00 Thai), or the copy watches a
+  //      before the newest final close could exist (22:00 UTC of each weekday = 05:00 Thai · 2026-12-30), or the copy watches a
   //      ticker the scan lacks · "สแกนใหม่" forces it · the scan is kept (sdt_scan_v1, the slot the full page reads back)
   //      only when it covers every ticker this browser's own settings watch (2026-12-18)
   //   4. draws the signals and writes the alerts (sdtAlerts_v1), so /home and the menu badge on this phone agree — not

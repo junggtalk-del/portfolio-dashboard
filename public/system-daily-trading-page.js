@@ -47,7 +47,8 @@
   //   Scan Signals" here, or by Load Latest Data on any page (this page's own scan while it is open). Nothing kept → the
   //   page says so and waits for the button.
   //   /api/ohlc?symbol=<T>&days=800 per ticker + QQQ (Model 8 · Yahoo through our server). A bar counts as a close
-  //   from 00:00 UTC of the next day, judged once on arrival against the server's fetchedAt — the kept series never
+  //   from 22:00 UTC of its own day (05:00 Thai · 2026-12-30 — a coin's from 00:00 UTC of the next), judged once on
+  //   arrival against the server's fetchedAt — the kept series never
   //   changes until the next scan.
   // AI Portfolio Manager: GET /api/portfolio-holdings + GET /api/portfolio, turned into percentages — and the baht figures
   //   that page prints for the sleeve — by system-trading-pm.js (the PM page's own filter and base). Read only — this page
@@ -915,7 +916,7 @@
     "<li><b>จำนวนเงิน:</b> ทุกจำนวนเป็นเงินบาท — เมื่อดึงหุ้นที่ถือจากหน้านั้น จำนวนเงิน = มูลค่าพอร์ตหุ้นต่างประเทศในหน้า " + PM_NAME + " (ฐานเดียวกับที่ใช้คิดน้ำหนัก การ์ดหุ้นที่ถือแสดงยอดไว้) × น้ำหนัก · เมื่อกรอกเอง = เงินทุนทั้งพอร์ตที่กรอกเป็นบาท × น้ำหนัก · ราคาปิดเป็นดอลลาร์ จำนวนหุ้นจึงคิดด้วยอัตรา USD/THB ของธนาคารกลางยุโรป (ECB) ดึงวันละครั้ง — ถ้าดึงอัตราของวันนี้ไม่ได้ หน้าจะใช้อัตราล่าสุดที่เคยดึงได้และบอกวันที่ของอัตรานั้นไว้ · ถ้ายังไม่เคยดึงได้เลย จะแสดงจำนวนเงินโดยยังไม่มีจำนวนหุ้น</li>" +
     "<li><b>เกรดและ" + TARGET + ":</b> ค่าเริ่มต้น Grade A 15% · Grade B 8% · Grade C 5% ต่อตัว — ย้ายหุ้นข้ามเกรด เปลี่ยน" + TARGET + "หรือ" + BAND + " เพิ่มเกรด หรือเรียงลำดับใหม่ได้ที่ “" + EDITOR_NAME + "” · เงินที่เหลือทั้งหมดอยู่ใน Cash / SGOV</li>" +
     "<li><b>ยังไม่ซื้อ:</b> “" + LABEL.WAIT + "” = ผ่านครบ 3 ข้อแต่เงินจัดสรรครบแล้ว · “" + LABEL.WATCH + "” = ยังไม่ผ่านอย่างน้อย 1 ข้อ ส่วนสรุปด้านบนบอกว่าเป็นข้อไหน</li>" +
-    "<li><b>ข้อมูล:</b> ราคาปิดรายวันที่ปิดตลาดแล้วเท่านั้น — ราคาปิดของคืนล่าสุดเริ่มนับตั้งแต่ 07:00 น. ตามเวลาไทย (00:00 UTC ของวันถัดไป) แท่งที่ดึงมาก่อนเวลานั้นไม่นับ · หุ้นที่ประวัติไม่ถึง 225 วันทำการยังไม่มี SMA 225 ข้อนั้นจึงขึ้นเป็น — และยังขึ้น BUY ไม่ได้ · ถ้าถืออยู่ ระบบยังไม่ตัดสิน จะขึ้น “HOLD · " + UNJUDGED + "” คงน้ำหนักเดิม ไม่ขึ้น SELL ไม่ขึ้น REDUCE 50% และไม่" + TOPUP + "</li>" +
+    "<li><b>ข้อมูล:</b> ราคาปิดรายวันที่ปิดตลาดแล้วเท่านั้น — ราคาปิดของหุ้นสหรัฐคืนล่าสุดเริ่มนับตั้งแต่ 05:00 น. ตามเวลาไทย (22:00 UTC) แท่งที่ดึงมาก่อนเวลานั้นไม่นับ · หุ้นที่ประวัติไม่ถึง 225 วันทำการยังไม่มี SMA 225 ข้อนั้นจึงขึ้นเป็น — และยังขึ้น BUY ไม่ได้ · ถ้าถืออยู่ ระบบยังไม่ตัดสิน จะขึ้น “HOLD · " + UNJUDGED + "” คงน้ำหนักเดิม ไม่ขึ้น SELL ไม่ขึ้น REDUCE 50% และไม่" + TOPUP + "</li>" +
     "<li><b>โหลดราคาไม่ครบ:</b> หุ้นที่โหลดราคาไม่ได้จะไม่ขึ้น BUY ไม่ขึ้น SELL และไม่ขึ้น REDUCE 50% — ถ้าถืออยู่จะขึ้น “HOLD · ไม่มีข้อมูล” และนับน้ำหนักเท่าเดิม · ถ้าตัวนั้นอยู่ลำดับก่อน BUY หรือการ" + TOPUP + "ของตัวไหน และอาจได้เงินส่วนนั้นไปแทน รายการนั้นจะขึ้นว่า “" + UNCONFIRMED + "” จนกว่าจะสแกนได้ครบ</li></ul></details>";
 
   // ---------------------------------------------------------------- drawing + interaction (browser)

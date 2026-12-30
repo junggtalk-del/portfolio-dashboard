@@ -15,9 +15,9 @@ function t(name, cond, extra) {
   else { fail++; console.log("  FAIL  " + name + (extra != null ? " — " + (typeof extra === "string" ? extra : JSON.stringify(extra)).slice(0, 600) : "")); }
 }
 var providerPath = require.resolve(path.join(ROOT, "lib", "backtest", "marketDataProvider.js"));
-var answer = null;
+var answer = null, asked = [];
 require.cache[providerPath] = { id: providerPath, filename: providerPath, loaded: true, exports: {
-  getHistoricalBars: function () { return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer); },
+  getHistoricalBars: function (symbol, start, end) { asked.push({ symbol: symbol, start: start, end: end }); return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer); },
   fetchYahooBars: function () { return Promise.reject(new Error("not in this test")); }
 } };
 var H = require(path.join(ROOT, "api", "ohlc.js"));
@@ -27,9 +27,10 @@ function fakeRes() {
   r.end = function (b) { r.body = b; };
   return r;
 }
-function call() {
+function call(symbol) {
   var res = fakeRes();
-  return Promise.resolve(H({ url: "/api/ohlc?symbol=BTC-USD&days=420", method: "GET", query: { symbol: "BTC-USD", days: "420" } }, res)).then(function () {
+  symbol = symbol || "BTC-USD";
+  return Promise.resolve(H({ url: "/api/ohlc?symbol=" + symbol + "&days=420", method: "GET", query: { symbol: symbol, days: "420" } }, res)).then(function () {
     return { res: res, body: JSON.parse(res.body) };
   });
 }
@@ -61,6 +62,17 @@ var NORMAL = "s-maxage=300, stale-while-revalidate=600";
   var d = await call();
   t("a malformed note (missing not a list) → not treated as missing (usual cache) and no crash", d.res.statusCode === 200 && d.res.headers["cache-control"] === NORMAL, { status: d.res.statusCode, h: d.res.headers });
   t("the bars and fetchedAt pass through unchanged", JSON.stringify(c.body.bars) === JSON.stringify(BARS) && c.body.fetchedAt === "2026-12-23T01:47:44.452Z");
+
+  // 2026-12-30 (the user): a US stock's close from 05:00 Thai (22:00 UTC) — the provider is asked through tomorrow from
+  // then · BTC / ETH stay through today (lib/ohlc-end-date.js)
+  console.log("== the last day asked for ==");
+  var realNow = Date.now;
+  async function endAt(iso, symbol) { asked = []; Date.now = function () { return Date.parse(iso); }; try { await call(symbol); } finally { Date.now = realNow; } return asked[0] && asked[0].end; }
+  answer = base();
+  t("META at 21:59 UTC Tue 15 Dec → end 2026-12-15 · at 22:00 UTC → 2026-12-16 (15 Dec's bar comes in the answer)",
+    await endAt("2026-12-15T21:59:00Z", "META") === "2026-12-15" && await endAt("2026-12-15T22:00:00Z", "META") === "2026-12-16", asked);
+  t("BTC-USD at 22:00 UTC and 23:59 UTC → end 2026-12-15 (as before) · ETH-USD the same",
+    await endAt("2026-12-15T22:00:00Z", "BTC-USD") === "2026-12-15" && await endAt("2026-12-15T23:59:00Z", "BTC-USD") === "2026-12-15" && await endAt("2026-12-15T23:00:00Z", "ETH-USD") === "2026-12-15", asked);
 
   console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
   process.exit(fail ? 1 : 0);

@@ -67,10 +67,13 @@ console.log("== EOD closes only ==");
 var mixed = [{ date: "2026-12-11", close: 3 }, ["2026-12-09", 1], { date: "2026-12-10", close: null }, { date: "2026-12-10", close: "x" }, { date: "2026-12-11", close: 4 }, { date: "2026-12-12", close: -5 }, { date: "2026-12-14", close: 6 }, { date: "2026-12-15", close: 7 }];
 t("cleanSeries: sorted · objects or pairs · bad closes skipped (latest valid close) · same date = the last one wins · today's unfinished bar dropped",
   JSON.stringify(ST.cleanSeries(mixed, NOW)) === JSON.stringify([["2026-12-09", 1], ["2026-12-11", 4], ["2026-12-14", 6]]), ST.cleanSeries(mixed, NOW));
-// our /api/ohlc asks Yahoo for day D only once the UTC date has passed D — before that a bar for D can only be a
-// leftover intraday copy from the server's cache, so it must not count as a close
-t("a bar is final from 00:00 UTC of the next day — not at 21:30 or 23:59 UTC of its own day",
-  ST.cleanSeries(mixed, Date.parse("2026-12-15T21:30:00Z")).length === 3 && ST.cleanSeries(mixed, Date.parse("2026-12-15T23:59:59Z")).length === 3 && ST.cleanSeries(mixed, Date.parse("2026-12-16T00:00:00Z")).length === 4);
+// a US stock's close counts from 05:00 Thai time = 22:00 UTC of the bar's own date (the user, 2026-12-30) — New York's
+// session ends 21:00 UTC (20:00 in summer), and /api/ohlc asks Yahoo through tomorrow once it is past 22:00 UTC
+t("a US stock bar is final from 22:00 UTC of its own day (05:00 Thai) — not at 21:30 or 21:59:59 UTC",
+  ST.cleanSeries(mixed, Date.parse("2026-12-15T21:30:00Z")).length === 3 && ST.cleanSeries(mixed, Date.parse("2026-12-15T21:59:59Z")).length === 3 && ST.cleanSeries(mixed, Date.parse("2026-12-15T22:00:00Z")).length === 4 && ST.cleanSeries(mixed, Date.parse("2026-12-16T00:00:00Z")).length === 4);
+// a 24-hour market (BTC / ETH) stays as it was: day D closes at 00:00 UTC of D + 1 = 07:00 Thai
+t("…with { allDay: true } (crypto) a bar is final only from 00:00 UTC of the next day — not at 22:00 or 23:59:59 UTC",
+  ST.cleanSeries(mixed, Date.parse("2026-12-15T22:00:00Z"), { allDay: true }).length === 3 && ST.cleanSeries(mixed, Date.parse("2026-12-15T23:59:59Z"), { allDay: true }).length === 3 && ST.cleanSeries(mixed, Date.parse("2026-12-16T00:00:00Z"), { allDay: true }).length === 4);
 t("cleanSeries(null) = []", Array.isArray(ST.cleanSeries(null, NOW)) && ST.cleanSeries(null, NOW).length === 0);
 
 console.log("== indicators (EMA / SMA = the site's own functions) ==");
@@ -660,7 +663,8 @@ function wbars(closes, last) {
 }
 var FRI = "2026-12-11";   // a Friday
 function z(iso) { return Date.parse(iso + "T00:00:00Z"); }
-var RA = ST.scan({ series: world(function (tk) {
+function F(iso) { return Date.parse(iso + "T22:00:00Z"); }   // a US close is final at 22:00 UTC of its own day (05:00 Thai)
+var RA =ST.scan({ series: world(function (tk) {
   return tk === "META" ? wbars(chain(100, [[286, 1], [2, -110]]), FRI) : tk === "SHOP" ? wbars(chain(500, [[286, -1], [1, 150]]), FRI) : tk === "LLY" ? wbars(chain(100, [[288, 1]]), FRI) : wbars(chain(500, [[288, -1]]), FRI);
 }), holdings: ["META", "LLY"], weights: { META: 10, LLY: 8 }, capital: 10000, now: NOW });
 var AL = ST.alertsOf(RA);
@@ -668,27 +672,27 @@ function al(list, tk) { return list.filter(function (a) { return a.ticker === tk
 t("ALERT_DAYS is 3 · the version says sdt-8", ST.ALERT_DAYS === 3 && ST.VERSION === "sdt-8");
 t("a SELL whose run is 2 bars (Thu + Fri) is an alert: kind SELL · since Thu 10 Dec · last Fri 11 Dec · day 2 of 3",
   !!al(AL, "META") && al(AL, "META").kind === "SELL" && al(AL, "META").since === "2026-12-10" && al(AL, "META").last === FRI && al(AL, "META").bars === 2 && al(AL, "META").grade === "A", AL);
-t("…its third trading day is Monday 14 Dec → it lasts until Tuesday's close is final (Wed 16 Dec 00:00 UTC)", al(AL, "META").expiresAt === z("2026-12-16"), al(AL, "META") && new Date(al(AL, "META").expiresAt).toISOString());
-t("a BUY on Friday's close (1 bar) lasts through Monday and Tuesday — until Wednesday's close is final (Thu 17 Dec 00:00 UTC)", !!al(AL, "SHOP") && al(AL, "SHOP").kind === "BUY" && al(AL, "SHOP").bars === 1 && al(AL, "SHOP").expiresAt === z("2026-12-17"), al(AL, "SHOP"));
+t("…its third trading day is Monday 14 Dec → it lasts until Tuesday's close is final (Tue 15 Dec 22:00 UTC)", al(AL, "META").expiresAt === F("2026-12-15"), al(AL, "META") && new Date(al(AL, "META").expiresAt).toISOString());
+t("a BUY on Friday's close (1 bar) lasts through Monday and Tuesday — until Wednesday's close is final (Wed 16 Dec 22:00 UTC)", !!al(AL, "SHOP") && al(AL, "SHOP").kind === "BUY" && al(AL, "SHOP").bars === 1 && al(AL, "SHOP").expiresAt === F("2026-12-16"), al(AL, "SHOP"));
 t("a HOLD inside its band (nothing to do) is no alert · a long-running BUY condition that is a HOLD is none either", !al(AL, "LLY") && AL.every(function (a) { return a.ticker !== "HOOD"; }), AL);
 t("only the four kinds that ask for a trade: SELL · REDUCE · BUY · TOPUP", AL.every(function (a) { return ["SELL", "REDUCE", "BUY", "TOPUP"].indexOf(a.kind) >= 0; }) && AL.length === 2, AL);
 // hand-made rows: alertsOf reads only action · notes · date · runBars · since · ticker · grade
 function rw(o) { var r = { ticker: "X", grade: "B", action: "HOLD", notes: [], date: FRI, runBars: 1, since: FRI }; Object.keys(o).forEach(function (k) { r[k] = o[k]; }); return r; }
 function alertsFor(rows) { return ST.alertsOf({ rows: rows }); }
 t("a run longer than 3 bars is past its 3 days: no alert (SELL with runBars 4)", alertsFor([rw({ action: "SELL", runBars: 4 })]).length === 0);
-t("…exactly 3 bars: still its third day — lasts until the next weekday's close is final", (function () { var a = alertsFor([rw({ action: "SELL", runBars: 3 })])[0]; return a && a.expiresAt === z("2026-12-15"); })());
+t("…exactly 3 bars: still its third day — lasts until the next weekday's close is final", (function () { var a = alertsFor([rw({ action: "SELL", runBars: 3 })])[0]; return a && a.expiresAt === F("2026-12-14"); })());
 t("a REDUCE already done (note reduced: nothing more to sell) is no alert · one still to do is", alertsFor([rw({ action: "REDUCE", notes: ["reduced"] })]).length === 0 && alertsFor([rw({ action: "REDUCE" })])[0].kind === "REDUCE");
 t("a HOLD topped back up (note topup) is a TOPUP alert · a HOLD waiting for cash (topup-no-cash) is none · WAIT is none · WATCH is none",
   alertsFor([rw({ notes: ["topup"] })])[0].kind === "TOPUP" && alertsFor([rw({ notes: ["topup-no-cash"] })]).length === 0 && alertsFor([rw({ action: "WAIT" })]).length === 0 && alertsFor([rw({ action: "WATCH" })]).length === 0);
 t("an unconfirmed BUY is still an alert, flagged unconfirmed · others are not flagged", alertsFor([rw({ action: "BUY", notes: ["unconfirmed"] })])[0].unconfirmed === true && alertsFor([rw({ action: "BUY" })])[0].unconfirmed === false);
 t("no run (null) / no date / nothing at all → no alert, never a throw", alertsFor([rw({ action: "SELL", runBars: null }), rw({ action: "SELL", date: null })]).length === 0 && ST.alertsOf(null).length === 0 && ST.alertsOf({}).length === 0);
-t("a Wednesday signal (1 bar) → its third day is Friday → lasts until Monday's close is final (Tue 00:00 UTC)", alertsFor([rw({ action: "BUY", date: "2026-12-09" })])[0].expiresAt === z("2026-12-15"));
+t("a Wednesday signal (1 bar) → its third day is Friday → lasts until Monday's close is final (Mon 22:00 UTC)", alertsFor([rw({ action: "BUY", date: "2026-12-09" })])[0].expiresAt === F("2026-12-14"));
 
 console.log("== alertDayOf: which of its 3 days an alert is on, as the clock moves ==");
 var FA = alertsFor([rw({ action: "BUY", date: FRI, runBars: 1 })])[0];
-t("Friday's BUY read on Saturday, or on Monday before Monday's close is final → day 1", ST.alertDayOf(FA, Date.parse("2026-12-12T05:00:00Z")) === 1 && ST.alertDayOf(FA, Date.parse("2026-12-14T23:59:00Z")) === 1);
-t("…once Monday's close is final (Tue 00:00 UTC) → day 2 · once Tuesday's is → day 3", ST.alertDayOf(FA, z("2026-12-15")) === 2 && ST.alertDayOf(FA, z("2026-12-16") + 1) === 3);
-t("…when Wednesday's close is final it is over → null", ST.alertDayOf(FA, z("2026-12-17")) === null && ST.alertDayOf(FA, z("2026-12-17") - 1) === 3);
+t("Friday's BUY read on Saturday, or on Monday before Monday's close is final → day 1", ST.alertDayOf(FA, Date.parse("2026-12-12T05:00:00Z")) === 1 && ST.alertDayOf(FA, Date.parse("2026-12-14T21:59:00Z")) === 1);
+t("…once Monday's close is final (Mon 22:00 UTC = Tue 05:00 Thai) → day 2 · once Tuesday's is → day 3", ST.alertDayOf(FA, F("2026-12-14")) === 2 && ST.alertDayOf(FA, F("2026-12-15") + 1) === 3);
+t("…when Wednesday's close is final (Wed 22:00 UTC) it is over → null", ST.alertDayOf(FA, F("2026-12-16")) === null && ST.alertDayOf(FA, F("2026-12-16") - 1) === 3);
 t("an alert that started on its second bar is day 2 at once", ST.alertDayOf(alertsFor([rw({ action: "SELL", runBars: 2 })])[0], Date.parse("2026-12-12T05:00:00Z")) === 2);
 t("not an alert → null, never a throw", ST.alertDayOf(null, Date.now()) === null && ST.alertDayOf({}, Date.now()) === null);
 

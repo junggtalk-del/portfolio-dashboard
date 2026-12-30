@@ -13,8 +13,8 @@
   // labels and colours) · day N of 3 = SystemTrading.alertDayOf · no baht, no share counts.
   // The first card of #mcRoot and, since 2026-12-18 (Model 7C only), the one alert on /home: mission-control-page.js
   // rewrites #mcRoot on every draw — a MutationObserver puts this card back first, above anything mounted there.
-  // Redraws on "sdt-alerts-changed" / "storage" (another tab) and by itself at the next 00:00 UTC or when the next alert
-  // ends, whichever is first. window.HomeSdtCard. ES5.
+  // Redraws on "sdt-alerts-changed" / "storage" (another tab) and by itself at the next 22:00 UTC (a US close · 05:00 Thai),
+  // the next 00:00 UTC (a coin's · 07:00 Thai) or when the next alert ends, whichever is first. window.HomeSdtCard. ES5.
   // 2026-12-25 — the user: "หน้า home ส่วน card วันนี้ต้องทำอะไร ให้ดูข้อมูลจาก System Daily Trading เป็นหลักเลย" (chose
   // "7C อย่างเดียว รวมเป็นการ์ดเดียว"): this card IS card 1 "วันนี้ต้องทำอะไร" — mission-control-page.js no longer draws
   // its regime plan + scoring.js list, so the eyebrow lives here.
@@ -101,9 +101,11 @@
     return el;
   }
   var timer = null;
-  // the next moment the card can change by itself: an alert ends, or 00:00 UTC (a day's close becomes final)
+  // the next moment the card can change by itself: an alert ends, 22:00 UTC (a US stock's close becomes final · 05:00
+  // Thai, 2026-12-30) or 00:00 UTC (a coin's · 07:00 Thai)
   function nextWake(info, now) {
-    var t = Math.floor(now / DAY_MS) * DAY_MS + DAY_MS;
+    var day = Math.floor(now / DAY_MS) * DAY_MS, t = day + 22 * 3600e3;
+    if (t <= now) t = day + DAY_MS;
     (info.items || []).forEach(function (a) { if (a.expiresAt > now && a.expiresAt < t) t = a.expiresAt; });
     return Math.max(t - now + 1000, 1000);
   }

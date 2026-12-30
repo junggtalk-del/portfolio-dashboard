@@ -56,10 +56,12 @@
   //     (close × fx). fx left out = same currency (1) · given but not a number above 0 = unknown: no share counts.
   //
   // Calls the spec left open (all listed in the design doc):
-  //   · EOD = a daily bar counts once it is final: from 00:00 UTC of the day AFTER its date. Not earlier — /api/ohlc only
-  //     asks its source for day D once the UTC date has passed D, and before that its server cache can still hold a bar of
-  //     D that was saved while the session was open. `now` must be the moment the bars were FETCHED, not the moment the
-  //     table is drawn (the page cleans each series once, on arrival).
+  //   · EOD = a daily bar counts once it is final: a US stock's from 22:00 UTC of its own date = 05:00 Thai time (the
+  //     user, 2026-12-30 — New York closes 21:00 UTC, 20:00 in summer) · a 24-hour market's (BTC / ETH, { allDay: true })
+  //     from 00:00 UTC of the day AFTER its date = 07:00 Thai, as before. Not earlier — /api/ohlc asks its source for a
+  //     stock's day D only from 22:00 UTC of D (a coin's once the UTC date has passed D), and before that its server cache
+  //     can still hold a bar of D saved while the session was open. `now` must be the moment the bars were FETCHED, not
+  //     the moment the table is drawn (the page cleans each series once, on arrival).
   //   · each ticker is judged on its own latest valid close; one behind the newest date is marked "stale"
   //   · no weight handed in = the grade cap is assumed, so such a HOLD is never topped up (the target is inside the band)
   //   · the band is judged on the stock's own weight to the basis point (9.996% = 10.00%: on the bound, inside) —
@@ -114,7 +116,8 @@
   var ACTIONS = ["SELL", "HALFSELL", "REDUCE", "BUY", "HALF", "HOLD", "WAIT", "WATCH"];
   var ACTION_ORDER = { SELL: 0, HALFSELL: 1, REDUCE: 2, BUY: 3, HALF: 4, HOLD: 5, WAIT: 6, WATCH: 7 };
   var HALF_SHARE_EPS = 1e-9;        // 11.25 of a 15 cap is "at most 75%" · 11.2515 is not
-  var DAY_MS = 86400000;            // a daily bar is final from 00:00 UTC of the day after its date
+  var DAY_MS = 86400000;            // a 24-hour market's daily bar is final from 00:00 UTC of the day after its date
+  var STOCK_FINAL_MS = 22 * 3600000; // a US stock's from 22:00 UTC of its own date (05:00 Thai · the user, 2026-12-30)
   var CASH_GATE_BP = 10;            // entries only while remaining cash > 0.1% (weights are kept in basis points)
 
   function isObj(v) { return !!v && typeof v === "object"; }
@@ -144,15 +147,16 @@
 
   // bars: [{ date, close }] or [[date, close]] in any order → [[date, close]] oldest first
   //   bad closes are skipped (the previous valid close stays the latest) · same date twice = the last one wins ·
-  //   a bar that is not final yet (today's session still open) is dropped
-  function cleanSeries(bars, now) {
-    var nowMs = nowOf(now), byDate = {};
+  //   a bar that is not final yet (today's session still open) is dropped — a stock's from 22:00 UTC of its date, a
+  //   24-hour market's (opts.allDay: BTC / ETH) from 00:00 UTC of the next day
+  function cleanSeries(bars, now, opts) {
+    var nowMs = nowOf(now), byDate = {}, finalMs = isObj(opts) && opts.allDay ? DAY_MS : STOCK_FINAL_MS;
     (Array.isArray(bars) ? bars : []).forEach(function (b) {
       var d = Array.isArray(b) ? b[0] : isObj(b) ? b.date : null;
       var c = num(Array.isArray(b) ? b[1] : isObj(b) ? b.close : null);
       if (typeof d !== "string" || d.length < 10 || c == null || c <= 0) return;
       d = d.slice(0, 10);
-      var finalAt = Date.parse(d + "T00:00:00Z") + DAY_MS;
+      var finalAt = Date.parse(d + "T00:00:00Z") + finalMs;
       if (!isFinite(finalAt) || finalAt > nowMs) return;
       byDate[d] = c;
     });
@@ -438,7 +442,7 @@
   //   SELL · REDUCE still to do (not "reduced") · BUY · a HOLD topped back up (TOPUP)
   //   → { ticker, kind, grade, since, last, bars, expiresAt, unconfirmed }
   // last = the row's latest close · bars = which of its days that close is · expiresAt (ms) = when the close AFTER its
-  // third day becomes final (00:00 UTC of the day after it) — a Friday signal stays through Tuesday's close.
+  // third day becomes final (22:00 UTC of its own date = 05:00 Thai) — a Friday signal stays through Tuesday's close.
   // Days are weekdays: a market holiday is not known here (see the trading-day helpers above).
   // WAIT (no cash) and a top-up waiting for cash ask for nothing today: no alert. Pure — the page keeps the list.
   function kindOf(r) {
@@ -460,7 +464,7 @@
       if (!kind || typeof k !== "number" || k < 1 || k > ALERT_DAYS || typeof r.date !== "string" || !isFinite(dayMs(r.date))) return;
       var third = addWeekdays(r.date, ALERT_DAYS - k);
       var a = { ticker: r.ticker, kind: kind, grade: r.grade, since: r.since, last: r.date, bars: k,
-        expiresAt: dayMs(nextWeekday(third)) + DAY_MS, unconfirmed: Array.isArray(r.notes) && r.notes.indexOf("unconfirmed") >= 0 };
+        expiresAt: dayMs(nextWeekday(third)) + STOCK_FINAL_MS, unconfirmed: Array.isArray(r.notes) && r.notes.indexOf("unconfirmed") >= 0 };
       if (m8) a.model = "8";
       out.push(a);
     });
@@ -468,17 +472,19 @@
   }
   // which of its ALERT_DAYS days an alert is on at `now` (ms): its own day at the scan, plus every later weekday whose
   // close is final by now · null once it is over (or for anything that is not an alert)
-  // An alert with cal "7d" (BTC / ETH — system-trading-crypto.js, 2026-12-18) trades every day: its days are calendar days.
+  // An alert with cal "7d" (BTC / ETH — system-trading-crypto.js, 2026-12-18) trades every day: its days are calendar days,
+  // each final at 00:00 UTC of the next · a stock's day is final at 22:00 UTC of its own date (2026-12-30)
   function alertDayOf(a, now) {
     // a `last` that is not a date ("22/12/2026", "" — junk in storage) is not an alert: it threw here and blanked /home
     if (!isObj(a) || typeof a.bars !== "number" || typeof a.last !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(a.last) || !isFinite(dayMs(a.last)) ||
       typeof a.expiresAt !== "number") return null;
     var t = nowOf(now);
     if (t >= a.expiresAt) return null;
-    var day = a.bars, d = a.last, step = a.cal === "7d" ? function (x) { return isoDay(dayMs(x) + DAY_MS); } : nextWeekday;
+    var cal = a.cal === "7d", day = a.bars, d = a.last, step = cal ? function (x) { return isoDay(dayMs(x) + DAY_MS); } : nextWeekday;
+    var finalMs = cal ? DAY_MS : STOCK_FINAL_MS;
     while (day < ALERT_DAYS) {
       d = step(d);
-      if (dayMs(d) + DAY_MS > t) break;
+      if (dayMs(d) + finalMs > t) break;
       day++;
     }
     return day;

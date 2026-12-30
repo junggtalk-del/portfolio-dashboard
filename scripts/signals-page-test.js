@@ -175,9 +175,10 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
 
   // ---- the rescan rule ----
   console.log("== when the phone scans again ==");
-  var C = load({ remote: COPY, local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: 1, at: 1 } }, big: { sdt_scan_v1: keptScan(null, Date.parse("2026-12-14T23:59:00Z")) } });
+  var C = load({ remote: COPY, local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: 1, at: 1 } }, big: { sdt_scan_v1: keptScan(null, Date.parse("2026-12-14T21:59:00Z")) } });
   await C.P.open(C.root);
-  t("a kept scan from before Tuesday 00:00Z (Monday's close not final then) → scanned again", C.calls.length === 7, C.calls.length);
+  // 2026-12-30: a US close is final at 22:00 UTC of its own day (05:00 Thai) — Monday's from Mon 22:00Z
+  t("a kept scan from before Monday 22:00Z (Monday's close not final then) → scanned again", C.calls.length === 7, C.calls.length);
   var Cm = load({ remote: COPY, now: Date.parse("2026-12-14T03:00:00Z"), local: { sdtRemoteConfig_v1: { config: COPY.config, savedAt: 1, at: 1 } }, big: { sdt_scan_v1: keptScan(null, Date.parse("2026-12-12T08:00:00Z")) } });
   await Cm.P.open(Cm.root);
   t("Monday morning with Saturday's scan → no scan (no close over the weekend)", Cm.calls.length === 0, Cm.calls.length);
@@ -300,7 +301,7 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   // browser's own settings watch. /signals scanned the copy's narrower list and kept it in the one scan slot the full page
   // reads back on open (it fetches nothing on open), so those tickers had no price there ----
   console.log("== the scan kept for the full page ==");
-  var STALE = Date.parse("2026-12-14T23:59:00Z");   // before Tuesday 00:00Z: Monday's close was not final → /signals scans again
+  var STALE = Date.parse("2026-12-14T21:59:00Z");   // before Monday 22:00Z (2026-12-30: a US close at 05:00 Thai): Monday's close was not final → /signals scans again
   var fullScan = keptScan(MINE.tickers, STALE);
   var X = load({ remote: COPY, local: { sdtConfig_v2: MINE }, big: { sdt_scan_v1: fullScan } });
   await X.P.open(X.root);
@@ -511,7 +512,7 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   var html = read("signals.html");
   var order = ["/api-auth.js?v=", "/big-cache.js?v=", "/technical-indicators.js?v=", "/model8-rules.js?v=", "/system-trading-engine.js?v=", "/system-trading-crypto.js?v=", "/foreign-sleeve.js?v=", "/system-trading-pm.js?v=", "/system-trading-store.js?v=", "/signals-page.js?v="].map(function (s) { return html.indexOf(s); });
   t("signals.html loads api-auth (the password) → big-cache → indicators → model8-rules (2026-12-29) → engine → system-trading-crypto (2026-12-18) → foreign-sleeve → pm → store → page", order.every(function (v, i, a) { return v > 0 && (i === 0 || v > a[i - 1]); }), order);
-  t("…signals-page.js and signals.css carry the new tags (sg-8 / sg-3, 2026-12-29: Model 8 · SELL · ครึ่งไม้)", /\/signals-page\.js\?v=20261229-sg-8"/.test(html) && /\/signals\.css\?v=20261229-sg-3"/.test(html));
+  t("…signals-page.js and signals.css carry the new tags (sg-9 / sg-3, 2026-12-30: a US close from 05:00 Thai)", /\/signals-page\.js\?v=20261230-sg-9"/.test(html) && /\/signals\.css\?v=20261229-sg-3"/.test(html));
   t("…the page's title says Model 8", /<title>สัญญาณ Model 8 · /.test(html) && html.indexOf("Model 7C") < 0, (/<title>[^<]*/.exec(html) || [])[0]);
   // final review M1 (re-graded: the name under the phone's home-screen icon) — Model 8, not 7C
   t("…the home-screen name (apple-mobile-web-app-title) says M8, not 7C", /name="apple-mobile-web-app-title" content="สัญญาณ M8"/.test(html) && !/content="[^"]*7C[^"]*"/.test(html), (/apple-mobile-web-app-title" content="[^"]*"/.exec(html) || [])[0]);

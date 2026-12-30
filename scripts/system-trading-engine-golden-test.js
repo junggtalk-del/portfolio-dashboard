@@ -20,12 +20,20 @@ function firstDiff(a, b) {
   return null;
 }
 
+// 2026-12-30 (the user): a US stock's close counts from 22:00 UTC of its own day (05:00 Thai), not 00:00 UTC of the next
+// (07:00 Thai) — an alert ends when the close after its third day is final, so every recorded expiresAt moves exactly
+// 2 hours earlier. That one shift is applied to the recording; every other field must still match it exactly.
+var STOCK_CLOSE_SHIFT_MS = 2 * 3600000;
+function shifted(alerts) {
+  return (alerts || []).map(function (a) { var o = {}; Object.keys(a).forEach(function (k) { o[k] = k === "expiresAt" ? a[k] - STOCK_CLOSE_SHIFT_MS : a[k]; }); return o; });
+}
 t("recorded from the sdt-7 engine", G.recordedWith === "sdt-7" && G.cases.length === C.cases().length, { recordedWith: G.recordedWith, n: G.cases.length });
+t("the recording has alerts to shift (the shift is not tested on nothing)", G.cases.some(function (g) { return g.alerts && g.alerts.length > 0; }));
 C.cases().forEach(function (c, i) {
   var g = G.cases[i];
   var res = ST.scan(c.input);
   t("7C scan · " + c.name, g && g.name === c.name && js(res) === js(g.scan), g && firstDiff(res, g.scan));
-  t("7C alerts · " + c.name, g && js(ST.alertsOf(res)) === js(g.alerts), g && firstDiff(ST.alertsOf(res), g.alerts));
+  t("7C alerts · " + c.name + " (expiresAt 2 h earlier: a US close at 22:00 UTC)", g && js(ST.alertsOf(res)) === js(shifted(g.alerts)), g && firstDiff(ST.alertsOf(res), shifted(g.alerts)));
   var explicit = Object.assign({}, c.input, { model: "7c" });
   t("model \"7c\" given = left out · " + c.name, js(ST.scan(explicit)) === js(g.scan));
 });

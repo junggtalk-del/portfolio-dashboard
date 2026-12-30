@@ -9,7 +9,7 @@
 //      never over an answer it does not understand · never capitalThb
 //   C. schedulePublish: many saves in a row → one publish
 //   D. readRemoteConfig / keptRemoteConfig (localStorage sdtRemoteConfig_v1)
-//   E. latestFinal / needsScan — the phone's rescan rule at the 00:00 UTC edge
+//   E. latestFinal / needsScan — the phone's rescan rule at the 22:00 UTC edge (05:00 Thai · a US close, 2026-12-30)
 //   F. alertsInfo — what the home card reads
 // ============================================================
 var pass = 0, fail = 0;
@@ -248,13 +248,15 @@ seq([
     var D = function (y, m, d, h, mi, s, ms) { return Date.UTC(y, m - 1, d, h || 0, mi || 0, s || 0, ms || 0); };
     var lf = fn("latestFinal");
     [
-      ["Wed 16 Dec 10:00Z → Wed 00:00Z (Tuesday's bar)", D(2026, 12, 16, 10), D(2026, 12, 16)],
-      ["Tue 15 Dec 00:00:00.000Z → Tue 00:00Z (Monday's bar, final this instant)", D(2026, 12, 15), D(2026, 12, 15)],
-      ["Mon 14 Dec 23:59:59.999Z → Sat 12 Dec (Friday's bar)", D(2026, 12, 14, 23, 59, 59, 999), D(2026, 12, 12)],
-      ["Mon 14 Dec 03:00Z → Sat 12 Dec", D(2026, 12, 14, 3), D(2026, 12, 12)],
-      ["Sun 13 Dec → Sat 12 Dec", D(2026, 12, 13, 12), D(2026, 12, 12)],
-      ["Sat 12 Dec 05:00Z → Sat 12 Dec", D(2026, 12, 12, 5), D(2026, 12, 12)],
-      ["Fri 11 Dec 23:00Z → Fri 11 Dec (Thursday's bar)", D(2026, 12, 11, 23), D(2026, 12, 11)]
+      ["Wed 16 Dec 10:00Z → Tue 15 Dec 22:00Z (Tuesday's bar)", D(2026, 12, 16, 10), D(2026, 12, 15, 22)],
+      ["Tue 15 Dec 00:00:00.000Z → Mon 14 Dec 22:00Z (Monday's bar)", D(2026, 12, 15), D(2026, 12, 14, 22)],
+      ["Mon 14 Dec 22:00:00.000Z → Mon 14 Dec 22:00Z (Monday's bar, final this instant = Tue 05:00 Thai)", D(2026, 12, 14, 22), D(2026, 12, 14, 22)],
+      ["Mon 14 Dec 21:59:59.999Z → Fri 11 Dec 22:00Z (Friday's bar)", D(2026, 12, 14, 21, 59, 59, 999), D(2026, 12, 11, 22)],
+      ["Mon 14 Dec 03:00Z → Fri 11 Dec 22:00Z", D(2026, 12, 14, 3), D(2026, 12, 11, 22)],
+      ["Sun 13 Dec → Fri 11 Dec 22:00Z", D(2026, 12, 13, 12), D(2026, 12, 11, 22)],
+      ["Sat 12 Dec 05:00Z → Fri 11 Dec 22:00Z", D(2026, 12, 12, 5), D(2026, 12, 11, 22)],
+      ["Fri 11 Dec 23:00Z → Fri 11 Dec 22:00Z (Friday's bar)", D(2026, 12, 11, 23), D(2026, 12, 11, 22)],
+      ["Fri 11 Dec 21:00Z → Thu 10 Dec 22:00Z (Thursday's bar)", D(2026, 12, 11, 21), D(2026, 12, 10, 22)]
     ].forEach(function (c) { t("latestFinal: " + c[0], lf(c[1]) === c[2], { got: lf(c[1]) && new Date(lf(c[1])).toISOString(), want: new Date(c[2]).toISOString() }); });
 
     var ns = fn("needsScan"), now = D(2026, 12, 16, 10), TK = ["PLTR", "MSFT"];
@@ -263,10 +265,10 @@ seq([
     t("needsScan: no scan kept → true", ns(null, TK, now) === true);
     t("needsScan: a fresh scan kept from the 7C days (no days 800 / no QQQ part) → true (Model 8 rescans)", ns({ ok: true, scanAt: D(2026, 12, 16, 0, 5), scannedAt: D(2026, 12, 16, 0, 6), tickers: ["PLTR", "MSFT", "HOOD"] }, TK, now) === true && ns(Object.assign({}, rec, { days: 420 }), TK, now) === true && ns(Object.assign({}, rec, { qqq: null }), TK, now) === true);
     t("needsScan: kept scan fetched after the newest final bar → false", ns(rec, TK, now) === false);
-    t("needsScan: kept scan fetched before it → true", ns(Object.assign({}, rec, { scanAt: D(2026, 12, 15, 23) }), TK, now) === true);
-    t("needsScan: fetched exactly at it → false", ns(Object.assign({}, rec, { scanAt: D(2026, 12, 16) }), TK, now) === false);
+    t("needsScan: kept scan fetched before it (Tue 21:00Z) → true", ns(Object.assign({}, rec, { scanAt: D(2026, 12, 15, 21) }), TK, now) === true);
+    t("needsScan: fetched exactly at it (Tue 22:00Z) → false", ns(Object.assign({}, rec, { scanAt: D(2026, 12, 15, 22) }), TK, now) === false);
     t("needsScan: Monday morning with Saturday's scan → false (no new close over the weekend)", ns(Object.assign({}, rec, { scanAt: D(2026, 12, 12, 8) }), TK, D(2026, 12, 14, 3)) === false);
-    t("needsScan: Tuesday 00:00Z with Saturday's scan → true (Monday's close)", ns(Object.assign({}, rec, { scanAt: D(2026, 12, 12, 8) }), TK, D(2026, 12, 15)) === true);
+    t("needsScan: Monday 22:00Z (Tue 05:00 Thai) with Saturday's scan → true (Monday's close) · 21:59Z → false", ns(Object.assign({}, rec, { scanAt: D(2026, 12, 12, 8) }), TK, D(2026, 12, 14, 22)) === true && ns(Object.assign({}, rec, { scanAt: D(2026, 12, 12, 8) }), TK, D(2026, 12, 14, 21, 59)) === false);
     t("needsScan: the copy watches a ticker the scan lacks → true", ns(rec, ["PLTR", "NVDA"], now) === true);
     t("needsScan: a kept scan that got nothing (ok false) → true", ns(Object.assign({}, rec, { ok: false }), TK, now) === true);
     t("needsScan: no scanAt → its scannedAt is used", ns(Object.assign({}, rec, { scanAt: null }), TK, now) === false);
@@ -372,7 +374,7 @@ seq([
   function () {
     console.log("== G. review: a scan is as old as its oldest ticker ==");
     store = {};
-    var stale = "2026-12-14T23:58:00.000Z", fresh = "2026-12-15T00:03:00.000Z";
+    var stale = "2026-12-14T21:58:00.000Z", fresh = "2026-12-14T22:03:00.000Z";
     answer = function (url) {
       var tk = decodeURIComponent(/symbol=([^&]+)/.exec(url)[1]);
       return json(200, { bars: [{ date: "2026-12-11", close: 10 }, { date: "2026-12-12", close: 11 }], fetchedAt: tk === "NEW" ? fresh : stale });
@@ -382,7 +384,7 @@ seq([
       var tue20 = Date.parse("2026-12-15T20:00:00.000Z");
       t("G8 needsScan judges by the oldest: AAA / BBB were fetched before Monday's bar was final → scan again", S.needsScan(rec, ["AAA", "BBB", "NEW"], tue20) === true);
       var allFresh = Object.assign({}, rec, { oldestAt: Date.parse(fresh) });
-      t("G8 …all fetched after 00:00 UTC → no scan", S.needsScan(allFresh, ["AAA", "BBB", "NEW"], tue20) === false);
+      t("G8 …all fetched after 22:00 UTC → no scan", S.needsScan(allFresh, ["AAA", "BBB", "NEW"], tue20) === false);
       var legacy = Object.assign({}, rec); delete legacy.oldestAt; legacy.scanAt = Date.parse(fresh);
       t("G8 a scan kept before this change (no oldestAt) is judged by scanAt as before", S.needsScan(legacy, ["AAA", "BBB", "NEW"], tue20) === false);
     });

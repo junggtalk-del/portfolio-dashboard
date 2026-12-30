@@ -84,8 +84,8 @@
 
   // { series: { "BTC-USD": bars, "ETH-USD": bars }, ats?: { ticker: ms the server fetched it }, asked?: { ticker: ms this
   // computer asked for it }, now? } → { asOf, rows: [BTC row, ETH row] } · each bar counts once it is final at its own
-  // fetch time (else `now`) · the close that should be there ("ยังไม่มีราคาปิด X") is judged at when it was asked, if
-  // later (2026-12-23, review bug 2: a copy the server made 23:55 and handed out 00:05 showed no flag at all)
+  // fetch time (else `now`) — a coin's day at 00:00 UTC of the next (07:00 Thai · a US stock's is 22:00 UTC, 2026-12-30) ·
+  // the close that should be there ("ยังไม่มีราคาปิด X") is judged at when it was asked, if later (2026-12-23, review bug 2: a copy the server made 23:55 and handed out 00:05 showed no flag at all)
   function scan(input) {
     input = isObj(input) ? input : {};
     var series = isObj(input.series) ? input.series : {}, ats = isObj(input.ats) ? input.ats : {}, asked = isObj(input.asked) ? input.asked : {};
@@ -93,7 +93,7 @@
     var rows = COINS.map(function (coin) {
       var at = time(ats[coin.ticker]) != null ? ats[coin.ticker] : now;
       var ask = time(asked[coin.ticker]);
-      var row = rowOf(coin, E.cleanSeries(series[coin.ticker], at), ask != null && ask > at ? ask : at);
+      var row = rowOf(coin, E.cleanSeries(series[coin.ticker], at, { allDay: true }), ask != null && ask > at ? ask : at);
       if (row.date && (asOf == null || row.date > asOf)) asOf = row.date;
       return row;
     });

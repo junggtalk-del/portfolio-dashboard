@@ -137,6 +137,13 @@ t("ending 17 Dec → not behind", onTime.date === "2026-12-17" && onTime.stale =
 var todayBar = bars(chain(100, [[288, 1]]), "2026-12-18");
 var cut = rowOf(only(todayBar, undefined, { now: fetched, ats: { "BTC-USD": fetched } }), "BTC-USD");
 t("18 Dec's bar fetched 18 Dec 06:30 UTC is not final → dropped (latest 17 Dec)", cut.date === "2026-12-17" && cut.stale === false, cut);
+// 2026-12-30: a US stock's close counts from 22:00 UTC of its own day (05:00 Thai) — a coin's stays at 00:00 UTC of the
+// next day (07:00 Thai). 18 Dec's coin bar fetched at 22:00 UTC and at 23:59 UTC of 18 Dec is still the open day.
+var at22 = Date.parse("2026-12-18T22:00:00Z"), at2359 = Date.parse("2026-12-18T23:59:59Z"), at00 = Date.parse("2026-12-19T00:00:00Z");
+t("a coin's bar is NOT final at 22:00 UTC (a stock's would be) nor at 23:59:59 UTC · it is at 00:00 UTC of the next day",
+  rowOf(only(todayBar, undefined, { now: at22, ats: { "BTC-USD": at22 } }), "BTC-USD").date === "2026-12-17" &&
+  rowOf(only(todayBar, undefined, { now: at2359, ats: { "BTC-USD": at2359 } }), "BTC-USD").date === "2026-12-17" &&
+  rowOf(only(todayBar, undefined, { now: at00, ats: { "BTC-USD": at00 } }), "BTC-USD").date === "2026-12-18");
 var perCoin = C.scan({ series: { "BTC-USD": bars(chain(100, [[288, 1]]), "2026-12-16"), "ETH-USD": bars(chain(100, [[288, 1]]), "2026-12-16") }, ats: { "BTC-USD": fetched, "ETH-USD": Date.parse("2026-12-17T06:30:00Z") }, now: fetched });
 t("each coin is judged against its own fetch time (ETH fetched 17 Dec: 16 Dec is on time)", rowOf(perCoin, "BTC-USD").stale === true && rowOf(perCoin, "ETH-USD").stale === false, perCoin.rows);
 t("asOf = the newest close of the two", perCoin.asOf === "2026-12-16", perCoin.asOf);

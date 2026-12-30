@@ -41,6 +41,8 @@ t("p7c-5: closes fetched from 13 Oct 2024 (800 days before 22 Dec 2026) — on 2
   typeof L.historyStart === "function" && L.historyStart(Date.parse("2026-12-24T03:00:00Z")) === "2024-10-13" &&
   L.historyStart(Date.parse("2030-06-01T00:00:00Z")) === "2024-10-13" && /historyStart\(/.test(SRC7.slice(SRC7.indexOf("function defaultDeps"))),
   typeof L.historyStart === "function" ? [L.historyStart(Date.parse("2026-12-24T03:00:00Z")), L.historyStart(Date.parse("2030-06-01T00:00:00Z"))] : null);
+t("the fetch's last day is ohlcEndDate(tk, now) — a stock through tomorrow from 22:00 UTC (2026-12-30 · lib/ohlc-end-date.js)",
+  SRC7.indexOf('require("./ohlc-end-date")') >= 0 && SRC7.slice(SRC7.indexOf("function defaultDeps")).indexOf("ohlcEndDate(tk, now)") >= 0);
 t("…a clock before 22 Dec still gets 800 days of closes (the earlier of the two starts)",
   typeof L.historyStart === "function" && L.historyStart(Date.parse("2026-01-01T00:00:00Z")) === new Date(Date.parse("2026-01-01T00:00:00Z") - 800 * DAY).toISOString().slice(0, 10));
 

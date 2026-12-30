@@ -192,8 +192,10 @@ t("…undone there (เอากลับมา) → TSLA is back", />TSLA</.tes
 // ---- the clock ----
 var live = A.timers.filter(function (x) { return x.fn; });
 var last = live[live.length - 1];
-var nextMidnight = Math.ceil((NOW + 1) / 864e5) * 864e5;
-t("a timer redraws by itself no later than the next 00:00 UTC (the day count moves then)", !!last && last.ms > 0 && last.ms <= nextMidnight - NOW + 1000, last && last.ms);
+// 2026-12-30: a US close is final at 22:00 UTC (05:00 Thai) and a coin's at 00:00 UTC (07:00 Thai) — the card's day count
+// moves at whichever comes first. NOW = Wed 10:00 UTC → Wed 22:00 UTC (12 h on), not Thu 00:00 UTC (14 h)
+var next22 = Math.floor(NOW / 864e5) * 864e5 + 22 * 3600e3;
+t("a timer redraws by itself no later than the next 22:00 UTC (a stock's day count moves then · Wed 22:00 UTC, before Thu 00:00 UTC)", !!last && last.ms > 0 && last.ms <= next22 - NOW + 1000, last && last.ms);
 A.clock.now = NOW + 4 * 864e5;
 if (last) last.fn();
 t("…and when it fires after the alert ran out, the card says there is no live signal", /ไม่มีสัญญาณใหม่ใน 3 วันทำการ/.test(A.card()), A.card().slice(0, 300));
@@ -249,7 +251,7 @@ t("nav: SDT_ALERT_KINDS includes HALF and HALFSELL (the menu badge counts the ha
 var pairs8 = list ? (list[1].match(/\["\w+", "[^"]+"\]/g) || []).map(function (s) { return JSON.parse(s)[0]; }) : [];
 t("nav: SDT_SCRIPTS loads model8-rules.js before the engine (the background scan runs Model 8)", pairs8.indexOf("Model8Rules") >= 0 && pairs8.indexOf("Model8Rules") < pairs8.indexOf("SystemTrading"), pairs8);
 t("nav: the System Daily Trading page's subtitle says Model 8", /"\/system-daily-trading": \{ category: "Portfolio", title: "[^"]+", subtitle: "Model 8 · /.test(nav), (/"\/system-daily-trading": \{[^}]*\}/.exec(nav) || [""])[0]);
-t("home.html loads the card at 20261229-hs-6 (SELL · ครึ่งไม้ · no Model 8 scan yet) and its stylesheet at 20261229-hs-3 (the half lot)", home.indexOf('/home-sdt-card.js?v=20261229-hs-6"') >= 0 && home.indexOf('/home-sdt-card.css?v=20261229-hs-3"') >= 0);
+t("home.html loads the card at 20261230-hs-7 (redraws at 22:00 UTC: a US close from 05:00 Thai) and its stylesheet at 20261229-hs-3 (the half lot)", home.indexOf('/home-sdt-card.js?v=20261230-hs-7"') >= 0 && home.indexOf('/home-sdt-card.css?v=20261229-hs-3"') >= 0);
 
 console.log((pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);

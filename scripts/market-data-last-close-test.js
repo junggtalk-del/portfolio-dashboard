@@ -211,7 +211,20 @@ t("provider exposes __internals.heldBackDays(result) and __internals.mergeLive(c
 if (typeof I.heldBackDays === "function" && typeof I.mergeLive === "function") {
   t("heldBackDays: 17 Dec came back empty with nothing to fill it → [\"2026-12-17\"]", JSON.stringify(I.heldBackDays(crypto({ q: { open: [44234.39, 43981.74], high: [45168.18, 46411.39], low: [42477.93, 43844.64], close: [43988.54, null], volume: [3, 2] } }))) === JSON.stringify(["2026-12-17"]));
   t("heldBackDays: filled from the next open → []", JSON.stringify(I.heldBackDays(crypto())) === "[]");
-  t("heldBackDays: a New York session's empty close is not held back (stocks unchanged) → []", JSON.stringify(I.heldBackDays(chart({ close: [687.34, null, 661.5] }))) === "[]");
+  t("heldBackDays: a New York session's empty close in the MIDDLE of the answer is not held back (stocks unchanged) → []", JSON.stringify(I.heldBackDays(chart({ close: [687.34, null, 661.5] }))) === "[]");
+  // 2026-12-30: a US close counts from 22:00 UTC (05:00 Thai) and /api/ohlc asks for the day from then — a stock's NEWEST
+  // day left without a close (the quote cannot vouch for it) is held back, so the server cache's mid-session copy of
+  // that day cannot stand in for its close
+  var openNull = chart({ period: NY, meta: at("2026-12-15T20:59:59Z") });
+  t("heldBackDays: a stock's newest day with an empty close the quote cannot vouch for (20:59:59) → [\"2026-12-15\"]", JSON.stringify(I.heldBackDays(openNull)) === JSON.stringify(["2026-12-15"]), I.heldBackDays(openNull));
+  t("…its newest day filled from the quote (the real case) → []", JSON.stringify(I.heldBackDays(chart())) === "[]", I.heldBackDays(chart()));
+  t("…its newest day with a close Yahoo sent → []", JSON.stringify(I.heldBackDays(chart({ close: [687.34, 659.14, 661.5] }))) === "[]");
+  var lastEmpty = chart({ period: NY, meta: at("2026-12-15T20:59:59Z") });
+  ["open", "high", "low"].forEach(function (k) { lastEmpty.indicators.quote[0][k][2] = null; });
+  t("…its newest day wholly empty → [\"2026-12-15\"] (no bar made up)", JSON.stringify(I.heldBackDays(lastEmpty)) === JSON.stringify(["2026-12-15"]) && JSON.stringify(dates(I.barsFromYahooChart(lastEmpty))) === JSON.stringify(["2026-12-11", "2026-12-14"]), I.heldBackDays(lastEmpty));
+  var cachedMeta = [{ date: "2026-12-14", open: 687.56, high: 692.65, low: 657.19, close: 659.14, volume: 1 }, { date: "2026-12-15", open: 673.6, high: 676, low: 660, close: 670.1, volume: 1 }];
+  var mMeta = I.mergeLive(cachedMeta, I.barsFromYahooChart(openNull), I.heldBackDays(openNull));
+  t("mergeLive: the cache's mid-session 15 Dec (670.10) does not stand in for a close the live answer left empty → ends 14 Dec", JSON.stringify(dates(mMeta)) === JSON.stringify(["2026-12-11", "2026-12-14"]), mMeta);
   t("heldBackDays: nothing to read → [] (no throw)", (function () { try { return I.heldBackDays(undefined).length === 0 && I.heldBackDays({}).length === 0; } catch (e) { return false; } })());
   // what Yahoo really sent 2026-12-18 06:30 UTC: the WHOLE 17 Dec bar empty (open / high / low / close all null) with
   // 18 Dec behind it. No range to check the next open against → no close is made up, and the day is held back.

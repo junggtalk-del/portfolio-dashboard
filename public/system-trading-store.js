@@ -316,9 +316,10 @@
   // → { v: 1, series: { TICKER: [[date, close]] }, failed, cached, scanAt (ms: the latest moment a series was judged at),
   //     oldestAt (ms: the earliest — needsScan judges by it), scannedAt (ms, this computer's clock), tickers, ok (at least one
   //     ticker got prices) }
-  // the closes of every ticker in `jobs`, PARALLEL at a time → { TICKER: { series, at, cached } }
+  // the closes of every ticker in `jobs`, PARALLEL at a time → { TICKER: { series, at, cached } } · a coin's (BTC / ETH)
+  // by the 24-hour rule: its day is final at 00:00 UTC of the next (07:00 Thai) · a stock's at 22:00 UTC (2026-12-30)
   function fetchAll(jobs) {
-    var ST = engine(), out = {}, k = 0;
+    var ST = engine(), out = {}, k = 0, C = cryptoMod(), coins = C ? C.TICKERS : [];
     function next() {
       if (k >= jobs.length) return Promise.resolve();
       var tk = jobs[k++];
@@ -326,7 +327,7 @@
         var arrived = Date.now(), fetched = j && typeof j.fetchedAt === "string" ? Date.parse(j.fetchedAt) : NaN;
         var at = isFinite(fetched) ? fetched : arrived;
         var bars = j && Array.isArray(j.bars) ? j.bars : [];
-        out[tk] = { series: ST.cleanSeries(bars, at), at: at, cached: !!j && j.sourceType === "SERVER_CACHED_DATA" };
+        out[tk] = { series: ST.cleanSeries(bars, at, { allDay: coins.indexOf(tk) >= 0 }), at: at, cached: !!j && j.sourceType === "SERVER_CACHED_DATA" };
       }).then(next);
     }
     var workers = [];
@@ -681,11 +682,15 @@
   }
 
   // ---------------------------------------------------------------- when the phone scans again (round eight)
-  // A daily bar is final from 00:00 UTC of the day after it (system-trading-engine.js): the newest moment a bar became
-  // final, at `now` = the last 00:00 UTC that follows a weekday (Tue–Sat 00:00 UTC · 07:00 Thai).
+  // A US stock's daily bar is final from 22:00 UTC of its own date (system-trading-engine.js · 05:00 Thai, the user
+  // 2026-12-30): the newest moment a bar became final, at `now` = the last 22:00 UTC of a weekday (Mon–Fri 22:00 UTC ·
+  // Tue–Sat 05:00 Thai).
+  var STOCK_FINAL_MS = 22 * 3600e3;
   function latestFinal(now) {
-    var t = Math.floor((typeof now === "number" && isFinite(now) ? now : Date.now()) / DAY_MS) * DAY_MS;
-    for (var i = 0; i < 7; i++) { var d = new Date(t - DAY_MS).getUTCDay(); if (d !== 0 && d !== 6) return t; t -= DAY_MS; }
+    var n = typeof now === "number" && isFinite(now) ? now : Date.now();
+    var t = Math.floor(n / DAY_MS) * DAY_MS + STOCK_FINAL_MS;
+    if (t > n) t -= DAY_MS;
+    for (var i = 0; i < 7; i++) { var d = new Date(t).getUTCDay(); if (d !== 0 && d !== 6) return t; t -= DAY_MS; }
     return t;
   }
   // a kept scan is out of date when it was fetched before the newest final bar could exist, got nothing, or lacks a
