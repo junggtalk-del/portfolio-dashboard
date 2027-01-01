@@ -1041,6 +1041,12 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // Price Chart (2027-01-01) — /chart/:symbol serves one page that reads the symbol from the URL on the client.
+  if (requestUrl.pathname.startsWith("/chart/") || requestUrl.pathname === "/chart") {
+    sendFile(res, path.join(PUBLIC_DIR, "chart.html"));
+    return;
+  }
+
   // Legacy portfolio pages were consolidated into /portfolio (Portfolio Position).
   // Old bookmarks and hardcoded in-page links keep working via redirect.
   if (["/portfolio-status", "/portfolio-holdings", "/exposure-map"].includes(requestUrl.pathname)) {

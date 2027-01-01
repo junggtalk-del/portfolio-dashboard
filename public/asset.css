@@ -110,6 +110,12 @@ html[data-theme="light"] .asset-360 .mc-page-hero .a360-tag { color: var(--app-t
 .a360-mz.is-reduce { color: var(--mc-amber); }
 .a360-mz.is-sell { color: var(--mc-red); }
 .a360-mz.is-none { color: var(--mc-muted); border-style: dashed; }
+/* the arrows (2027-01-01 · /chart): the readout names the arrow on the pointed bar — the chip's tones on a soft fill */
+.a360-rd-mark { display: inline-flex; align-items: baseline; padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.a360-rd-mark.is-buy { color: var(--mc-emerald); }
+.a360-rd-mark.is-half { color: #c8fbe6; }
+.a360-rd-mark.is-reduce { color: var(--mc-amber); }
+.a360-rd-mark.is-sell { color: var(--mc-red); }
 /* line toggles: swatch + name + value at the pointed bar · off = struck through */
 .a360-lines { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 4px 0 8px; font-size: 11.5px; color: var(--mc-muted); }
 .a360-lines i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
@@ -119,6 +125,8 @@ html[data-theme="light"] .asset-360 .mc-page-hero .a360-tag { color: var(--app-t
 .a360-line { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 3px 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
 .a360-line:hover { background: var(--gc-fill, rgba(255, 255, 255, 0.1)); }
 .a360-line.is-off { opacity: 0.45; text-decoration: line-through; }
+.a360-arrow-btn { gap: 4px; }
+.a360-arrow-btn span { font-size: 9px; letter-spacing: -1px; color: var(--mc-text); }
 .a360-lv { color: var(--mc-text); font-variant-numeric: tabular-nums; }
 .a360-chart-wrap { position: relative; width: 100%; height: 420px; }
 .a360-tv, .a360-tv-chart { position: relative; width: 100%; height: 100%; }

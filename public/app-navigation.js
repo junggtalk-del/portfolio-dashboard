@@ -24,6 +24,7 @@
 
   function normalizePath(pathname) {
     const path = String(pathname || "/").replace(/\/+$/, "") || "/";
+    if (path.indexOf("/chart/") === 0) return "/chart";   // 2027-01-01: /chart/<SYM> is the Price Chart page
     return path === "/index.html" ? "/" : path;
   }
 
@@ -712,7 +713,9 @@
     { label: "Mission Control", items: [
       { p: "/home", i: "🛰️", t: "Home" },
       { p: "/nasdaq-trend", i: "📈", t: "Nasdaq Trend" },
-      { p: "/market-risk", i: "🌐", t: "Macro Dashboard" }
+      { p: "/market-risk", i: "🌐", t: "Macro Dashboard" },
+      // ผู้ใช้สั่ง 2027-01-01: กราฟราคาเป็นเมนูของตัวเอง (ใช้แทน TradingView) — /chart/<SYM> นับเป็น /chart
+      { p: "/chart", i: "🕯️", t: "Price Chart" }
     ] },
     // ผู้ใช้สั่ง 2026-11-11: รวมกลุ่ม AI Portfolio Manager + Portfolio เป็นกลุ่มเดียวชื่อ "Portfolio" ตามลำดับนี้
     { label: "Portfolio", items: [
@@ -745,6 +748,7 @@
     "/market-risk": { category: "Risk Monitor", title: "Market Risk", subtitle: "VIX / VVIX / VIXEQ และระดับความเสี่ยงของตลาด" },
     "/wave3": { category: "Opportunity Radar", title: "🌊 Wave 3 Setup", subtitle: "สินทรัพย์ที่ใกล้เข้าสู่ Major Wave 3 — Portfolio · AI Boom · ไทย · Crypto (Readiness / Quality / Confidence)" },
     "/smart-dca": { category: "Bitcoin", title: "🪙 Smart DCA", subtitle: "DCA บิทคอยน์ตามโซน MVRV — ซื้อมากตอนถูก ซื้อน้อยตอนแพง พร้อม backtest เทียบ DCA ปกติ" },
+    "/chart": { category: "Mission Control", title: "🕯️ Price Chart", subtitle: "กราฟราคา · พิมพ์ชื่อหุ้นตัวไหนก็ได้ · ลูกศรสัญญาณ Model 8 / 7C" },
     "/nasdaq-trend": { category: "Mission Control", title: "📈 Nasdaq Trend", subtitle: "NDX กับเส้น 50 / 200 วัน และตัววัดความกลัว เป็นเส้นย้อนหลัง · กดกราฟความกลัวเพื่อเทียบกับ NDX · ข้อมูลอย่างเดียว ไม่มีคำแนะนำ" },
     "/system-daily-trading": { category: "Portfolio", title: "🚦 System Daily Trading", subtitle: "Model 8 · สแกนสัญญาณรายวันจากราคาปิด (EOD) ของหุ้นที่ติดตาม — EMA 12/26 · SMA 225 · ROC · ครึ่งไม้ · Scale Out 50% · จัดน้ำหนักตามเกรด A → B → C" },
     "/thai-dr-monitor": { category: "Thai Market", title: "🌏 Thai DR Monitor", subtitle: "DR ที่จดทะเบียนในไทยมีอะไรบ้าง — ยุบรวมตามสินทรัพย์อ้างอิง · แยกตลาด/ประเภท · ตัวไหนเพิ่งจดทะเบียน · ข้อมูลไหนยังต้องตรวจ" },

@@ -169,6 +169,11 @@
   function chartPrefs() {
     try { return window.AssetChart ? window.AssetChart.data.loadPrefs(window.localStorage) : { tf: "D", hidden: [] }; } catch (_e) { return { tf: "D", hidden: [] }; }
   }
+  // the arrows toggle (2027-01-01 · /chart): asset-chart.js keeps its pressed state and title (QQQ unknown · D / W / M only)
+  function arrowsToggle(pref) {
+    const off = pref.hidden.indexOf("arrows") >= 0;
+    return `<button type="button" class="a360-line a360-arrow-btn${off ? " is-off" : ""}" data-line="arrows" aria-pressed="${!off}"><span aria-hidden="true">▲▼</span>ลูกศร</button>`;
+  }
   function onChartFullscreen(on) { if (!on && renderPending) render(); }
   // the symbol the chart shows: the menu's pick, else the page's own (2027-01-01, the user: "เมื่อกดดูกราฟแล้ว ให้สามารถเลือก
   // หุ้นที่อยู่ใน ai portfolio ได้เลย รวมถึง btcusd กับ ethusd ด้วย") — the other cards stay on the page's symbol
@@ -476,7 +481,7 @@
       <div class="a360-readout" id="a360Readout"></div>
       <div class="a360-lines" id="a360Lines" role="group" aria-label="เส้นบนกราฟ กดเพื่อซ่อนหรือแสดง">
         <span class="a360-candle-key"><i style="background:#10b981"></i>ขึ้น<i style="background:#f43f5e"></i>ลง</span>
-        ${CHART_LINES.map(([k, name, color]) => { const off = pref.hidden.indexOf(k) >= 0; return `<button type="button" class="a360-line${off ? " is-off" : ""}" data-line="${k}" aria-pressed="${!off}"><i style="background:${color}"></i>${name}<span class="a360-lv"></span></button>`; }).join("")}
+        ${CHART_LINES.map(([k, name, color]) => { const off = pref.hidden.indexOf(k) >= 0; return `<button type="button" class="a360-line${off ? " is-off" : ""}" data-line="${k}" aria-pressed="${!off}"><i style="background:${color}"></i>${name}<span class="a360-lv"></span></button>`; }).join("")}${arrowsToggle(pref)}
       </div>
       <div class="a360-chart-wrap" id="a360Chart"><div class="a360-tv-wait">กำลังโหลดกราฟ…</div></div>
       <div class="a360-note" id="a360Note"></div>

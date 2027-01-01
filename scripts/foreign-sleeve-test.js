@@ -592,9 +592,10 @@ t("hook ใน engines ไม่มีคำแนะนำซื้อขาย
 //  ลำดับของหน้านั้นตรวจใน system-daily-trading-page-test.js)
 // (signals.html = หน้ามือถือ /signals ตั้งแต่ sdt รอบแปด — อ่านน้ำหนักที่ถือจากหน้า PM แบบเดียวกัน ไม่ใช้ data-snapshot.js; ลำดับตรวจใน signals-page-test.js)
 // 2026-12-24: action-center.html + accumulation-center.html ถูกตัด (ผู้ใช้สั่ง) → ตรวจลำดับ 5 หน้า · โหลดโมดูล 9 หน้า
-t("ทั้ง 5 หน้าโหลด /foreign-sleeve.js?v=20261109-fs-4 หลัง data-snapshot.js (+ portfolio-core.js) และก่อน engine/page ที่ใช้ · 9 หน้า (รวม thesis.html + index.html + system-daily-trading.html + signals.html) เป็น fs-4 ไม่เหลือเวอร์ชันเก่า", (function () {
-  var pages = ["portfolio-manager.html", "portfolio.html", "home.html", "asset.html", "adaptive-position.html"];
-  var users = ["portfolio-manager-engine.js", "adaptive-position-engine.js", "portfolio-position-engine.js", "portfolio-position-page.js", "mission-control-page.js", "thesis-reconcile.js", "portfolio-manager-page.js", "asset-page.js"];
+// 2027-01-01: chart.html (/chart · Price Chart) โหลดโมดูลให้ asset-chart-picker.js → ตรวจลำดับ 6 หน้า · โหลดโมดูล 10 หน้า
+t("ทั้ง 6 หน้าโหลด /foreign-sleeve.js?v=20261109-fs-4 หลัง data-snapshot.js (+ portfolio-core.js) และก่อน engine/page ที่ใช้ · 10 หน้า (รวม thesis.html + index.html + system-daily-trading.html + signals.html + chart.html) เป็น fs-4 ไม่เหลือเวอร์ชันเก่า", (function () {
+  var pages = ["portfolio-manager.html", "portfolio.html", "home.html", "asset.html", "adaptive-position.html", "chart.html"];
+  var users = ["portfolio-manager-engine.js", "adaptive-position-engine.js", "portfolio-position-engine.js", "portfolio-position-page.js", "mission-control-page.js", "thesis-reconcile.js", "portfolio-manager-page.js", "asset-page.js", "asset-chart-picker.js", "chart-page.js"];
   var bad = [];
   pages.forEach(function (p) {
     var s = fs.readFileSync(path.join(PUB, p), "utf8");
@@ -613,7 +614,7 @@ t("ทั้ง 5 หน้าโหลด /foreign-sleeve.js?v=20261109-fs-4 �
     loaders++;
     if (s.indexOf("/foreign-sleeve.js?v=20261109-fs-4") < 0) bad.push(f + ": เวอร์ชันเก่า");
   });
-  if (loaders !== 9) bad.push("หน้าที่โหลดโมดูล " + loaders + " หน้า (คาด 9)");
+  if (loaders !== 10) bad.push("หน้าที่โหลดโมดูล " + loaders + " หน้า (คาด 10)");
   if (bad.length) console.log("    " + bad.join(" · "));
   return bad.length === 0;
 })());

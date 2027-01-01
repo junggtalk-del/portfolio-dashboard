@@ -18,7 +18,7 @@
   // Needs: technical-indicators.js · model8-rules.js · system-trading-engine.js · system-trading-crypto.js
   // ============================================================
 
-  var VERSION = "acm-1";
+  var VERSION = "acm-2";   // 2027-01-01 acm-2: markersOf — the arrows of /chart (and the asset chart)
   var DAY_MS = 86400000;
   var HALF_DAYS = 3;
   var COIN_OF = { "BTC-USD": "BTC-USD", BTCUSD: "BTC-USD", BTC: "BTC-USD", "ETH-USD": "ETH-USD", ETHUSD: "ETH-USD", ETH: "ETH-USD" };
@@ -52,7 +52,10 @@
   }
   function mark(v) { return v === true ? "✓" : v === false ? "✗" : "–"; }
 
-  function modelFor(symbol, provider) { return coinOf(symbol, provider) ? "7C" : "8"; }
+  // a Yahoo 24-hour pair (…-USD) other than BTC / ETH: no model on this site — Model 8 is for stocks (judged at the stock
+  // close, so an arrow could land on a day still open) and 7C covers BTC / ETH only (final review 2027-01-01)
+  function otherPair(symbol, provider) { return !coinOf(symbol, provider) && (/-USD$/.test(key(provider)) || /-USD$/.test(key(symbol))); }
+  function modelFor(symbol, provider) { return coinOf(symbol, provider) ? "7C" : otherPair(symbol, provider) ? null : "8"; }
 
   // /model7c's walk (lib/public-7c-signals.js) — copied for the browser; scripts/asset-chart-model-test.js pins it equal
   function walk(days) {
@@ -165,13 +168,69 @@
   // { symbol, provider, bars ([{ date, close, … }] daily), asOf (ms — the payload's fetchedAt), closesOnly ({ dates,
   // closes } when there are no bars), qqq ({ bars, asOf } or null) } → null (no daily close at all) or the label
   function badgeOf(input) {
-    if (!isObj(input)) return null;
+    if (!isObj(input) || otherPair(input.symbol, input.provider)) return null;
     var coin = coinOf(input.symbol, input.provider);
     try { return coin ? badge7C(input, coin) : badge8(input); }
     catch (e) { return null; }
   }
 
-  var api = { VERSION: VERSION, LOOK: LOOK, modelFor: modelFor, badgeOf: badgeOf, walk: walk };
+  // ---------- the arrows (2027-01-01 · /chart, spec 2027-01-01-price-chart-page-design.md): an arrow on close d = the
+  // signal the site shows as its day 1 on d — a stock: /model8 (lib/public-8-signals.js rowOf on the closes up to d and
+  // QQQ's up to d) · BTC / ETH: the crypto card (SystemTradingCrypto.scan on the closes up to d, zone BUY / REDUCE / SELL
+  // starting on d). scripts/asset-chart-model-test.js pins both equal to that replay.
+  var ARROW = {
+    BUY: { icon: "▲", label: "ซื้อ", tone: "buy", pos: "below", shape: "arrowUp" },
+    HALF: { icon: "◑", label: "ครึ่งไม้", tone: "half", pos: "below", shape: "circle" },
+    TOPUP: { icon: "▲", label: "เติมกลับ", tone: "buy", pos: "below", shape: "arrowUp" },
+    REDUCE: { icon: "◐", label: "ลด 50%", tone: "reduce", pos: "above", shape: "circle" },
+    SELL: { icon: "▼", label: "ขาย", tone: "sell", pos: "above", shape: "arrowDown" },
+    HALFSELL: { icon: "▼", label: "ขาย · ครึ่งไม้", tone: "sell", pos: "above", shape: "arrowDown" }
+  };
+  // Model 8: the zones and the walk only look back (EMA / SMA / ROC and a left-to-right walk), so they are worked out
+  // once; the half lot (Model8Rules.halfEpisode) answers for the closes it is given, so it runs on each prefix — with
+  // QQQ's closes up to the same day, as /model8 would have had them that day
+  function markers8(input) {
+    var s = seriesOf(input, false), out = [];
+    if (!s.length) return out;
+    var R8 = rules8(), n = s.length, closes = s.map(function (p) { return p[1]; }), zones = R8.zonesOf(closes);
+    var qIn = isObj(input.qqq) && Array.isArray(input.qqq.bars) && input.qqq.bars.length ? input.qqq : null;
+    var qSeries = qIn ? engine().cleanSeries(qIn.bars, time(qIn.asOf) != null ? qIn.asOf : Date.now()) : [];
+    var days = [];
+    for (var i = 0; i < n; i++) if (zones[i]) days.push({ date: s[i][0], zone: zones[i], i: i });
+    var events = walk(days).events, e = 0, lastWalk = null, q = 0, runStart = 0;
+    for (var k = 0; k < days.length; k++) {
+      var d = days[k].date;
+      while (e < events.length && events[e].date <= d) lastWalk = events[e++];
+      while (q < qSeries.length && qSeries[q][0] <= d) q++;
+      if (k === 0 || days[k - 1].zone !== days[k].zone) runStart = k;
+      var hev = halfEventOf(R8.halfEpisode(s.slice(0, days[k].i + 1), qSeries.slice(0, q)));
+      if (hev && hev.kind === "HALFSELL" && days[k].zone === "SELL") hev = { date: days[runStart].date > hev.date ? days[runStart].date : hev.date, kind: "SELL" };
+      var ev = !lastWalk ? hev : !hev ? lastWalk : lastWalk.date > hev.date ? lastWalk : hev;   // a tie → the half event
+      if (ev && ev.date === d) out.push({ date: d, kind: ev.kind, model: "8" });
+    }
+    return out;
+  }
+  function markers7C(input, coin) {
+    var s = seriesOf(input, true), out = [], at = time(input.asOf) != null ? input.asOf : Date.now(), C = crypto();
+    for (var i = 0; i < s.length; i++) {
+      var series = {}, ats = {};
+      series[coin] = s.slice(0, i + 1); ats[coin] = at;
+      var row = null;
+      (C.scan({ series: series, ats: ats, now: at }).rows || []).forEach(function (r) { if (r.ticker === coin) row = r; });
+      if (row && row.since === s[i][0] && (row.zone === "BUY" || row.zone === "REDUCE" || row.zone === "SELL")) out.push({ date: s[i][0], kind: row.zone, model: "7C" });
+    }
+    return out;
+  }
+  // badgeOf's input → [{ date, kind, model }] oldest first, at most one a day · [] for anything it cannot read
+  function markersOf(input) {
+    if (!isObj(input) || otherPair(input.symbol, input.provider)) return [];
+    try {
+      var coin = coinOf(input.symbol, input.provider);
+      return coin ? markers7C(input, coin) : markers8(input);
+    } catch (e) { return []; }
+  }
+
+  var api = { VERSION: VERSION, LOOK: LOOK, ARROW: ARROW, modelFor: modelFor, badgeOf: badgeOf, markersOf: markersOf, walk: walk };
   if (root) root.AssetChartModel = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : this);

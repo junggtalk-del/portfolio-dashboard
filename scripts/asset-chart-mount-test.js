@@ -79,6 +79,8 @@ function stubLW(log) {
   return {
     CandlestickSeries: { type: "Candlestick" }, HistogramSeries: { type: "Histogram" }, LineSeries: { type: "Line" },
     LineStyle: { Solid: 0, Dotted: 1, Dashed: 2, LargeDashed: 3 }, CrosshairMode: { Normal: 0, Magnet: 1 },
+    // 2027-01-01 · the arrows: the series markers plugin (lightweight-charts 5 createSeriesMarkers)
+    createSeriesMarkers: function (series, list) { var api = { series: series, markers: list || [], sets: 0, setMarkers: function (m) { this.markers = m; this.sets++; } }; (log.markerApis = log.markerApis || []).push(api); return api; },
     createChart: function (node, opts) {
       var c = { node: node, opts: opts, series: [], removed: false, crosshair: [], range: null, tsOpts: [], stretch: [],
         addSeries: function (def, o, pane) { var s = series(def.type, o, pane); this.series.push(s); return s; },
@@ -136,6 +138,7 @@ function boot(o) {
   window.window = window;
   var ctx = vm.createContext({ window: window, document: document, console: console, Promise: Promise, setTimeout: setTimeout, clearTimeout: clearTimeout });
   // o.model: the Model 8 / 7C label's modules too (asset.html's order) — off by default, so the request counts above stay
+  if (o.noMarkers) delete window.LightweightCharts.createSeriesMarkers;   // an older library build: no markers plugin
   var files = ["technical-indicators.js"].concat(o.model ? MODEL_FILES : []).concat(["asset-chart.js"]);
   files.forEach(function (f) { vm.runInContext(fs.readFileSync(path.join(PUB, f), "utf8"), ctx, { filename: f }); });
   // o.now: the page's clock (ms) — Date.now inside the page only; setNow moves it
@@ -145,7 +148,7 @@ function boot(o) {
 }
 var TF = ["15m", "1h", "4h", "12h", "D", "W", "M"], LK = ["ema12", "ema26", "sma200", "sma225"];
 var IDS = { tf: "a360Tf", readout: "a360Readout", lines: "a360Lines", note: "a360Note", fs: "a360Fs", card: "a360ChartCard" };
-function page(P) {
+function page(P, withArrows) {
   P.body.children.slice().forEach(function (c) { P.body.removeChild(c); });
   var card = new El("section", { id: "a360ChartCard", class: "gc-card gc-neutral" });
   var tf = new El("div", { id: "a360Tf" });
@@ -154,6 +157,7 @@ function page(P) {
   var lines = new El("div", { id: "a360Lines" });
   lines.appendChild(new El("span", { class: "a360-candle-key" }));
   LK.forEach(function (k) { var b = new El("button", { "data-line": k, "aria-pressed": "true" }); b.appendChild(new El("span", { class: "a360-lv" })); lines.appendChild(b); });
+  if (withArrows) lines.appendChild(new El("button", { "data-line": "arrows", "aria-pressed": "true", class: "a360-line a360-arrow-btn" }));
   var host = new El("div", { id: "a360Chart" }), note = new El("div", { id: "a360Note" }), fsb = new El("button", { id: "a360Fs" });
   [tf, readout, lines, host, note, fsb].forEach(function (c) { card.appendChild(c); });
   P.body.appendChild(card);
@@ -608,6 +612,134 @@ function bootPage(o) {
   await flush();
   var t1 = chipOf(pkt.readout.innerHTML);
   t("…and the chip on 1h follows the fresh closes (▼ ขาย)", /PLTR · 1h/.test(pkt.readout.innerHTML) && t1 && t1.text === "▼ ขาย", t1);
+
+  // 2027-01-01 (the user: "เอาส่วนของ price chart ขึ้นมาเป็นเมนูใหม่ … จะมาใช้ที่นี่ ไม่ใช่ tradingview แล้ว" · "ทำ 1 + 2"):
+  // arrows on the candles = /model8's day-one events (stocks) or the crypto card's (BTC / ETH) — AssetChartModel.markersOf,
+  // drawn with the vendored createSeriesMarkers, placed by AssetChart.data.marksFor
+  console.log("== arrows (2027-01-01 · /chart) ==");
+  function lastApi(lg) { var a = lg.markerApis || []; return a.length ? a[a.length - 1] : null; }
+  function jsq(v) { return JSON.stringify(v); }
+  var at0 = Date.parse(FRESH);
+  var A1 = boot({ model: true }), pa1 = page(A1, true), ACM1 = A1.window.AssetChartModel, D1 = A1.AC.data;
+  var moCalls = 0, realMO = ACM1.markersOf;
+  ACM1.markersOf = function (inp) { moCalls++; return realMO(inp); };
+  A1.AC.mount(pa1.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  await flush();
+  var cb1 = D1.toChartBars("D", D1.finalDaily(hs.bars, at0, false));
+  var noQ = D1.marksFor("D", cb1, realMO({ symbol: "NVDA", provider: "NVDA", bars: hs.bars, asOf: at0, qqq: null }), ACM1.ARROW);
+  var mk1 = lastApi(A1.log), cand1 = seriesOf(A1.log.charts[0], "Candlestick")[0];
+  t("D draws the arrows: one marker API on the candle series · markers = marksFor(D, bars, markersOf) · more than 0",
+    (A1.log.markerApis || []).length === 1 && mk1.series === cand1 && noQ.length > 0 && jsq(mk1.markers) === jsq(noQ), { apis: (A1.log.markerApis || []).length, got: mk1 && mk1.markers.slice(-3), want: noQ.slice(-3) });
+  t("…QQQ still unanswered: no half arrows · the arrows button's title says QQQ: ยังไม่รู้ราคา — ยังไม่แสดงลูกศรครึ่งไม้",
+    noQ.every(function (m) { return m.kind !== "HALF" && m.kind !== "HALFSELL"; }) && /QQQ: ยังไม่รู้ราคา — ยังไม่แสดงลูกศรครึ่งไม้/.test(pa1.line("arrows").title), pa1.line("arrows").title);
+  t("…the D note says what the arrows are (/model8's day one)", /ลูกศร = สัญญาณวันแรกแบบหน้า \/model8/.test(pa1.note.textContent), pa1.note.textContent);
+  A1.log.pending.filter(function (p) { return /symbol=QQQ/.test(p.url); })[0].answer(QQQP);
+  await flush();
+  var withQ = D1.marksFor("D", cb1, realMO({ symbol: "NVDA", provider: "NVDA", bars: hs.bars, asOf: at0, qqq: { bars: QQQP.bars, asOf: at0 } }), ACM1.ARROW);
+  t("QQQ arriving later adds the half arrows: markers recomputed with QQQ · a HALF among them · the title no longer says QQQ unknown",
+    jsq(lastApi(A1.log).markers) === jsq(withQ) && withQ.some(function (m) { return m.kind === "HALF"; }) && !/ยังไม่รู้/.test(pa1.line("arrows").title), { got: lastApi(A1.log).markers.slice(-3), title: pa1.line("arrows").title });
+  var hm = withQ.filter(function (m) { return m.kind === "HALF"; })[0], hi = cb1.map(function (b) { return b.time; }).indexOf(hm.time), AH = ACM1.ARROW.HALF;
+  A1.log.charts[0].crosshair.forEach(function (f) { f({ point: { x: 1, y: 1 }, logical: hi }); });
+  t("the readout names the arrow on the cursor bar: <span class=\"a360-rd-mark is-half\">◑ ครึ่งไม้ · Model 8</span>",
+    pa1.readout.innerHTML.indexOf('<span class="a360-rd-mark is-' + AH.tone + '">' + AH.icon + " " + AH.label + " · Model 8</span>") > 0, pa1.readout.innerHTML.slice(-260));
+  A1.log.charts[0].crosshair.forEach(function (f) { f({}); });
+  click(pa1.line("arrows"));
+  t("the arrows toggle hides and remembers: markers [] · prefs hidden has \"arrows\" · button aria-pressed false",
+    lastApi(A1.log).markers.length === 0 && JSON.parse(A1.store.assetChart_v1 || "{}").hidden.indexOf("arrows") >= 0 && pa1.line("arrows").getAttribute("aria-pressed") === "false", { m: lastApi(A1.log).markers.length, prefs: A1.store.assetChart_v1 });
+  var A2 = boot({ model: true }), pa2 = page(A2, true);
+  A2.store.assetChart_v1 = A1.store.assetChart_v1;
+  A2.AC.mount(pa2.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  await flush();
+  t("…a fresh visit with that pref starts with no arrows (button off)", (A2.log.markerApis || []).length === 1 && lastApi(A2.log).markers.length === 0 && pa2.line("arrows").getAttribute("aria-pressed") === "false", { apis: (A2.log.markerApis || []).length });
+  click(pa1.line("arrows"));
+  t("…clicking again brings them back", jsq(lastApi(A1.log).markers) === jsq(withQ) && pa1.line("arrows").getAttribute("aria-pressed") === "true");
+  // final review 2027-01-01: a 24-hour pair that is not BTC / ETH has no model here — no chip, no arrows, no QQQ
+  var AS = boot({ model: true }), pas = page(AS, true);
+  AS.AC.mount(pas.host, opts({ symbol: "SOL-USD", providerSymbol: "SOL-USD", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  await flush();
+  t("SOL-USD → no chip · no arrows · no QQQ request · the arrows button says this asset has no signal · no arrows sentence in the note",
+    !chipOf(pas.readout.innerHTML) && lastApi(AS.log) && lastApi(AS.log).markers.length === 0 && qqqAsks(AS.log) === 0 &&
+    /ไม่มีสัญญาณสำหรับสินทรัพย์นี้ — Model 8 ใช้กับหุ้น · 7C ใช้กับ BTC \/ ETH/.test(pas.line("arrows").title) && !/ลูกศร =/.test(pas.note.textContent),
+    { chip: chipOf(pas.readout.innerHTML), m: lastApi(AS.log) && lastApi(AS.log).markers.length, q: qqqAsks(AS.log), title: pas.line("arrows").title, note: pas.note.textContent });
+  A1.AC.setTimeframe("1h"); await flush();
+  var a1h1 = A1.log.pending.filter(function (p) { return /interval=1h/.test(p.url); })[0];
+  if (a1h1) a1h1.answer(p1h(200, 30));
+  await flush();
+  t("intraday (1h): no arrows · the button's title says arrows show on D / W / M", lastApi(A1.log).markers.length === 0 && /ลูกศรแสดงบนกราฟรายวัน สัปดาห์ และเดือน/.test(pa1.line("arrows").title), { m: lastApi(A1.log).markers.length, title: pa1.line("arrows").title });
+  var wPay = { bars: hs.bars.filter(function (b) { return new Date(b.date + "T00:00:00Z").getUTCDay() === 1; }) };
+  A1.AC.setTimeframe("W"); await flush();
+  var aW = A1.log.pending.filter(function (p) { return /interval=1wk/.test(p.url); })[0];
+  if (aW) aW.answer(wPay);
+  await flush();
+  var wantW = D1.marksFor("W", D1.toChartBars("W", wPay), realMO({ symbol: "NVDA", provider: "NVDA", bars: hs.bars, asOf: at0, qqq: { bars: QQQP.bars, asOf: at0 } }), ACM1.ARROW);
+  t("W: arrows on the week bars (marksFor W) · every one on a Monday bar", wantW.length > 0 && jsq(lastApi(A1.log).markers) === jsq(wantW) &&
+    wantW.every(function (m) { return new Date(m.time + "T00:00:00Z").getUTCDay() === 1; }), { got: lastApi(A1.log).markers.length, want: wantW.length });
+  A1.AC.setTimeframe("D"); await flush();
+  t("…back to D → the day arrows again", jsq(lastApi(A1.log).markers) === jsq(withQ));
+  A1.AC.mount(page(A1, true).host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  await flush();
+  t("markersOf is not re-run on a timeframe switch or a re-mount of the same data (2 runs: before / after QQQ)", moCalls === 2, moCalls);
+  A1.AC.mount(page(A1, true).host, opts({ symbol: "BTCUSD", providerSymbol: "BTC-USD", dailyBars: dailyBars(300, "2026-12-29"), dailyFetchedAt: FRESH }));
+  await flush();
+  var bB = dailyBars(300, "2026-12-29"), wantB = D1.marksFor("D", D1.toChartBars("D", D1.finalDaily(bB, at0, true)), realMO({ symbol: "BTCUSD", provider: "BTC-USD", bars: bB, asOf: at0, qqq: { bars: QQQP.bars, asOf: at0 } }), ACM1.ARROW);
+  t("BTC: the crypto card's arrows (7C) · the note says แบบการ์ดคริปโต", jsq(lastApi(A1.log).markers) === jsq(wantB) && /ลูกศร = สัญญาณวันแรกแบบการ์ดคริปโต/.test(A1.document.getElementById("a360Note").textContent) &&
+    wantB.every(function (m) { return m.model === "7C"; }), { got: lastApi(A1.log).markers.length, want: wantB.length, note: A1.document.getElementById("a360Note").textContent });
+
+  var A3 = boot({ model: true }), pa3 = page(A3, true);
+  A3.AC.mount(pa3.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  await flush();
+  A3.log.pending.filter(function (p) { return /symbol=QQQ/.test(p.url); })[0].fail();
+  await flush();
+  t("QQQ request fails → no half arrows · the title says QQQ: ยังไม่รู้ราคา — ยังไม่แสดงลูกศรครึ่งไม้", jsq(lastApi(A3.log).markers) === jsq(noQ) && /QQQ: ยังไม่รู้ราคา — ยังไม่แสดงลูกศรครึ่งไม้/.test(pa3.line("arrows").title), pa3.line("arrows").title);
+
+  var A4 = boot({ model: true }), pa4 = page(A4, true);
+  A4.AC.mount(pa4.host, opts({ symbol: "PLTR", providerSymbol: "PLTR", dailyBars: upB, dailyFetchedAt: "2026-12-29T12:00:00.000Z" }));
+  await flush();
+  var m4a = lastApi(A4.log).markers.slice(), ask4 = A4.log.pending.filter(function (p) { return /symbol=PLTR&days=1500/.test(p.url); });
+  var upB2 = upB.concat([{ date: "2026-12-30", open: 1, high: 1, low: 1, close: 1, volume: 1 }]), at4 = Date.parse("2026-12-31T00:00:00.000Z");
+  if (ask4[0]) ask4[0].answer({ bars: upB2, fetchedAt: "2026-12-31T00:00:00.000Z" });
+  await flush();
+  var want4 = D1.marksFor("D", D1.toChartBars("D", D1.finalDaily(upB2, at4, false)), realMO({ symbol: "PLTR", provider: "PLTR", bars: upB2, asOf: at4, qqq: null }), ACM1.ARROW);
+  t("refreshDaily recomputes arrows (a tab left open past a cutoff): the fresh closes add SELL on 30 Dec",
+    m4a.every(function (m) { return m.time !== "2026-12-30"; }) && jsq(lastApi(A4.log).markers) === jsq(want4) &&
+    want4.some(function (m) { return m.time === "2026-12-30" && m.kind === "SELL"; }), { before: m4a.slice(-2), got: lastApi(A4.log).markers.slice(-2) });
+
+  var A5 = boot({ model: true, noMarkers: true }), pa5 = page(A5, true), e5 = null;
+  try { A5.AC.mount(pa5.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH })); await flush(); } catch (e) { e5 = e; }
+  t("no createSeriesMarkers in the library → the chart draws, no arrows, no throw", !e5 && !(A5.log.markerApis || []).length && seriesOf(A5.log.charts[0], "Candlestick")[0].data.length > 0, String(e5));
+  var A6 = boot(), pa6 = page(A6, true), e6 = null;
+  try { A6.AC.mount(pa6.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH })); await flush(); } catch (e) { e6 = e; }
+  t("no model module on the page → the marker API is there but empty · no throw", !e6 && (A6.log.markerApis || []).length === 1 && lastApi(A6.log).markers.length === 0, String(e6));
+
+  // Task 5 (real data, 2027-01-01): BTC's 1,500 days take ~0.6 s to replay — in a browser the candles paint first, the
+  // arrows follow one frame later (requestAnimationFrame → a task); a switch meanwhile drops the old symbol's work
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  var A7 = boot({ model: true }), pa7 = page(A7, true), rafs = [];
+  A7.window.requestAnimationFrame = function (f) { rafs.push(f); return rafs.length; };
+  var moc7 = 0, mo7 = A7.window.AssetChartModel.markersOf;
+  A7.window.AssetChartModel.markersOf = function (inp) { moc7++; return mo7(inp); };
+  A7.AC.mount(pa7.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  var c7 = seriesOf(A7.log.charts[0], "Candlestick")[0];
+  t("with frames: the mount draws the candles at once · no arrows worked out yet · one frame asked · the chip is there",
+    c7.data && c7.data.length > 0 && moc7 === 0 && lastApi(A7.log).markers.length === 0 && rafs.length === 1 && /a360-mz/.test(pa7.readout.innerHTML), { moc: moc7, rafs: rafs.length });
+  rafs.splice(0).forEach(function (f) { f(); });
+  await wait(5);
+  t("…after that frame (+ a task): the arrows = marksFor(D, bars, markersOf) · the title says QQQ unknown", moc7 === 1 && JSON.stringify(lastApi(A7.log).markers) === JSON.stringify(noQ) &&
+    /QQQ: ยังไม่รู้ราคา/.test(pa7.line("arrows").title), { moc: moc7, n: lastApi(A7.log).markers.length });
+  A7.log.pending.filter(function (p) { return /symbol=QQQ/.test(p.url); })[0].answer(QQQP);
+  await flush();
+  t("…QQQ answering asks one more frame (no work in the answer itself)", rafs.length === 1 && moc7 === 1, { rafs: rafs.length, moc: moc7 });
+  rafs.splice(0).forEach(function (f) { f(); });
+  await wait(5);
+  t("…which brings the half arrows", JSON.stringify(lastApi(A7.log).markers) === JSON.stringify(withQ) && moc7 === 2);
+  var apiN = lastApi(A7.log);
+  A7.AC.mount(page(A7, true).host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars.slice(0, -1), dailyFetchedAt: FRESH }));
+  var apiN2 = lastApi(A7.log);
+  A7.AC.mount(page(A7, true).host, opts({ symbol: "BTCUSD", providerSymbol: "BTC-USD", dailyBars: dailyBars(300, "2026-12-29"), dailyFetchedAt: FRESH }));
+  rafs.splice(0).forEach(function (f) { f(); });
+  await wait(5);
+  t("a switch before the frame runs: the dropped chart's work is skipped · only BTC's arrows are worked out, on BTC's chart",
+    apiN2 !== apiN && apiN2.markers.length === 0 && JSON.stringify(lastApi(A7.log).markers) === JSON.stringify(wantB) && moc7 === 3, { moc: moc7, n2: apiN2.markers.length });
 
   console.log("== the asset page (asset-page.js + asset-chart.js together) ==");
   var PG = bootPage();

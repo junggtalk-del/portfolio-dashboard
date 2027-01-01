@@ -124,5 +124,36 @@ var thrower = { getItem: function () { throw new Error("blocked"); }, setItem: f
 var ok = true; try { D.savePrefs(thrower, { tf: "1h", hidden: [] }); } catch (e) { ok = false; }
 t("storage that throws (private mode) → defaults, save does not throw", ok && D.loadPrefs(thrower).tf === "D");
 
+console.log("== arrows: marksFor + the arrows pref (2027-01-01 · /chart) ==");
+var ARW = require(path.join(__dirname, "..", "public", "asset-chart-model.js")).ARROW;
+var hasMF = typeof D.marksFor === "function";
+var mf = function () { return hasMF ? D.marksFor.apply(null, arguments) : null; };
+var dBars = [{ time: "2026-12-28" }, { time: "2026-12-29" }, { time: "2026-12-30" }, { time: "2026-12-31", partial: true }];
+var m1 = mf("D", dBars, [{ date: "2026-12-29", kind: "BUY", model: "8" }, { date: "2026-12-30", kind: "SELL", model: "8" }], ARW);
+t("D: one marker on the matching day bar — BUY below / green / arrowUp / 'ซื้อ' · SELL above / red / arrowDown / 'ขาย'", hasMF && JSON.stringify(m1) === JSON.stringify([
+  { time: "2026-12-29", position: "belowBar", color: "#10b981", shape: "arrowUp", text: "ซื้อ", kind: "BUY", model: "8" },
+  { time: "2026-12-30", position: "aboveBar", color: "#f43f5e", shape: "arrowDown", text: "ขาย", kind: "SELL", model: "8" }]), m1);
+var m2 = mf("D", dBars, [{ date: "2026-12-25", kind: "BUY", model: "8" }, { date: "2026-12-31", kind: "SELL", model: "8" }], ARW);
+t("D: a date with no bar gets nothing · the unfinished (partial) bar gets nothing", hasMF && JSON.stringify(m2) === "[]", m2);
+var m3 = mf("D", dBars, [{ date: "2026-12-28", kind: "HALF", model: "8" }, { date: "2026-12-29", kind: "REDUCE", model: "8" }, { date: "2026-12-30", kind: "HALFSELL", model: "8" }, { date: "2026-12-30", kind: "TOPUP", model: "8" }], ARW);
+t("HALF light green circle below · REDUCE amber circle above · HALFSELL red arrowDown 'ขาย · ครึ่งไม้' · TOPUP green 'เติมกลับ'", hasMF && m3.length === 4 &&
+  m3[0].color === "#6ee7b7" && m3[0].shape === "circle" && m3[0].position === "belowBar" && m3[0].text === "ครึ่งไม้" &&
+  m3[1].color === "#f59e0b" && m3[1].shape === "circle" && m3[1].position === "aboveBar" && m3[1].text === "ลด 50%" &&
+  m3[2].text === "ขาย · ครึ่งไม้" && m3[2].shape === "arrowDown" && m3[3].text === "เติมกลับ" && m3[3].color === "#10b981", m3);
+var wBars = [{ time: "2026-12-14" }, { time: "2026-12-21" }, { time: "2026-12-28" }];
+var m4 = mf("W", wBars, [{ date: "2026-12-24", kind: "SELL", model: "8" }, { date: "2026-12-22", kind: "BUY", model: "8" }, { date: "2026-12-31", kind: "REDUCE", model: "8" }, { date: "2026-12-10", kind: "BUY", model: "8" }], ARW);
+t("W: Tue + Thu land on that week's bar in date order · a date after the last bar's start lands on it · before the first bar → nothing", hasMF &&
+  JSON.stringify(m4.map(function (m) { return m.time + ":" + m.kind; })) === JSON.stringify(["2026-12-21:BUY", "2026-12-21:SELL", "2026-12-28:REDUCE"]), m4);
+var m5 = mf("M", [{ time: "2026-11-01" }, { time: "2026-12-01" }], [{ date: "2026-11-20", kind: "BUY", model: "7C" }], ARW);
+t("M: a date lands on its month bar · the 7C tag is kept", hasMF && m5.length === 1 && m5[0].time === "2026-11-01" && m5[0].model === "7C", m5);
+t("intraday (1h) → []", hasMF && JSON.stringify(mf("1h", [{ time: 1767000000 }], [{ date: "2026-12-29", kind: "BUY", model: "8" }], ARW)) === "[]");
+var junk = [];
+[[null, null], [dBars, null], [dBars, [null, 5, { kind: "BUY" }, { date: "2026-12-29", kind: "WAT" }, { date: 7, kind: "BUY" }]], [[null, { time: null }], [{ date: "2026-12-29", kind: "BUY" }]]].forEach(function (a) {
+  try { var r = mf("D", a[0], a[1], ARW); junk.push(Array.isArray(r) && r.length === 0 ? "[]" : JSON.stringify(r)); } catch (e) { junk.push("threw " + e.message); }
+});
+t("junk bars / marks / unknown kind → skipped, never a throw", hasMF && junk.every(function (x) { return x === "[]"; }), junk);
+t("PREF_KEYS = the four lines + arrows", JSON.stringify(D.PREF_KEYS) === JSON.stringify(["ema12", "ema26", "sma200", "sma225", "arrows"]));
+t("prefs keep arrows next to the lines, drop unknown / junk / repeats", JSON.stringify(D.loadPrefs(store(JSON.stringify({ tf: "W", hidden: ["arrows", "ema12", "bogus", "arrows", 7] })))) === JSON.stringify({ tf: "W", hidden: ["arrows", "ema12"] }));
+
 console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);

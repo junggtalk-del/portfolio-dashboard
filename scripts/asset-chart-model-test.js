@@ -172,5 +172,89 @@ t("240 generated coin series → kind / since / day = SystemTradingCrypto.scan's
 var c7 = M.badgeOf({ symbol: "BTCUSD", provider: "BTC-USD", bars: bars(DC, climb), asOf: ASOF, qqq: Q });
 t("…a coin never shows a half kind, its hover names SMA200 and has no QQQ line", c7 && c7.kind === "BUY" && /SMA200/.test(c7.title) && !/QQQ/.test(c7.title), c7);
 
+console.log("== markersOf: the arrows (2027-01-01 · /chart) = a day-by-day replay of the site's rules ==");
+// the oracle: what /model8 shows as day 1 on each close — lib/public-8-signals.js rowOf on the closes up to that day
+function oracle8(s, q) {   // s, q = cleaned [[date, close]]
+  var out = [];
+  for (var i = 0; i < s.length; i++) {
+    var d = s[i][0], r = P8.rowOf("X", s.slice(0, i + 1), q.filter(function (p) { return p[0] <= d; }));
+    if (r.event && r.event.date === d) out.push({ date: d, kind: r.event.kind, model: "8" });
+  }
+  return out;
+}
+// …and what the System Daily Trading crypto card shows as day 1 (SystemTradingCrypto.scan on the closes up to that day)
+function oracle7C(s, coin) {
+  var out = [];
+  for (var i = 0; i < s.length; i++) {
+    var ser = {}, ats = {}; ser[coin] = s.slice(0, i + 1); ats[coin] = ASOF;
+    var row = C.scan({ series: ser, ats: ats, now: ASOF }).rows.filter(function (r) { return r.ticker === coin; })[0];
+    if (row && row.since === s[i][0] && ["BUY", "REDUCE", "SELL"].indexOf(row.zone) >= 0) out.push({ date: s[i][0], kind: row.zone, model: "7C" });
+  }
+  return out;
+}
+var hasMarkers = typeof M.markersOf === "function";
+var mk = function (inp) { return hasMarkers ? M.markersOf(inp) : null; };
+var mMis = [], mCount = 0, mKinds = {};
+["up", "down", "none"].forEach(function (qk) {
+  var qqq = qqqOf(qk), qClean = qqq ? E.cleanSeries(qqq.bars, qqq.asOf) : [];
+  for (var seed = 1; seed <= 16; seed++) {
+    var b = bars(D400, path_(seed, 400)), want = oracle8(E.cleanSeries(b, ASOF), qClean);
+    var got = mk({ symbol: "X", provider: "X", bars: b, asOf: ASOF, qqq: qqq });
+    mCount += want.length;
+    want.forEach(function (w) { mKinds[w.kind + "/" + qk] = (mKinds[w.kind + "/" + qk] || 0) + 1; });
+    if (JSON.stringify(got) !== JSON.stringify(want)) mMis.push({ seed: seed, qqq: qk, want: want.length, got: got && got.length, firstWant: want[0], firstGot: got && got[0] });
+  }
+});
+t("stock arrows = day-by-day /model8 replay (rowOf on each prefix) — 16 seeds × QQQ up / down / none", hasMarkers && mMis.length === 0, mMis.slice(0, 3));
+t("…the sweep is not empty: ≥ 40 arrows, HALF with QQQ up, no half kind with QQQ missing", mCount >= 40 && mKinds["HALF/up"] > 0 && !mKinds["HALF/none"] && !mKinds["HALFSELL/none"], mKinds);
+// random tails never break a half lot as /model8's newest event (see the built cases above) — the built tie case does
+var tieWant = oracle8(E.cleanSeries(tieC.b, ASOF), E.cleanSeries(tieC.q.bars, ASOF)), tieGot = mk({ symbol: "X", bars: tieC.b, asOf: ASOF, qqq: tieC.q });
+var newWant = oracle8(E.cleanSeries(newC.b, ASOF), E.cleanSeries(newC.q.bars, ASOF)), newGot = mk({ symbol: "X", bars: newC.b, asOf: ASOF, qqq: newC.q });
+// on the tie day itself /model8 said SELL (the zone was SELL, so the broken half lot reads as a sell); two closes later
+// the zone is REDUCE and it shows that day's event as HALFSELL — the arrow keeps what it showed ON the day
+t("built cases: arrows = the replay — the tie day is the SELL /model8 showed that day · a HALFSELL then the walk's SELL the next day", hasMarkers && JSON.stringify(tieGot) === JSON.stringify(tieWant) && JSON.stringify(newGot) === JSON.stringify(newWant) &&
+  tieWant.some(function (m) { return m.kind === "SELL" && m.date === tieC.row.half.since; }) && newWant.some(function (m) { return m.kind === "HALFSELL" && m.date === newC.row.half.since; }) && newWant.some(function (m) { return m.kind === "SELL" && m.date > newC.row.half.since; }), { tieWant: tieWant.slice(-3), tieGot: tieGot && tieGot.slice(-3), newWant: newWant.slice(-3), newGot: newGot && newGot.slice(-3) });
+var cMis = [], cCount = 0;
+for (var s5 = 1; s5 <= 12; s5++) {
+  var cb5 = bars(DC, path_(s5 + 50, 400));
+  ["BTC-USD", "ETH-USD"].forEach(function (tk) {
+    var want = oracle7C(E.cleanSeries(cb5, ASOF, { allDay: true }), tk);
+    var got = mk({ symbol: tk === "BTC-USD" ? "BTC" : "ETH", provider: tk, bars: cb5, asOf: ASOF, qqq: null });
+    cCount += want.length;
+    if (JSON.stringify(got) !== JSON.stringify(want)) cMis.push({ seed: s5, tk: tk, want: want.length, got: got && got.length, firstWant: want[0], firstGot: got && got[0] });
+  });
+}
+t("BTC / ETH arrows = day-by-day crypto-card replay (scan on each prefix) — 12 seeds each · ≥ 20 arrows", hasMarkers && cMis.length === 0 && cCount >= 20, { mis: cMis.slice(0, 3), count: cCount });
+var early = mk({ symbol: "PLTR", bars: today, asOf: ASOF, qqq: Q }), late = mk({ symbol: "PLTR", bars: today, asOf: Date.parse("2026-12-31T22:30:00Z"), qqq: Q });
+t("a 31 Dec bar not final at asOf (12:00Z) never gets an arrow · after 22:00Z it does (SELL)", hasMarkers && early.every(function (m) { return m.date !== "2026-12-31"; }) &&
+  late.some(function (m) { return m.date === "2026-12-31" && m.kind === "SELL"; }), { early: early && early.slice(-2), late: late && late.slice(-2) });
+t("short series (224 closes, no SMA225 yet) → []", hasMarkers && JSON.stringify(mk({ symbol: "NEW", bars: bars(D400.slice(-224), climb.slice(-224)), asOf: ASOF, qqq: Q })) === "[]");
+var oddM = [];
+[null, undefined, {}, { bars: null }, { bars: "x" }, { bars: [null, 5, { date: "x", close: "y" }, { date: "2026-12-30", close: null }] }, { closesOnly: { dates: "x", closes: null } }, { symbol: "BTC", bars: [{ date: "2026-12-30", close: "" }] }].forEach(function (inp) {
+  try { var r = mk(inp); oddM.push(Array.isArray(r) && r.length === 0 ? "[]" : JSON.stringify(r)); } catch (e) { oddM.push("threw " + e.message); }
+});
+t("odd input never throws and gives []", hasMarkers && oddM.every(function (x) { return x === "[]"; }), oddM);
+t("ARROW: the six kinds with exact icon / label / tone / pos / shape", JSON.stringify(M.ARROW) === JSON.stringify({
+  BUY: { icon: "▲", label: "ซื้อ", tone: "buy", pos: "below", shape: "arrowUp" },
+  HALF: { icon: "◑", label: "ครึ่งไม้", tone: "half", pos: "below", shape: "circle" },
+  TOPUP: { icon: "▲", label: "เติมกลับ", tone: "buy", pos: "below", shape: "arrowUp" },
+  REDUCE: { icon: "◐", label: "ลด 50%", tone: "reduce", pos: "above", shape: "circle" },
+  SELL: { icon: "▼", label: "ขาย", tone: "sell", pos: "above", shape: "arrowDown" },
+  HALFSELL: { icon: "▼", label: "ขาย · ครึ่งไม้", tone: "sell", pos: "above", shape: "arrowDown" }
+}), M.ARROW);
+// final review 2027-01-01: a 24-hour Yahoo pair that is not BTC / ETH has no model on this site — Model 8 is for
+// stocks (judged at the stock close, so an arrow could land on a day still open) and 7C only covers BTC / ETH
+var solB = bars(DC, path_(51, 400));
+t("SOL-USD / DOGE-USD (24-hour pairs, not BTC / ETH) → modelFor null · badgeOf null · markersOf [] — BTC-USD stays 7C, DDOG / K-USXNDQ-A(A) stay 8",
+  M.modelFor("SOL-USD", "SOL-USD") === null && M.modelFor("DOGE-USD") === null && M.modelFor("X", "SOL-USD") === null &&
+  M.badgeOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: solB, asOf: ASOF, qqq: Q }) === null &&
+  hasMarkers && JSON.stringify(mk({ symbol: "SOL-USD", provider: "SOL-USD", bars: solB, asOf: ASOF, qqq: Q })) === "[]" &&
+  M.modelFor("BTC-USD", "BTC-USD") === "7C" && M.modelFor("DDOG", "DDOG") === "8" && M.modelFor("K-USXNDQ-A(A)") === "8",
+  [M.modelFor("SOL-USD", "SOL-USD"), M.badgeOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: solB, asOf: ASOF, qqq: Q })]);
+var D1500 = datesBack(1500, LAST, false);
+var q1500 = { bars: bars(D1500, D1500.map(function (_, i) { return Math.round((200 + i * 0.3) * 100) / 100; })), asOf: ASOF };
+var t0 = Date.now(), big = mk({ symbol: "X", bars: bars(D1500, path_(7, 1500)), asOf: ASOF, qqq: q1500 }), took = Date.now() - t0;
+t("1500 weekday closes + QQQ: markersOf in < 1500 ms (Node) — took " + took + " ms", hasMarkers && Array.isArray(big) && big.length > 0 && took < 1500, took);
+
 console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);

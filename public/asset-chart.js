@@ -8,6 +8,9 @@
   // D = closed daily bars only (the engine's rule: a stock's bar from 22:00 UTC of its date, BTC / ETH from 00:00 UTC
   // next day) + today's unfinished bar built from the latest day of 15m bars, flagged partial ("ยังไม่ปิด").
   // 15m … 12h are drawn in Thai time (bar start + 7 h); D / W / M by the exchange's date.
+  // 2027-01-01 ac-2 (/chart): arrows on the candles — AssetChartModel.markersOf (the day each /model8 event or crypto-card
+  // zone started), placed by marksFor on D (its day bar) and W / M (the bar holding that day), none on 15m … 12h;
+  // a toggle "ลูกศร" (pref hidden "arrows") and the readout names the arrow under the cursor.
   // ============================================================
   var root = typeof window !== "undefined" ? window : null;
 
@@ -24,7 +27,9 @@
   var API_INTERVAL = { "15m": "15m", "1h": "1h", "4h": "4h", "12h": "12h", W: "1wk", M: "1mo" };
   var INTRADAY = { "15m": true, "1h": true, "4h": true, "12h": true };
   var LINE_KEYS = ["ema12", "ema26", "sma200", "sma225"];
+  var PREF_KEYS = LINE_KEYS.concat(["arrows"]);   // what the prefs' hidden list may hold
   var PREFS_KEY = "assetChart_v1";
+  var MARK_COLOR = { buy: "#10b981", half: "#6ee7b7", reduce: "#f59e0b", sell: "#f43f5e" };
 
   // a price only when it is a real positive number — null / "" / NaN never become 0
   function price(v) {
@@ -180,11 +185,40 @@
     };
   }
 
+  // the arrows on the chart's own bars (2027-01-01) — marks = AssetChartModel.markersOf ([{ date, kind, model }]),
+  // arrow = AssetChartModel.ARROW:
+  //   D: on the bar of that day, never on the unfinished (partial) bar · W / M: on the last bar starting on or before that
+  //   day (the week / month holding it), several in one bar in date order · 15m … 12h: none
+  // → Lightweight Charts series markers, oldest first (+ kind / model for the readout)
+  function marksFor(tf, chartBars, marks, arrow) {
+    if (TIMEFRAMES.indexOf(tf) < 0 || INTRADAY[tf] || !Array.isArray(chartBars) || !Array.isArray(marks) || !arrow || typeof arrow !== "object") return [];
+    var bars = chartBars.filter(function (b) { return b && typeof b === "object" && typeof b.time === "string"; });
+    if (!bars.length) return [];
+    var at = Object.create(null);
+    bars.forEach(function (b) { at[b.time] = b; });
+    var list = marks.filter(function (m) {
+      return m && typeof m === "object" && typeof m.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(m.date) &&
+        Object.prototype.hasOwnProperty.call(arrow, m.kind) && arrow[m.kind] && typeof arrow[m.kind] === "object";
+    }).map(function (m, i) { return { m: m, i: i }; });
+    list.sort(function (a, b) { return a.m.date < b.m.date ? -1 : a.m.date > b.m.date ? 1 : a.i - b.i; });
+    var out = [];
+    list.forEach(function (x) {
+      var m = x.m, bar = null;
+      if (tf === "D") bar = at[m.date] && !at[m.date].partial ? at[m.date] : null;
+      else for (var j = bars.length - 1; j >= 0; j--) if (bars[j].time <= m.date) { bar = bars[j]; break; }
+      if (!bar) return;
+      var A = arrow[m.kind];
+      out.push({ time: bar.time, position: A.pos === "above" ? "aboveBar" : "belowBar", color: MARK_COLOR[A.tone] || MARK_COLOR.buy,
+        shape: A.shape, text: A.label, kind: m.kind, model: m.model });
+    });
+    return out;
+  }
+
   function cleanPrefs(p) {
     var tf = p && TIMEFRAMES.indexOf(p.tf) >= 0 ? p.tf : "D";
     var hidden = [];
     (p && Array.isArray(p.hidden) ? p.hidden : []).forEach(function (k) {
-      if (LINE_KEYS.indexOf(k) >= 0 && hidden.indexOf(k) < 0) hidden.push(k);
+      if (PREF_KEYS.indexOf(k) >= 0 && hidden.indexOf(k) < 0) hidden.push(k);
     });
     return { tf: tf, hidden: hidden };
   }
@@ -221,7 +255,7 @@
   function fresh() {
     return { symbol: null, opts: null, dataKey: null, node: null, msg: null, chart: null, series: {}, tf: "D", hidden: [],
       hasOhlc: false, closesMode: false, allDay: false, daily: null, dailyAsked: null, dayFinal: [], forming: [], bars: [], L: null, cursor: null, fsFallback: false,
-      badge: null };
+      badge: null, marks: [], marksKey: null, markerApi: null, shown: [], marksPending: false };
   }
   function doc() { return root && root.document; }
   function el(id) { return id && doc() ? doc().getElementById(id) : null; }
@@ -339,13 +373,91 @@
     loadQqq().then(function () {
       if (S.chart !== chart) return;
       computeBadge();
+      scheduleMarks();
       renderReadout();
     });
   }
   function startBadge() {
     if (!model()) return;
     computeBadge();
+    scheduleMarks();
     refreshQqq(S.chart);
+  }
+
+  // ---------- the arrows (2027-01-01 · /chart): markersOf once per data + QQQ copy (a timeframe switch or a re-mount of
+  // the same data reuses them) · drawn with the library's series markers plugin — an older build without it: no arrows
+  function is7C() {
+    var M = model();
+    return !!(M && S.opts && M.modelFor(S.opts.symbol, S.opts.providerSymbol) === "7C");
+  }
+  // "8" · "7C" · null = this asset has no model here (a 24-hour pair other than BTC / ETH · final review 2027-01-01)
+  function signalModel() {
+    var M = model();
+    return M && S.opts ? M.modelFor(S.opts.symbol, S.opts.providerSymbol) : null;
+  }
+  function computeMarks() {
+    var M = model();
+    if (!M || typeof M.markersOf !== "function" || !S.opts) { S.marks = []; S.marksKey = null; return; }
+    var key = S.dataKey + "|" + (S.daily ? S.daily.asOf : "-") + "|" + (is7C() ? "7C" : QQQ.data ? QQQ.data.asOf : "none");
+    if (key === S.marksKey) return;
+    S.marksKey = key;
+    try {
+      var m = M.markersOf({ symbol: S.opts.symbol, provider: S.opts.providerSymbol, bars: S.daily ? S.daily.bars : null, asOf: S.daily ? S.daily.asOf : null,
+        closesOnly: S.closesMode ? S.opts.closesOnly : null, qqq: QQQ.data });
+      S.marks = Array.isArray(m) ? m : [];
+    } catch (e) { S.marks = []; }
+  }
+  function applyMarks() {
+    var M = model();
+    S.shown = S.hidden.indexOf("arrows") >= 0 || !S.bars.length || !M ? [] : marksFor(S.tf, S.bars, S.marks, M.ARROW);
+    if (!S.markerApi) return;
+    try { S.markerApi.setMarkers(S.shown); } catch (e) { /* the chart is going away */ }
+  }
+  function arrowsTitle() {
+    var M = model(), off = S.hidden.indexOf("arrows") >= 0;
+    if (!M) return "ไม่มีลูกศรสัญญาณบนหน้านี้";
+    if (S.opts && !signalModel()) return "ไม่มีสัญญาณสำหรับสินทรัพย์นี้ — Model 8 ใช้กับหุ้น · 7C ใช้กับ BTC / ETH";
+    if (INTRADAY[S.tf]) return "ลูกศรแสดงบนกราฟรายวัน สัปดาห์ และเดือน";
+    var t = "ลูกศรสัญญาณ " + (is7C() ? "Model 7C แบบการ์ดคริปโต" : "Model 8 แบบหน้า /model8") + " · กดเพื่อ" + (off ? "แสดง" : "ซ่อน");
+    if (!is7C() && !QQQ.data) t += "\nQQQ: ยังไม่รู้ราคา — ยังไม่แสดงลูกศรครึ่งไม้";
+    return t;
+  }
+  function refreshArrowBtn() {
+    var lnBox = el(ids().lines), b = lnBox && lnBox.querySelector('[data-line="arrows"]');
+    if (b) b.title = arrowsTitle();
+  }
+  function updateMarks() {
+    computeMarks();
+    applyMarks();
+    refreshArrowBtn();
+  }
+  // the replay is the slow part (BTC's 1,500 days ≈ 0.6 s · Task 5 real data): in a browser the candles paint first and
+  // the arrows follow one frame later (requestAnimationFrame → a task) · triggers meanwhile share that one run · a chart
+  // dropped meanwhile (another symbol) skips it · no requestAnimationFrame (Node tests) → at once
+  function scheduleMarks() {
+    var R = root, chart = S.chart;
+    if (!R || typeof R.requestAnimationFrame !== "function" || typeof R.setTimeout !== "function" || !chart) { updateMarks(); return; }
+    refreshArrowBtn();
+    if (S.marksPending) return;
+    S.marksPending = true;
+    R.requestAnimationFrame(function () {
+      R.setTimeout(function () {
+        if (S.chart !== chart) return;
+        S.marksPending = false;
+        updateMarks();
+        renderReadout();
+      }, 0);
+    });
+  }
+  function markHtml(bar) {
+    var M = model(), out = "";
+    if (!bar || !M || !M.ARROW) return "";
+    S.shown.forEach(function (m) {
+      var A = M.ARROW[m.kind];
+      if (m.time !== bar.time || !A) return;
+      out += '<span class="a360-rd-mark is-' + esc(A.tone) + '">' + esc(A.icon + " " + A.label) + " · Model " + esc(m.model) + "</span>";
+    });
+    return out;
   }
   function chipHtml() {
     var b = S.badge;
@@ -381,6 +493,7 @@
     S.bars = [];
     S.L = null;
     S.cursor = null;
+    applyMarks();
     renderReadout();
     renderNote();
   }
@@ -410,6 +523,7 @@
       S.series[k].setData(bars.map(function (b, i) { return finite(arr[i]) ? { time: b.time, value: arr[i] } : { time: b.time }; }));
       S.series[k].applyOptions({ visible: S.hidden.indexOf(k) < 0 });
     });
+    applyMarks();
     var ts = S.chart.timeScale();
     ts.applyOptions({ timeVisible: !!INTRADAY[S.tf], secondsVisible: false });
     if (fit) ts.setVisibleLogicalRange({ from: Math.max(0, bars.length - 150), to: bars.length + 5 });
@@ -447,6 +561,7 @@
       var hit = fresh15m();
       S.forming = hit ? formingDays(S.dayFinal, hit) : [];
       computeBadge();   // the label follows the fresh closes
+      scheduleMarks();  // …and so do the arrows (Review Focus 4)
       if (token === TOKEN && S.tf === "D") drawDay(false);
       else renderReadout();
       refreshQqq(chart); // a cutoff passed for the daily payload → QQQ's copy may stop a day short too (final review I1)
@@ -482,7 +597,8 @@
         box.innerHTML = head +
           (S.closesMode ? cell("C", r.c) : cell("O", r.o) + cell("H", r.h) + cell("L", r.l) + cell("C", r.c)) + chg +
           (S.closesMode ? "" : '<span class="a360-rd-k">Vol</span><span class="a360-rd-v">' + fmtVol(r.vol) + "</span>") +
-          (r.partial ? '<span class="a360-rd-partial">ยังไม่ปิด</span>' : "");
+          (r.partial ? '<span class="a360-rd-partial">ยังไม่ปิด</span>' : "") +
+          markHtml(S.bars[S.cursor == null ? S.bars.length - 1 : S.cursor]);
       }
     }
     var lnBox = el(ids().lines);
@@ -503,6 +619,7 @@
       txt = (lf ? "แท่งปิดล่าสุดที่ระบบใช้ตัดสิน " + thaiDate(lf) : "ยังไม่มีแท่งที่ปิดแล้ว") + (partial ? " · แท่งสุดท้ายยังไม่ปิด" : "");
     } else if (INTRADAY[S.tf]) txt = "เวลาไทย · เส้นคิดจากแท่ง " + TF_LABEL[S.tf] + " (สัญญาณ Model 8 / 7C ใช้แท่งรายวัน)" + (partial ? " · แท่งล่าสุดยังไม่ปิด" : "");
     else txt = "เส้นคิดจากแท่งราย" + TF_LABEL[S.tf] + " (สัญญาณ Model 8 / 7C ใช้แท่งรายวัน)" + (partial ? " · แท่งล่าสุดยังไม่ปิด" : "");
+    if (txt && S.tf === "D" && signalModel()) txt +=" · ลูกศร = สัญญาณวันแรกแบบ" + (is7C() ? "การ์ดคริปโต" : "หน้า /model8") + " (ช่วงต้นกราฟอาจต่างเล็กน้อย)";
     box.textContent = txt;
   }
   function refreshControls() {
@@ -522,6 +639,7 @@
     // a closes-only price line has no up / down candles: the candle key would describe nothing on the chart
     var ck = lnBox && lnBox.querySelector(".a360-candle-key");
     if (ck) ck.hidden = !S.hasOhlc;
+    refreshArrowBtn();
     refreshFs();
     renderReadout();
     renderNote();
@@ -559,10 +677,11 @@
     }
   }
   function toggleLine(k) {
-    if (LINE_KEYS.indexOf(k) < 0) return;
+    if (PREF_KEYS.indexOf(k) < 0) return;
     var i = S.hidden.indexOf(k);
     if (i >= 0) S.hidden.splice(i, 1); else S.hidden.push(k);
-    if (S.series[k]) S.series[k].applyOptions({ visible: S.hidden.indexOf(k) < 0 });
+    if (k === "arrows") applyMarks();
+    else if (S.series[k]) S.series[k].applyOptions({ visible: S.hidden.indexOf(k) < 0 });
     savePrefs(storage(), { tf: S.tf, hidden: S.hidden });
     refreshControls();
   }
@@ -697,6 +816,9 @@
       S.series.volume = S.chart.addSeries(lw.HistogramSeries, { priceFormat: { type: "volume" }, priceLineVisible: false, lastValueVisible: false }, 1);
       try { var panes = S.chart.panes(); if (panes[0] && panes[1]) { panes[0].setStretchFactor(4); panes[1].setStretchFactor(1); } } catch (e) { /* default split */ }
     }
+    try {
+      S.markerApi = typeof lw.createSeriesMarkers === "function" ? lw.createSeriesMarkers(S.closesMode ? S.series.price : S.series.candle, []) : null;
+    } catch (e) { S.markerApi = null; }
     var dashed = lw.LineStyle ? lw.LineStyle.Dashed : 2, solid = lw.LineStyle ? lw.LineStyle.Solid : 0;
     LINE_KEYS.forEach(function (k) {
       S.series[k] = S.chart.addSeries(lw.LineSeries, {
@@ -737,6 +859,8 @@
       TIMEFRAMES: TIMEFRAMES,
       API_INTERVAL: API_INTERVAL,
       LINE_KEYS: LINE_KEYS,
+      PREF_KEYS: PREF_KEYS,
+      marksFor: marksFor,
       finalDaily: finalDaily,
       dailyAsOf: dailyAsOf,
       dailyStale: dailyStale,

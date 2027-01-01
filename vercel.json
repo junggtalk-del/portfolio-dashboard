@@ -101,6 +101,14 @@
       "destination": "/asset.html"
     },
     {
+      "source": "/chart/(.*)",
+      "destination": "/chart.html"
+    },
+    {
+      "source": "/chart",
+      "destination": "/chart.html"
+    },
+    {
       "source": "/bitcoin-monitor",
       "destination": "/bitcoin-monitor.html"
     },

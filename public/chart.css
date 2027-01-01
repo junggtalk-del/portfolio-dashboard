@@ -1,0 +1,42 @@
+/* ==========================================================================
+   Price Chart page (/chart · 2027-01-01) — the /asset chart card on its own page. asset.css (loaded before this file)
+   dresses the card: the root carries .asset-360. This file: the chart's height on its own page, the symbol box in the
+   card header (so it stays in full screen) and its suggestion list, the "no price" message.
+   The list floats over the chart: an opaque dark face in both themes (the card's glass ink is light on dark).
+   ========================================================================== */
+.chart-page .a360-chart-wrap { height: calc(100vh - 300px); min-height: 420px; }
+/* full screen: the card's own flex height (asset.css) — not the page height above */
+.chart-page .a360-chart-card:fullscreen .a360-chart-wrap,
+.chart-page .a360-chart-card.a360-fs-on .a360-chart-wrap { flex: 1 1 auto; height: auto; min-height: 240px; }
+
+/* the symbol box: a pill input, typed in upper case · a hint under it when the text is refused */
+.cp-head { align-items: flex-start; gap: 10px; }
+.cp-sym-box { position: relative; flex: 0 1 18rem; min-width: 12rem; }
+.cp-sym { box-sizing: border-box; width: 100%; min-height: 36px; margin: 0; padding: 7px 14px; border: 0; border-radius: 999px; background: var(--gc-fill, transparent); box-shadow: inset 0 0 0 1px var(--gc-rim, var(--app-muted)); color: var(--gc-ink, var(--app-text)); font-family: var(--gc-font, "Inter", "Noto Sans Thai", system-ui, sans-serif); font-size: 15px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; }
+.cp-sym::placeholder { color: var(--gc-ink-2, var(--app-text-2)); font-weight: 500; letter-spacing: 0; text-transform: none; }
+.cp-sym:hover { box-shadow: inset 0 0 0 1px var(--gc-rim-strong, var(--app-text)); }
+.cp-sym:focus-visible { outline: 2px solid var(--gc-focus, var(--app-accent)); outline-offset: 2px; }
+.cp-hint { margin: 6px 4px 0; font-size: 12px; color: #ffd98a; }
+.cp-hint[hidden] { display: none; }
+
+/* the suggestion list (role listbox): group names in the quiet ink, one row per symbol, the highlighted row lifted */
+.cp-suggest { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; box-sizing: border-box; width: max(100%, 16rem); max-height: min(60vh, 420px); margin: 0; padding: 6px; overflow-y: auto; list-style: none; border-radius: 12px; background: #16161f; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 18px 40px rgba(0, 0, 0, 0.45); color: #f4f4f8; }
+.cp-suggest[hidden] { display: none; }
+.cp-group { padding: 8px 10px 4px; font-size: 11px; font-weight: 600; color: #a9a9bb; }
+.cp-opt { padding: 7px 10px; border-radius: 8px; font-size: 13.5px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer; }
+.cp-opt:hover, .cp-opt.is-active { background: rgba(255, 255, 255, 0.12); }
+
+/* no price for the symbol: the message in the chart box + "ลองใหม่" */
+.cp-fail { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100%; padding: 16px; box-sizing: border-box; text-align: center; font-size: 13.5px; color: var(--mc-text); }
+.cp-fail p { margin: 0; max-width: 32rem; }
+/* a chart already on screen stays: the message floats over its top, with ✕ to take it away */
+.cp-fail.is-over { position: absolute; top: 12px; left: 50%; z-index: 6; transform: translateX(-50%); flex-direction: row; flex-wrap: wrap; gap: 8px 12px; width: max-content; max-width: calc(100% - 24px); height: auto; padding: 8px 10px 8px 14px; border-radius: 12px; background: #16161f; box-shadow: 0 0 0 1px rgba(255, 217, 138, 0.45), 0 12px 32px rgba(0, 0, 0, 0.45); color: #f4f4f8; text-align: left; }
+.cp-fail-x { min-width: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: #a9a9bb; font-size: 13px; cursor: pointer; }
+.cp-fail-x:hover { background: rgba(255, 255, 255, 0.12); color: #f4f4f8; }
+.cp-fail-x:focus-visible { outline: 2px solid #ffd98a; outline-offset: 1px; }
+
+@media (max-width: 480px) {
+  .cp-sym-box { flex: 1 1 100%; min-width: 0; }
+  .cp-head .a360-head-tools { width: 100%; justify-content: flex-end; }
+  .chart-page .a360-chart-wrap { min-height: 360px; }
+}
