@@ -2772,7 +2772,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
     tags[0] === "20261230-r17-sdt-8" && htmls0().every(function (f) { return read(f).indexOf("r16-sdt-8") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r16-sdt-8") >= 0; })]);
   var engPages = htmls0().filter(function (f) { return read(f).indexOf("/system-trading-engine.js?v=") >= 0; });
   t("2026-12-29: every page that loads the engine (" + engPages.join(" · ") + ") loads model8-rules.js after the indicators and right before the engine, with the engine's tag — the engine will not scan without it",
-    engPages.length === 4 && engPages.every(function (f) { var h = read(f), a = h.indexOf('/model8-rules.js?v=' + tags[0] + '"'), b = h.indexOf('/system-trading-engine.js?v=' + tags[0] + '"'), i = h.indexOf("/technical-indicators.js?v="); return i > 0 && a > i && b > a && h.slice(a, b).split("<script").length === 2; }),
+    // 2027-01-01: asset.html joined (the Price Chart's Model 8 / 7C label reads the same rule modules) — 4 → 5
+    engPages.length === 5 && engPages.indexOf("asset.html") >= 0 && engPages.every(function (f) { var h = read(f), a = h.indexOf('/model8-rules.js?v=' + tags[0] + '"'), b = h.indexOf('/system-trading-engine.js?v=' + tags[0] + '"'), i = h.indexOf("/technical-indicators.js?v="); return i > 0 && a > i && b > a && h.slice(a, b).split("<script").length === 2; }),
     engPages.filter(function (f) { var h = read(f); return h.indexOf("/model8-rules.js?v=" + tags[0]) < 0; }));
 
   var nav = read("app-navigation.js");

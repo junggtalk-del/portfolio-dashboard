@@ -71,20 +71,74 @@ html[data-theme="light"] .asset-360 .mc-page-hero .a360-tag { color: var(--app-t
 .asset-360 .mc-card.a360-tiles { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .a360-main-grid { display: grid; grid-template-columns: 1.7fr 1fr; gap: 16px; align-items: start; }
 
-/* chart */
-.a360-chart-wrap { width: 100%; height: 360px; }
-.a360-chart-inner { position: relative; width: 100%; height: 100%; }
-.a360-chart-inner svg { width: 100%; height: 100%; display: block; }
-.a360-ylabel { position: absolute; right: 2px; transform: translateY(-50%); font-size: 10px; color: var(--mc-muted); pointer-events: none; font-variant-numeric: tabular-nums; }
-.a360-srlabel { position: absolute; left: 4px; transform: translateY(-118%); font-size: 9.5px; font-weight: 700; pointer-events: none; }
-.a360-xlabel { position: absolute; bottom: 0; transform: translateX(-50%); font-size: 9px; color: var(--mc-faint); pointer-events: none; white-space: nowrap; }
-/* range = gc-btn gc-btn-ghost pills · the selected one (is-active) takes the white gc-btn face */
-.a360-range { display: flex; gap: 6px; flex-wrap: wrap; }
-.asset-360 .a360-range .gc-btn { padding: 6px 12px; font-size: 12px; }
-.asset-360 .a360-range .gc-btn.is-active { background: #fff; box-shadow: none; color: #0b0b12; font-weight: 700; }
-.a360-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; font-size: 11.5px; color: var(--mc-muted); }
-.a360-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.a360-legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+/* chart — public/asset-chart.js on Lightweight Charts 5.4.0 (2026-12-31: candles + volume · 15m … M · full screen)
+   timeframes = gc-btn gc-btn-ghost pills · the selected one (is-active) takes the white gc-btn face · a row that scrolls
+   sideways on a phone instead of wrapping */
+.a360-fs { display: inline-flex; align-items: center; gap: 6px; }
+.asset-360 .a360-chart-card .a360-fs.gc-btn { padding: 6px 12px; font-size: 12px; }
+/* symbol menu (2027-01-01: PM's held stocks + BTC + ETH, swaps the chart in place) — a ghost pill beside the full-screen
+   button, chevron drawn in the ink colour · the opened list is the system's (white): its text stays dark, not the glass ink */
+.a360-head-tools { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.a360-sym-wrap { position: relative; display: inline-flex; color: var(--gc-ink, var(--app-text)); }
+.a360-sym-wrap::after { content: ""; position: absolute; top: 50%; right: 13px; width: 6px; height: 6px; margin-top: -5px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); pointer-events: none; }
+.a360-sym { box-sizing: border-box; min-height: 32px; max-width: 11rem; margin: 0; padding: 6px 32px 6px 12px; border: 0; border-radius: 999px; background: var(--gc-fill, transparent); box-shadow: inset 0 0 0 1px var(--gc-rim, var(--app-muted)); color: inherit; font-family: var(--gc-font, "Inter", "Noto Sans Thai", system-ui, sans-serif); font-size: 12.5px; font-weight: 700; line-height: 1.2; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.a360-sym:hover { box-shadow: inset 0 0 0 1px var(--gc-rim-strong, var(--app-text)); }
+.a360-sym:focus-visible { outline: 2px solid var(--gc-focus, var(--app-accent)); outline-offset: 2px; }
+.a360-sym option, .a360-sym optgroup { color: #0b0b12; background: #fff; }
+.a360-sym-page { font-size: 12px; font-weight: 600; color: var(--gc-ink, var(--app-text)); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.a360-sym-page[hidden] { display: none; }
+.a360-chart-loading .a360-tv { opacity: 0.45; transition: opacity 0.15s ease; }
+.a360-tf { display: flex; gap: 6px; margin: 0 0 10px; overflow-x: auto; scrollbar-width: none; }
+.a360-tf::-webkit-scrollbar { display: none; }
+.asset-360 .a360-tf .gc-btn { flex: 0 0 auto; padding: 6px 12px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.asset-360 .a360-tf .gc-btn.is-active { background: #fff; box-shadow: none; color: #0b0b12; font-weight: 700; }
+.asset-360 .a360-tf .gc-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+/* readout: the pointed bar (or the last one) — TradingView's top-left line */
+.a360-readout { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-height: 20px; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--mc-text); }
+.a360-rd-sym { font-weight: 700; margin-right: 2px; }
+.a360-rd-k { color: var(--mc-muted); margin-right: 4px; }
+.a360-rd-chg.is-up { color: var(--mc-emerald); }
+.a360-rd-chg.is-down { color: var(--mc-red); }
+.a360-rd-partial { padding: 0 8px; border: 1px solid var(--mc-border); border-radius: 999px; font-size: 11px; color: var(--mc-amber); }
+/* the Model 8 / 7C label (2027-01-01): one chip right after "SYM · TF" — model tag + icon + word, the detail in its
+   hover · tones from the card's lifted status inks · the half lot (◑) and "signals not complete" (○) wear a dashed rim */
+.a360-mz { display: inline-flex; align-items: baseline; gap: 5px; padding: 0 8px; border: 1px solid color-mix(in srgb, currentColor 45%, transparent); border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; cursor: help; }
+.a360-mz b { font-size: 10px; font-weight: 700; opacity: 0.72; }
+.a360-mz.is-buy { color: var(--mc-emerald); }
+.a360-mz.is-half { color: #c8fbe6; border-style: dashed; }
+.a360-mz.is-hold { color: var(--mc-muted); }
+.a360-mz.is-reduce { color: var(--mc-amber); }
+.a360-mz.is-sell { color: var(--mc-red); }
+.a360-mz.is-none { color: var(--mc-muted); border-style: dashed; }
+/* line toggles: swatch + name + value at the pointed bar · off = struck through */
+.a360-lines { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 4px 0 8px; font-size: 11.5px; color: var(--mc-muted); }
+.a360-lines i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
+.a360-candle-key { display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; }
+.a360-candle-key i + i { margin-left: 6px; }
+.a360-candle-key[hidden] { display: none; }
+.a360-line { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 3px 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.a360-line:hover { background: var(--gc-fill, rgba(255, 255, 255, 0.1)); }
+.a360-line.is-off { opacity: 0.45; text-decoration: line-through; }
+.a360-lv { color: var(--mc-text); font-variant-numeric: tabular-nums; }
+.a360-chart-wrap { position: relative; width: 100%; height: 420px; }
+.a360-tv, .a360-tv-chart { position: relative; width: 100%; height: 100%; }
+.a360-tv-wait { display: flex; align-items: center; justify-content: center; height: 100%; font-size: 12.5px; color: var(--mc-muted); }
+/* message over the chart: loading · no bars at this timeframe (+ back to daily) */
+.a360-tv-msg { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; text-align: center; font-size: 13px; color: var(--mc-text); background: rgba(11, 11, 18, 0.6); }
+.a360-tv-msg[hidden] { display: none; }
+.a360-tv-back { padding: 6px 14px; border: 1px solid var(--gc-rim, rgba(255, 255, 255, 0.28)); border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.a360-tv-back:hover { background: var(--gc-fill, rgba(255, 255, 255, 0.1)); }
+.a360-note { min-height: 16px; margin-top: 8px; font-size: 11.5px; color: var(--mc-muted); }
+.a360-credit { margin-top: 2px; font-size: 10.5px; color: var(--mc-faint); }
+.a360-credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+/* full screen: the browser's own (:fullscreen) or, where it has none (iPhone Safari · an iframe that refuses), a fixed
+   overlay (a360-fs-on) — the card keeps its glass face, the chart takes the height left */
+.asset-360 .gc-card.a360-chart-card:fullscreen,
+.asset-360 .gc-card.a360-chart-card.a360-fs-on { width: 100%; height: 100%; margin: 0; border-radius: 0; padding: 14px 16px; }
+.asset-360 .gc-card.a360-chart-card.a360-fs-on { position: fixed; inset: 0; z-index: 1000; height: 100vh; height: 100dvh; }
+.a360-chart-card:fullscreen .a360-chart-wrap,
+.a360-chart-card.a360-fs-on .a360-chart-wrap { flex: 1 1 auto; height: auto; min-height: 240px; }
+body.a360-fs-lock { overflow: hidden; }
 
 /* cells: inside a glass card .a360-ind is a dark well (mission-control.css face through the token map);
    in Technical Indicators each cell is itself a glass tile (gc-card gc-tile) */
@@ -135,4 +189,6 @@ html[data-theme="light"] .asset-360 .mc-page-hero .a360-tag { color: var(--app-t
 }
 @media (max-width: 680px) {
   .a360-ind-grid, .a360-sr-grid { grid-template-columns: 1fr; }
+  .a360-chart-wrap { height: 340px; }
+  .asset-360 .a360-tf .gc-btn { flex: 1 1 0; min-width: 0; padding: 6px 2px; }
 }

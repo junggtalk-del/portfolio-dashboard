@@ -1,0 +1,176 @@
+// public/asset-chart-model.js — the asset chart's Model 8 / 7C label (2027-01-01, the user: "หน้ากราฟ อยากให้ขึ้นข้อมูลตาม
+// model8 ของฉันด้วย ให้เห็นว่าตอนนี้อยู่ในเกณฑ์ไหน ไม่ต้องละเอียด เห็นเป็นสัญลักษณ์ก็ได้นะ … BTC ETH จะเป็น model7c")
+//   node scripts/asset-chart-model-test.js
+// What must stay true: the label says what the site's own rules say —
+//   · Model 8: the kind /model8 shows (lib/public-8-signals.js rowOf: a half event on day 1–3 not older than the walk's
+//     newest event → HALF / HALFSELL, else the zone) — swept over generated prices with QQQ above / below SMA 150 / missing
+//   · BTC / ETH: the zone, since and day of SystemTradingCrypto.scan (the crypto card of /system-daily-trading)
+//   · closes not final at the payload's fetchedAt never count · too few closes → "สัญญาณไม่ครบ" · odd input never throws
+"use strict";
+var path = require("path");
+var PUB = path.join(__dirname, "..", "public");
+global.AITechnicalIndicators = require(path.join(PUB, "technical-indicators.js"));
+var E = require(path.join(PUB, "system-trading-engine.js"));
+var R8 = require(path.join(PUB, "model8-rules.js"));
+var C = require(path.join(PUB, "system-trading-crypto.js"));
+var P7 = require(path.join(__dirname, "..", "lib", "public-7c-signals.js"));
+var P8 = require(path.join(__dirname, "..", "lib", "public-8-signals.js"));
+var M = require(path.join(PUB, "asset-chart-model.js"));
+var pass = 0, fail = 0;
+function t(name, cond, extra) {
+  if (cond) { pass++; console.log("  PASS  " + name); }
+  else { fail++; console.log("  FAIL  " + name + (extra != null ? " — " + JSON.stringify(extra).slice(0, 500) : "")); }
+}
+
+// ---------- generated prices (deterministic)
+function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; var x = Math.imul(seed ^ seed >>> 15, 1 | seed); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; }; }
+var DAY = 86400000;
+// weekdays ending on lastIso (a US stock's calendar) or every day (allDay)
+function datesBack(n, lastIso, allDay) {
+  var out = [], t0 = Date.parse(lastIso + "T00:00:00Z");
+  for (var ms = t0; out.length < n; ms -= DAY) { var wd = new Date(ms).getUTCDay(); if (allDay || (wd !== 0 && wd !== 6)) out.unshift(new Date(ms).toISOString().slice(0, 10)); }
+  return out;
+}
+// a price path with regime changes — the tail is where the crosses land
+function path_(seed, n) {
+  var r = rng(seed), c = 100, drift = 0, out = [];
+  for (var i = 0; i < n; i++) {
+    if (i % 40 === 0) drift = (r() - 0.5) * 0.012;
+    if (i > n - 30 && i % 6 === 0) drift = (r() - 0.5) * 0.03;
+    c = Math.max(1, c * (1 + drift + (r() - 0.5) * 0.03));
+    out.push(Math.round(c * 100) / 100);
+  }
+  return out;
+}
+function bars(dates, closes) { return dates.map(function (d, i) { return { date: d, open: closes[i], high: closes[i] * 1.01, low: closes[i] * 0.99, close: closes[i], volume: 1000 }; }); }
+var LAST = "2026-12-30", ASOF = Date.parse("2026-12-31T12:00:00Z");   // 30 Dec final for a stock (22:00Z) and a coin (00:00Z 31 Dec)
+var D400 = datesBack(400, LAST, false);
+function qqqOf(kind) {
+  if (kind === "none") return null;
+  var cl = D400.map(function (_, i) { return Math.round((kind === "up" ? 300 + i * 0.5 : 600 - i * 0.6) * 100) / 100; });
+  return { bars: bars(D400, cl), asOf: ASOF };
+}
+
+console.log("== modelFor ==");
+t("BTC-USD / BTCUSD / ETH-USD / BTC → 7C · PLTR / PTT.BK / K-USXNDQ-A(A) → 8", M.modelFor("BTCUSD", "BTC-USD") === "7C" && M.modelFor("BTCUSD", "") === "7C" && M.modelFor("ETH-USD", "ETH-USD") === "7C" && M.modelFor("BTC") === "7C" &&
+  M.modelFor("PLTR", "PLTR") === "8" && M.modelFor("PTT.BK", "PTT.BK") === "8" && M.modelFor("K-USXNDQ-A(A)") === "8" && M.modelFor(null, null) === "8");
+
+console.log("== walk = /model7c's ==");
+var zoneSets = [["BUY", "BUY", "REDUCE", "BUY", "SELL", "HOLD", "BUY"], ["REDUCE", "SELL", "BUY", "REDUCE", "REDUCE", "SELL"], [null, "HOLD", "BUY", "HOLD", "REDUCE", "BUY", "SELL", "SELL"]];
+var walkSame = zoneSets.every(function (zs) {
+  var days = zs.map(function (z, i) { return { date: "2026-12-" + (10 + i), zone: z }; }).filter(function (d) { return d.zone; });
+  return JSON.stringify(M.walk(days)) === JSON.stringify(P7.walk(days));
+});
+t("walk(days) gives P7.walk's held + events on three zone runs", walkSame);
+
+console.log("== Model 8 = /model8's kind (sweep) ==");
+var seen = {}, mismatches = [], checked = 0;
+["up", "down", "none"].forEach(function (qk) {
+  var qqq = qqqOf(qk), qqqClean = qqq ? E.cleanSeries(qqq.bars, qqq.asOf) : [];
+  for (var seed = 1; seed <= 400; seed++) {
+    var cl = path_(seed, 400), b = bars(D400, cl);
+    var row = P8.rowOf("X", E.cleanSeries(b, ASOF), qqqClean);
+    var ev = row.event, half = ev && (ev.kind === "HALF" || ev.kind === "HALFSELL") && row.eventBars >= 1 && row.eventBars <= 3;
+    var want = half ? ev.kind : row.zone;
+    var got = M.badgeOf({ symbol: "X", provider: "X", bars: b, asOf: ASOF, qqq: qqq });
+    checked++;
+    seen[String(want) + "/" + qk] = (seen[String(want) + "/" + qk] || 0) + 1;
+    if (!got || got.kind !== want || got.model !== "8" || got.zone !== row.zone) mismatches.push({ seed: seed, qqq: qk, want: want, got: got && got.kind, zone: row.zone, gotZone: got && got.zone });
+  }
+});
+t("1,200 generated stocks × QQQ above / below SMA150 / missing → the same kind as lib/public-8-signals.js rowOf", mismatches.length === 0 && checked === 1200, mismatches.slice(0, 5));
+t("…the sweep reaches every kind: BUY · HOLD · REDUCE · SELL · HALF · HALFSELL (QQQ above SMA150)", ["BUY", "HOLD", "REDUCE", "SELL", "HALF", "HALFSELL"].every(function (k) { return seen[k + "/up"] > 0; }), seen);
+t("…QQQ below SMA150 or missing → never a half kind", !seen["HALF/down"] && !seen["HALFSELL/down"] && !seen["HALF/none"] && !seen["HALFSELL/none"], seen);
+
+console.log("== Model 8 label details ==");
+// find a seed whose half lot is open on day 1–3 with QQQ up, and its twin with QQQ missing
+var Q = qqqOf("up"), halfSeed = null;
+for (var s2 = 1; s2 <= 400 && halfSeed == null; s2++) { var g = M.badgeOf({ symbol: "X", bars: bars(D400, path_(s2, 400)), asOf: ASOF, qqq: Q }); if (g && g.kind === "HALF") halfSeed = s2; }
+var hb = M.badgeOf({ symbol: "NVDA", provider: "NVDA", bars: bars(D400, path_(halfSeed, 400)), asOf: ASOF, qqq: Q });
+t("a half lot on day 1–3 → ◑ ครึ่งไม้ · tone half · tag M8 · day 1–3 · since = the cross date", hb && hb.icon === "◑" && hb.label === "ครึ่งไม้" && hb.tone === "half" && hb.model === "8" && hb.day >= 1 && hb.day <= 3 && /^\d{4}-\d{2}-\d{2}$/.test(hb.since) && hb.qqq === "ok", hb);
+var hn = M.badgeOf({ symbol: "NVDA", provider: "NVDA", bars: bars(D400, path_(halfSeed, 400)), asOf: ASOF, qqq: null });
+t("…the same stock before QQQ is known → its zone, qqq unknown, the hover says QQQ is unknown", hn && hn.kind === hn.zone && hn.qqq === "unknown" && /QQQ/.test(hn.title) && /ไม่รู้/.test(hn.title), hn);
+var bb = M.badgeOf({ symbol: "PLTR", bars: bars(D400, D400.map(function (_, i) { return 50 + i * 0.4; })), asOf: ASOF, qqq: Q });
+t("a steady climb → ▲ ซื้อ · tone buy · all three ✓ in the hover with SMA225 · judged on 30 ธ.ค. 2026 · no ฿", bb && bb.kind === "BUY" && bb.icon === "▲" && bb.label === "ซื้อ" && bb.tone === "buy" &&
+  bb.conds.ema === true && bb.conds.sma === true && bb.conds.roc === true && bb.smaN === 225 && (bb.title.match(/✓/g) || []).length === 3 && /SMA225/.test(bb.title) && /30 ธ\.ค\. 2026/.test(bb.title) && !/฿/.test(bb.title) && /System Daily Trading/.test(bb.title), bb);
+var sb = M.badgeOf({ symbol: "PLTR", bars: bars(D400, D400.map(function (_, i) { return 300 - i * 0.5; })), asOf: ASOF, qqq: Q });
+t("a steady fall → ▼ ขาย · tone sell · ✗ in the hover · since a date, day ≥ 1", sb && sb.kind === "SELL" && sb.icon === "▼" && sb.label === "ขาย" && sb.tone === "sell" && /✗/.test(sb.title) && sb.day >= 1 && /^\d{4}-/.test(sb.since), sb);
+var labels = { HOLD: ["●", "ถือ", "hold"], REDUCE: ["◐", "ลด 50%", "reduce"], HALFSELL: ["▼", "ขาย · ครึ่งไม้", "sell"] }, labelsOk = true;
+Object.keys(labels).forEach(function (k) {
+  for (var s3 = 1; s3 <= 400; s3++) {
+    var x = M.badgeOf({ symbol: "X", bars: bars(D400, path_(s3, 400)), asOf: ASOF, qqq: Q });
+    if (x && x.kind === k) { if (x.icon !== labels[k][0] || x.label !== labels[k][1] || x.tone !== labels[k][2]) labelsOk = false; return; }
+  }
+  labelsOk = false;
+});
+t("HOLD ● ถือ · REDUCE ◐ ลด 50% · HALFSELL ▼ ขาย · ครึ่งไม้ (tones hold / reduce / sell)", labelsOk);
+
+console.log("== the walk's event on / after the half event (built prices) ==");
+// a climb (BUY), a slow fall that stays above SMA 225 (REDUCE — the walk holds a half), then a short tail: EMA 12 crosses
+// up, breaks again, and the close dips under SMA 225 — the walk SELLs the half it holds. Random tails never reach this
+// (60,000 tried); these two tails were found by search from this prefix.
+function builtCase(gap, steps) {
+  var c = [], i;
+  for (i = 0; i < 250; i++) c.push(Math.round(100 * Math.pow(1.003, i) * 100) / 100);
+  for (var k = 0; k < 400; k++) {
+    c.push(Math.round(c[c.length - 1] * 0.9975 * 100) / 100);
+    var sm = global.AITechnicalIndicators.calculateSMA(c, 225);
+    if (c.length > 270 && c[c.length - 1] / sm[sm.length - 1] - 1 < gap) break;
+  }
+  steps.forEach(function (st) { c.push(Math.round(c[c.length - 1] * (1 + st) * 100) / 100); });
+  var dates = datesBack(c.length, LAST, false);
+  var q = { bars: bars(dates, dates.map(function (_, j) { return Math.round((300 + j * 0.5) * 100) / 100; })), asOf: ASOF };
+  var b = bars(dates, c);
+  return { b: b, q: q, row: P8.rowOf("X", E.cleanSeries(b, ASOF), E.cleanSeries(q.bars, ASOF)) };
+}
+var tieC = builtCase(0.004, [0.0311, 0.0105, 0.014, 0.003, 0.0168, -0.0227, -0.0138, -0.0319, 0.0332, -0.0109]);
+var tieB = M.badgeOf({ symbol: "X", bars: tieC.b, asOf: ASOF, qqq: tieC.q });
+t("built: the half lot broke on the day the walk SELLs (a tie) → /model8 says HALFSELL and so does the label (▼ ขาย · ครึ่งไม้)",
+  tieC.row.half && tieC.row.half.state === "broken" && tieC.row.zone === "REDUCE" && tieC.row.event.kind === "HALFSELL" && tieB && tieB.kind === "HALFSELL" && tieB.since === tieC.row.half.since,
+  { row: tieC.row, badge: tieB && tieB.kind });
+var newC = builtCase(0.02, [0.0224, 0.001, 0.0211, 0.0248, 0.0041, -0.0125, -0.0111, -0.0145, -0.0221, -0.0262, 0.0121]);
+var newB = M.badgeOf({ symbol: "X", bars: newC.b, asOf: ASOF, qqq: newC.q });
+t("built: the walk SELLs a day after the half lot broke (walk newer) → /model8 shows the walk's event, so the label is the zone (◐ ลด 50%)",
+  newC.row.half && newC.row.half.state === "broken" && newC.row.zone === "REDUCE" && newC.row.event.kind === "SELL" && newC.row.event.date > newC.row.half.since && newB && newB.kind === "REDUCE",
+  { row: newC.row, badge: newB && newB.kind });
+
+console.log("== closes judged at the payload's fetchedAt ==");
+var climb = D400.map(function (_, i) { return 50 + i * 0.4; });
+var today = bars(datesBack(401, "2026-12-31", false), climb.concat([1]));   // 31 Dec crashes to 1 — not final at ASOF (12:00Z)
+var fb = M.badgeOf({ symbol: "PLTR", bars: today, asOf: ASOF, qqq: Q });
+t("a 31 Dec bar fetched 12:00Z on 31 Dec (not final for a stock) is left out → still BUY on 30 Dec", fb && fb.kind === "BUY" && fb.date === "2026-12-30", fb && { kind: fb.kind, date: fb.date });
+var fb2 = M.badgeOf({ symbol: "PLTR", bars: today, asOf: Date.parse("2026-12-31T22:30:00Z"), qqq: Q });
+t("…fetched after 22:00Z on 31 Dec it counts → SELL on 31 Dec", fb2 && fb2.kind === "SELL" && fb2.date === "2026-12-31", fb2 && { kind: fb2.kind, date: fb2.date });
+
+console.log("== too few closes · closes only · odd input ==");
+var short = M.badgeOf({ symbol: "NEW", bars: bars(D400.slice(-150), climb.slice(-150)), asOf: ASOF, qqq: Q });
+t("150 closes (no SMA225 yet) → ○ สัญญาณไม่ครบ · tone none · hover says 225 closes are needed", short && short.kind === null && short.icon === "○" && short.label === "สัญญาณไม่ครบ" && short.tone === "none" && /225/.test(short.title), short);
+var nav = M.badgeOf({ symbol: "K-USXNDQ-A(A)", closesOnly: { dates: D400, closes: climb }, asOf: null, qqq: null });
+t("a fund's closes only (NAV) → Model 8 zone from them (BUY)", nav && nav.model === "8" && nav.kind === "BUY", nav && nav.kind);
+var odd = [];
+[null, undefined, {}, { bars: null }, { bars: "x" }, { bars: [null, 5, { date: "x", close: "y" }, { date: "2026-12-30", close: null }] }, { closesOnly: { dates: ["2026-12-30"], closes: [""] } }].forEach(function (inp) {
+  try { var r = M.badgeOf(inp); odd.push(r === null ? "null" : r.kind === null ? "none" : "kind:" + r.kind); } catch (e) { odd.push("threw " + e.message); }
+});
+t("null / {} / bars null or junk / a close of \"\" → null (no data) — never a throw, never a zone from 0", odd.every(function (x) { return x === "null"; }), odd);
+var xss = M.badgeOf({ symbol: "<img src=x>", bars: bars(D400, climb), asOf: ASOF, qqq: Q });
+t("the symbol never reaches the hover text (no markup from a URL)", xss && xss.title.indexOf("<img") < 0, xss && xss.title);
+
+console.log("== 7C for BTC / ETH = the crypto card ==");
+var DC = datesBack(400, LAST, true), cOk = true, cSeen = {};
+for (var s4 = 1; s4 <= 120; s4++) {
+  var cb = bars(DC, path_(s4, 400));
+  ["BTC-USD", "ETH-USD"].forEach(function (tk) {
+    var series = {}; series[tk] = cb;
+    var ats = {}; ats[tk] = ASOF;
+    var row = C.scan({ series: series, ats: ats, now: ASOF }).rows.filter(function (r) { return r.ticker === tk; })[0];
+    var got = M.badgeOf({ symbol: tk === "BTC-USD" ? "BTCUSD" : "ETH-USD", provider: tk, bars: cb, asOf: ASOF, qqq: null });
+    cSeen[row.zone] = true;
+    if (!got || got.model !== "7C" || got.kind !== row.zone || got.since !== row.since || got.day !== row.day || got.qqq !== "na" || got.smaN !== 200) cOk = false;
+  });
+}
+t("240 generated coin series → kind / since / day = SystemTradingCrypto.scan's row · tag 7C · SMA200 · never QQQ", cOk && cSeen.BUY && cSeen.SELL && cSeen.REDUCE, cSeen);
+var c7 = M.badgeOf({ symbol: "BTCUSD", provider: "BTC-USD", bars: bars(DC, climb), asOf: ASOF, qqq: Q });
+t("…a coin never shows a half kind, its hover names SMA200 and has no QQQ line", c7 && c7.kind === "BUY" && /SMA200/.test(c7.title) && !/QQQ/.test(c7.title), c7);
+
+console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
+process.exit(fail ? 1 : 0);

@@ -1,0 +1,728 @@
+// public/asset-chart.js — AssetChart.mount: the asset page's TradingView-style chart, drawn with Lightweight Charts
+//   node scripts/asset-chart-mount-test.js
+// Runs asset-chart.js in a vm with a stub LightweightCharts, a hand-driven fetch and a small fake DOM. What must stay
+// true (2026-12-31, the user: candles + volume · 15m 1h 4h 12h D W M · full screen · the Model 7C / 8 lines):
+//   · D = closed daily bars + today's unfinished bar from 15m (flagged "ยังไม่ปิด") · candles, volume on its own pane,
+//     EMA12 / EMA26 / SMA200 / SMA225 from technical-indicators.js
+//   · a fund with closes only: a line, no volume, timeframes other than D disabled
+//   · an older answer arriving after a newer click never replaces the newer chart
+//   · no bars / a failed request → a Thai message in the chart box and a way back to D — never a throw
+//   · the page re-renders often: the same symbol re-attaches the same chart (no new fetch, same timeframe)
+// Vendored library: lightweight-charts 5.4.0 (Apache-2.0) from the npm tarball, sha512 checked against the registry's
+// dist.integrity (sha512-DElrN5H4pUYve0///f+BlhfIZpR9jrBuFp/ti+sawcJZld/0Jy3ydlBg2iDExfYUKP7qyeAkrQtlDuhlMd8LKw==).
+// sha256 of dist/lightweight-charts.standalone.production.js (LF): c46c8cf0ece6dbb2c827220ac3c4f530b839766b3f87ec604c6e4a4587f48cbd
+"use strict";
+var fs = require("fs");
+var path = require("path");
+var vm = require("vm");
+var crypto = require("crypto");
+var ROOT = path.join(__dirname, "..");
+var PUB = path.join(ROOT, "public");
+var LWC_SHA256 = "c46c8cf0ece6dbb2c827220ac3c4f530b839766b3f87ec604c6e4a4587f48cbd";
+var pass = 0, fail = 0;
+function t(name, cond, extra) {
+  if (cond) { pass++; console.log("  PASS  " + name); }
+  else { fail++; console.log("  FAIL  " + name + (extra != null ? " — " + JSON.stringify(extra).slice(0, 500) : "")); }
+}
+var unhandled = [];
+process.on("unhandledRejection", function (e) { unhandled.push(String(e && e.stack || e)); });
+
+// ---------- fake DOM
+function El(tag, attrs) {
+  this.tagName = String(tag).toUpperCase(); this.children = []; this.parentNode = null; this.attrs = {}; this.listeners = {};
+  this.style = {}; this.className = ""; this.innerHTML = ""; this._text = ""; this.disabled = false; this.hidden = false; this.title = "";
+  var self = this;
+  this.classList = {
+    add: function (c) { if (!self.classList.contains(c)) self.className = (self.className + " " + c).trim(); },
+    remove: function (c) { self.className = self.className.split(/\s+/).filter(function (x) { return x && x !== c; }).join(" "); },
+    contains: function (c) { return (" " + self.className + " ").indexOf(" " + c + " ") >= 0; },
+    toggle: function (c, on) { var want = on == null ? !self.classList.contains(c) : !!on; if (want) self.classList.add(c); else self.classList.remove(c); return want; }
+  };
+  for (var k in attrs || {}) this.setAttribute(k, attrs[k]);
+}
+Object.defineProperty(El.prototype, "textContent", {
+  get: function () { return this._text + this.children.map(function (c) { return c.textContent; }).join(""); },
+  set: function (v) { this.children.forEach(function (c) { c.parentNode = null; }); this.children = []; this._text = String(v); }
+});
+El.prototype.appendChild = function (c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.children.push(c); return c; };
+El.prototype.removeChild = function (c) { var i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentNode = null; return c; };
+El.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); };
+El.prototype.getAttribute = function (k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; };
+El.prototype.removeAttribute = function (k) { delete this.attrs[k]; };
+El.prototype.hasAttribute = function (k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); };
+El.prototype.addEventListener = function (type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); };
+El.prototype.removeEventListener = function (type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(function (f) { return f !== fn; }); };
+El.prototype.contains = function (n) { while (n) { if (n === this) return true; n = n.parentNode; } return false; };
+function matches(el, sel) {
+  var m;
+  if ((m = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(sel))) return el.getAttribute(m[1]) != null && (m[2] == null || el.getAttribute(m[1]) === m[2]);
+  if ((m = /^\.([\w-]+)$/.exec(sel))) return el.classList.contains(m[1]);
+  if ((m = /^#([\w-]+)$/.exec(sel))) return el.id === m[1];
+  return el.tagName === sel.toUpperCase();
+}
+El.prototype.querySelectorAll = function (sel) {
+  var out = [];
+  (function walk(n) { n.children.forEach(function (c) { if (matches(c, sel)) out.push(c); walk(c); }); })(this);
+  return out;
+};
+El.prototype.querySelector = function (sel) { return this.querySelectorAll(sel)[0] || null; };
+function textOf(n) { return n.textContent + " " + n.innerHTML + " " + n.children.map(textOf).join(" "); }
+
+// ---------- stub Lightweight Charts
+function stubLW(log) {
+  function series(kind, opts, pane) {
+    return { kind: kind, opts: Object.assign({}, opts || {}), pane: pane || 0, data: null, sets: 0, applied: [],
+      setData: function (d) { this.data = d; this.sets++; },
+      applyOptions: function (o) { this.applied.push(o); Object.assign(this.opts, o); },
+      priceScale: function () { return { applyOptions: function () {} }; } };
+  }
+  return {
+    CandlestickSeries: { type: "Candlestick" }, HistogramSeries: { type: "Histogram" }, LineSeries: { type: "Line" },
+    LineStyle: { Solid: 0, Dotted: 1, Dashed: 2, LargeDashed: 3 }, CrosshairMode: { Normal: 0, Magnet: 1 },
+    createChart: function (node, opts) {
+      var c = { node: node, opts: opts, series: [], removed: false, crosshair: [], range: null, tsOpts: [], stretch: [],
+        addSeries: function (def, o, pane) { var s = series(def.type, o, pane); this.series.push(s); return s; },
+        removeSeries: function (s) { this.series = this.series.filter(function (x) { return x !== s; }); },
+        subscribeCrosshairMove: function (fn) { this.crosshair.push(fn); },
+        unsubscribeCrosshairMove: function (fn) { this.crosshair = this.crosshair.filter(function (f) { return f !== fn; }); },
+        timeScale: function () { var self = this; return { setVisibleLogicalRange: function (r) { self.range = r; }, getVisibleLogicalRange: function () { return self.range; }, applyOptions: function (o) { self.tsOpts.push(o); } }; },
+        panes: function () { var self = this; return [0, 1].map(function (i) { return { setStretchFactor: function (f) { self.stretch[i] = f; }, setHeight: function () {} }; }); },
+        applyOptions: function () {},
+        remove: function () { this.removed = true; }
+      };
+      log.charts.push(c);
+      return c;
+    }
+  };
+}
+
+var MODEL_FILES = ["model8-rules.js", "system-trading-engine.js", "system-trading-crypto.js", "asset-chart-model.js"];
+
+// ---------- boot a fresh page
+function boot(o) {
+  o = o || {};
+  var log = { charts: [], fetches: [], pending: [], fsChanges: [] };
+  var body = new El("body");
+  var docListeners = {};
+  var document = {
+    body: body, documentElement: new El("html"), fullscreenElement: null, fullscreenEnabled: true,
+    getElementById: function (id) { return body.querySelector("#" + id); },
+    createElement: function (tag) { return new El(tag); },
+    createTextNode: function (s) { var n = new El("#text"); n._text = String(s); return n; },
+    addEventListener: function (type, fn) { (docListeners[type] = docListeners[type] || []).push(fn); },
+    removeEventListener: function (type, fn) { docListeners[type] = (docListeners[type] || []).filter(function (f) { return f !== fn; }); },
+    exitFullscreen: function () { document.fullscreenElement = null; fireDoc("fullscreenchange", {}); return Promise.resolve(); }
+  };
+  function fireDoc(type, ev) { (docListeners[type] || []).slice().forEach(function (f) { f(ev); }); }
+  var store = {};
+  var window = {
+    document: document,
+    localStorage: { getItem: function (k) { return k in store ? store[k] : null; }, setItem: function (k, v) { store[k] = String(v); }, removeItem: function (k) { delete store[k]; } },
+    getComputedStyle: function () { return { color: "rgb(203, 213, 225)", getPropertyValue: function () { return ""; } }; },
+    fetch: function (url) {
+      log.fetches.push(url);
+      if (o.responder) {
+        var r = o.responder(url);
+        if (r instanceof Error) return Promise.reject(r);
+        return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(r); } });
+      }
+      var d = {}; d.promise = new Promise(function (res, rej) { d.resolve = res; d.reject = rej; });
+      log.pending.push({ url: url, answer: function (payload) { d.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(payload); } }); }, fail: function (e) { d.reject(e || new Error("network")); } });
+      return d.promise;
+    },
+    LightweightCharts: stubLW(log),
+    setTimeout: setTimeout, clearTimeout: clearTimeout
+  };
+  window.window = window;
+  var ctx = vm.createContext({ window: window, document: document, console: console, Promise: Promise, setTimeout: setTimeout, clearTimeout: clearTimeout });
+  // o.model: the Model 8 / 7C label's modules too (asset.html's order) — off by default, so the request counts above stay
+  var files = ["technical-indicators.js"].concat(o.model ? MODEL_FILES : []).concat(["asset-chart.js"]);
+  files.forEach(function (f) { vm.runInContext(fs.readFileSync(path.join(PUB, f), "utf8"), ctx, { filename: f }); });
+  // o.now: the page's clock (ms) — Date.now inside the page only; setNow moves it
+  if (o.now != null) { ctx.__now = o.now; vm.runInContext("Date.now = function () { return __now; };", ctx); }
+  return { AC: window.AssetChart, window: window, document: document, body: body, log: log, store: store, fireDoc: fireDoc,
+    setNow: function (ms) { ctx.__now = ms; } };
+}
+var TF = ["15m", "1h", "4h", "12h", "D", "W", "M"], LK = ["ema12", "ema26", "sma200", "sma225"];
+var IDS = { tf: "a360Tf", readout: "a360Readout", lines: "a360Lines", note: "a360Note", fs: "a360Fs", card: "a360ChartCard" };
+function page(P) {
+  P.body.children.slice().forEach(function (c) { P.body.removeChild(c); });
+  var card = new El("section", { id: "a360ChartCard", class: "gc-card gc-neutral" });
+  var tf = new El("div", { id: "a360Tf" });
+  TF.forEach(function (k) { tf.appendChild(new El("button", { "data-tf": k })); });
+  var readout = new El("div", { id: "a360Readout" });
+  var lines = new El("div", { id: "a360Lines" });
+  lines.appendChild(new El("span", { class: "a360-candle-key" }));
+  LK.forEach(function (k) { var b = new El("button", { "data-line": k, "aria-pressed": "true" }); b.appendChild(new El("span", { class: "a360-lv" })); lines.appendChild(b); });
+  var host = new El("div", { id: "a360Chart" }), note = new El("div", { id: "a360Note" }), fsb = new El("button", { id: "a360Fs" });
+  [tf, readout, lines, host, note, fsb].forEach(function (c) { card.appendChild(c); });
+  P.body.appendChild(card);
+  return { card: card, tf: tf, readout: readout, lines: lines, host: host, note: note, fs: fsb,
+    btn: function (k) { return tf.querySelector('[data-tf="' + k + '"]'); }, line: function (k) { return lines.querySelector('[data-line="' + k + '"]'); } };
+}
+function click(el) {
+  var ev = { type: "click", target: el, preventDefault: function () {}, stopPropagation: function () {} };
+  for (var n = el; n; n = n.parentNode) (n.listeners.click || []).slice().forEach(function (f) { f(ev); });
+}
+function flush() { return new Promise(function (r) { setImmediate(r); }).then(function () { return new Promise(function (r) { setImmediate(r); }); }); }
+function seriesOf(chart, kind) { return chart.series.filter(function (s) { return s.kind === kind; }); }
+
+var DAY = 86400000;
+function dailyBars(n, lastIso) {
+  var out = [], last = Date.parse(lastIso + "T00:00:00Z");
+  for (var i = n - 1; i >= 0; i--) {
+    var d = new Date(last - i * DAY).toISOString().slice(0, 10), c = 100 + Math.sin(i / 9) * 8 + (n - i) * 0.2;
+    out.push({ date: d, open: +(c - 0.5).toFixed(2), high: +(c + 1.5).toFixed(2), low: +(c - 1.5).toFixed(2), close: +c.toFixed(2), volume: 1000000 + i });
+  }
+  return out;
+}
+var DAILY = dailyBars(300, "2026-12-29");
+var S = function (iso) { return Date.parse(iso) / 1000; };
+var P15 = { symbol: "PLTR", interval: "15m", gmtoffset: -18000, allDay: false, partialLast: true, bars: [
+  { t: S("2026-12-30T14:30:00Z"), open: 200.5, high: 203.25, low: 199.75, close: 202.1, volume: 1500000 },
+  { t: S("2026-12-30T14:45:00Z"), open: 202.1, high: 204.4, low: 201, close: 203.9, volume: 900000 }] };
+function p1h(base, n) { var out = []; for (var i = 0; i < n; i++) out.push({ t: S("2026-12-29T14:30:00Z") + i * 3600, open: base + i, high: base + i + 1, low: base + i - 1, close: base + i + 0.5, volume: 10 + i }); return { interval: "1h", gmtoffset: -18000, allDay: false, partialLast: false, bars: out }; }
+function opts(extra) { var o = { symbol: "PLTR", providerSymbol: "PLTR", cur: "USD", dailyBars: DAILY, closesOnly: null, ids: IDS }; for (var k in extra || {}) o[k] = extra[k]; return o; }
+
+// ---------- the real asset page in the same vm: its #asset360 root rebuilds the chart card on every render, as the
+// browser does when innerHTML is replaced (only the chart card's ids matter here)
+function bootPage(o) {
+  o = o || {};
+  var log = { charts: [], fetches: [] }, winL = {}, docL = {};
+  var body = new El("body"), root = new El("main", { id: "asset360" });
+  var html = "", renders = 0;
+  Object.defineProperty(root, "innerHTML", {
+    get: function () { return html; },
+    set: function (v) {
+      html = String(v); renders++;
+      root.textContent = "";
+      if (html.indexOf('id="a360Chart"') < 0) return;
+      var card = new El("section", { id: "a360ChartCard" });
+      var tf = new El("div", { id: "a360Tf" });
+      TF.forEach(function (k) { tf.appendChild(new El("button", { "data-tf": k })); });
+      var lines = new El("div", { id: "a360Lines" });
+      LK.forEach(function (k) { var b = new El("button", { "data-line": k }); b.appendChild(new El("span", { class: "a360-lv" })); lines.appendChild(b); });
+      var host = new El("div", { id: "a360Chart" }), wait = new El("div", { class: "a360-tv-wait" });
+      wait.textContent = "กำลังโหลดกราฟ…"; host.appendChild(wait); // as the page's markup has it
+      [tf, new El("div", { id: "a360Readout" }), lines, host, new El("div", { id: "a360Note" }), new El("button", { id: "a360Fs" })].forEach(function (c) { card.appendChild(c); });
+      // the symbol menu (2027-01-01) + its "เปิดหน้า X ›" link, read back from the markup
+      if (html.indexOf('id="a360Sym"') >= 0) {
+        var sel = new El("select", { id: "a360Sym" }), sm = /<option value="([^"]*)" selected>/.exec(html);
+        sel.value = sm ? sm[1] : "";
+        card.appendChild(sel);
+      }
+      var lm = /<a class="a360-sym-page" id="a360SymPage" href="([^"]*)"( hidden)?>([^<]*)<\/a>/.exec(html);
+      if (lm) { var lk = new El("a", { id: "a360SymPage" }); lk.href = lm[1]; lk.hidden = !!lm[2]; lk.textContent = lm[3]; card.appendChild(lk); }
+      root.appendChild(card);
+    }
+  });
+  body.appendChild(root);
+  var daily = null, dailies = [];
+  var document = {
+    body: body, readyState: "complete", fullscreenElement: null, fullscreenEnabled: true,
+    getElementById: function (id) { return id === "asset360" ? root : body.querySelector("#" + id); },
+    createElement: function (tag) { return new El(tag); },
+    addEventListener: function (ty, fn) { (docL[ty] = docL[ty] || []).push(fn); }, removeEventListener: function () {},
+    querySelector: function () { return null; }, querySelectorAll: function () { return []; }
+  };
+  var closes = [], dates = [];
+  for (var i = 0; i < 260; i++) { closes.push(Math.round((100 + i * 0.3) * 100) / 100); dates.push(new Date(Date.UTC(2025, 7, 1) + i * DAY).toISOString().slice(0, 10)); }
+  var snapshot = {
+    assets: [{ ticker: "NVDA", canonicalSymbol: "NVDA", displaySymbol: o.displaySymbol || "NVDA", name: "NVIDIA", asset_type: "US Stock" }],
+    historicalData: { NVDA: { closes: closes, dates: dates, volumes: closes.map(function () { return 1000000; }), latestClose: closes[259] } },
+    technicalSignals: { NVDA: { latestClose: closes[259], latestDate: dates[259] } }, rsiSignals: {}, portfolioHoldings: { data: o.holdings || [] }, exposureMap: {}, marketRisk: {}
+  };
+  if (o.pltrData) { // PLTR has its own asset page (snapshot data) — its closes are 2× NVDA's
+    snapshot.historicalData.PLTR = { closes: closes.map(function (c) { return c * 2; }), dates: dates, latestClose: closes[259] * 2 };
+    snapshot.technicalSignals.PLTR = { latestClose: closes[259] * 2, latestDate: dates[259] };
+  }
+  var store = {};
+  var win = {
+    document: document, location: { pathname: "/asset/NVDA", hostname: "localhost", search: "" },
+    addEventListener: function (ty, fn) { (winL[ty] = winL[ty] || []).push(fn); }, removeEventListener: function () {},
+    localStorage: { getItem: function (k) { return k in store ? store[k] : null; }, setItem: function (k, v) { store[k] = String(v); } },
+    getComputedStyle: function () { return { color: "rgb(203, 213, 225)" }; },
+    PortfolioDataSnapshot: { read: function () { return snapshot; }, freshness: function () { return { key: "fresh", thai: "ข้อมูลสด" }; } },
+    fetch: function (url) {
+      log.fetches.push(url);
+      if (/days=1500/.test(url)) return new Promise(function (res, rej) { daily = { url: url, res: res, rej: rej }; dailies.push(daily); });
+      return Promise.resolve({ ok: true, json: function () { return Promise.resolve(/interval=15m/.test(url) ? P15 : { bars: [] }); } });
+    },
+    LightweightCharts: stubLW(log),
+    console: { log: function () {}, debug: function () {}, warn: function () {}, error: console.error },
+    setTimeout: setTimeout, clearTimeout: clearTimeout, Promise: Promise, Intl: Intl
+  };
+  win.window = win; win.self = win;
+  var ctx = vm.createContext(win), ok = true;
+  ["technical-indicators.js"].concat(o.model ? MODEL_FILES : []).concat(["foreign-sleeve.js", "asset-chart-picker.js", "asset-chart.js", "asset-page.js"]).forEach(function (f) {
+    try { vm.runInContext(fs.readFileSync(path.join(PUB, f), "utf8"), ctx, { filename: f }); } catch (e) { ok = false; console.log("   could not run " + f + ": " + e.message); }
+  });
+  // sym given → the newest daily request for that provider symbol · else the newest daily request
+  function pendingOf(sym) {
+    if (!sym) return daily;
+    for (var i = dailies.length - 1; i >= 0; i--) if (dailies[i].url.indexOf("symbol=" + encodeURIComponent(sym) + "&") >= 0) return dailies[i];
+    return null;
+  }
+  return {
+    ok: ok, win: win, doc: document, log: log, snapshot: snapshot,
+    get renders() { return renders; },
+    get html() { return html; },
+    fire: function (ty) { (winL[ty] || []).slice().forEach(function (fn) { fn({}); }); },
+    fireDoc: function (ty, ev) { (docL[ty] || []).slice().forEach(function (fn) { fn(ev || {}); }); },
+    answerDaily: function (payload, sym) {
+      var d = pendingOf(sym);
+      if (!d) return;
+      if (o.dailyFails) d.res({ ok: false, json: function () { return Promise.resolve(null); } });
+      else d.res({ ok: true, json: function () { return Promise.resolve(payload); } });
+    },
+    failDaily: function (sym) { var d = pendingOf(sym); if (d) d.res({ ok: false, json: function () { return Promise.resolve(null); } }); }
+  };
+}
+
+(async function () {
+  console.log("== vendored library ==");
+  var V = path.join(PUB, "vendor", "lightweight-charts");
+  var js = fs.existsSync(path.join(V, "lightweight-charts.standalone.production.js")) ? fs.readFileSync(path.join(V, "lightweight-charts.standalone.production.js"), "utf8").replace(/\r\n/g, "\n") : "";
+  t("lightweight-charts.standalone.production.js sha256 = the 5.4.0 tarball's (line endings ignored)", crypto.createHash("sha256").update(js, "utf8").digest("hex") === LWC_SHA256);
+  t("LICENSE (Apache 2.0) and NOTICE (TradingView attribution) beside it", fs.existsSync(path.join(V, "LICENSE")) && /Apache License/.test(fs.readFileSync(path.join(V, "LICENSE"), "utf8")) && /TradingView/.test(fs.existsSync(path.join(V, "NOTICE")) ? fs.readFileSync(path.join(V, "NOTICE"), "utf8") : ""));
+
+  console.log("== mount D with daily OHLC ==");
+  var A = boot(), pg = page(A);
+  t("AssetChart.mount / setTimeframe / isFullscreen / dispose exist", typeof A.AC.mount === "function" && typeof A.AC.setTimeframe === "function" && typeof A.AC.isFullscreen === "function" && typeof A.AC.dispose === "function");
+  if (typeof A.AC.mount !== "function") { console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed"); process.exit(1); }
+  A.AC.mount(pg.host, opts());
+  await flush();
+  var ch = A.log.charts[0];
+  var candle = ch && seriesOf(ch, "Candlestick")[0], vol = ch && seriesOf(ch, "Histogram")[0], lineS = ch ? seriesOf(ch, "Line") : [];
+  t("one chart · attribution logo on · candles + a volume histogram on pane 1 + 4 lines on pane 0", A.log.charts.length === 1 && ch.opts.layout.attributionLogo === true && !!candle && !!vol && vol.pane === 1 && lineS.length === 4 && lineS.every(function (s) { return s.pane === 0; }), ch && ch.series.map(function (s) { return s.kind + "@" + s.pane; }));
+  t("before the 15m answer: candles = the 300 closed daily bars, time YYYY-MM-DD", candle.data.length === 300 && candle.data[299].time === "2026-12-29", candle && candle.data && candle.data.length);
+  t("D asks for 15m bars (today's unfinished bar): /api/ohlc?symbol=PLTR&interval=15m", A.log.fetches.length === 1 && A.log.fetches[0] === "/api/ohlc?symbol=PLTR&interval=15m", A.log.fetches);
+  A.log.pending[0].answer(P15);
+  await flush();
+  var last = candle.data[candle.data.length - 1];
+  t("…once it answers: 301 candles, the last 2026-12-30 built from the 15m bars", candle.data.length === 301 && last.time === "2026-12-30" && last.open === 200.5 && last.high === 204.4 && last.low === 199.75 && last.close === 203.9, last);
+  t("volume aligned with the candles, values from the bars", vol.data.length === 301 && vol.data[300].value === 2400000 && vol.data[0].value === DAILY[0].volume, vol.data && vol.data[300]);
+  var closes = DAILY.map(function (b) { return b.close; }).concat([203.9]);
+  var TI = A.window.AITechnicalIndicators, e12 = TI.calculateEMA(closes, 12), s225 = TI.calculateSMA(closes, 225);
+  var byColor = {}; lineS.forEach(function (s) { byColor[s.opts.color] = s; });
+  var sEma12 = byColor["#f59e0b"], sSma200 = byColor["#64748b"], sSma225 = byColor["#0ea5e9"];
+  t("EMA12 line = technical-indicators.js on the same closes · bars without a value sent as { time } only", !!sEma12 && sEma12.data.length === 301 && sEma12.data[300].value === e12[300] && !("value" in sEma12.data[0]) && sEma12.data[11].value === e12[11], sEma12 && sEma12.data.slice(10, 12));
+  t("SMA225 #0ea5e9 · SMA200 #64748b dashed · EMA26 #a855f7 · none shows a price line or last value", !!sSma225 && sSma225.data[300].value === s225[300] && !!sSma200 && sSma200.opts.lineStyle === 2 && !!byColor["#a855f7"] && lineS.every(function (s) { return s.opts.priceLineVisible === false && s.opts.lastValueVisible === false; }));
+  t("candle colours up #10b981 / down #f43f5e", candle.opts.upColor === "#10b981" && candle.opts.downColor === "#f43f5e", candle.opts);
+  t("zoom on load: the last ~150 bars", ch.range && ch.range.to > 300 && ch.range.from >= 140 && ch.range.from <= 160, ch.range);
+  var rd = textOf(pg.readout);
+  t("readout of the last bar: symbol · O H L C · Vol · \"ยังไม่ปิด\"", /PLTR/.test(rd) && /200\.50/.test(rd) && /204\.40/.test(rd) && /199\.75/.test(rd) && /203\.90/.test(rd) && /2\.4M/.test(rd) && /ยังไม่ปิด/.test(rd), rd);
+  t("note under the chart: the last closed bar the system uses + the last bar is unfinished", /แท่งปิดล่าสุดที่ระบบใช้ตัดสิน 29 ธ\.ค\. 2026/.test(pg.note.textContent) && /ยังไม่ปิด/.test(pg.note.textContent), pg.note.textContent);
+  t("line values in the lines bar (EMA12 shown, SMA225 a number with 301 bars)", /\d/.test(pg.line("ema12").querySelector(".a360-lv").textContent) && /\d/.test(pg.line("sma225").querySelector(".a360-lv").textContent), pg.line("ema12").querySelector(".a360-lv").textContent);
+  t("the D button is the active one (aria-pressed)", pg.btn("D").getAttribute("aria-pressed") === "true" && pg.btn("1h").getAttribute("aria-pressed") === "false");
+  ch.crosshair.forEach(function (f) { f({ point: { x: 10, y: 10 }, logical: 0, time: DAILY[0].date }); });
+  t("crosshair on bar 0 → readout shows bar 0 (no change %)", textOf(pg.readout).indexOf(DAILY[0].open.toFixed(2)) >= 0 && !/ยังไม่ปิด/.test(textOf(pg.readout)), textOf(pg.readout));
+  ch.crosshair.forEach(function (f) { f({ point: undefined, logical: undefined }); });
+  t("crosshair gone → back to the last bar", /203\.90/.test(textOf(pg.readout)));
+
+  console.log("== timeframes ==");
+  var B = boot({ responder: function (url) { return /interval=1h/.test(url) ? p1h(50, 20) : /interval=15m/.test(url) ? P15 : { bars: [] }; } }), pb = page(B);
+  B.AC.mount(pb.host, opts());
+  await flush();
+  click(pb.btn("1h"));
+  await flush();
+  var cB = seriesOf(B.log.charts[0], "Candlestick")[0];
+  t("click 1h → /api/ohlc?symbol=PLTR&interval=1h · candles at t + 7 h (Thai time)", B.log.fetches.indexOf("/api/ohlc?symbol=PLTR&interval=1h") >= 0 && cB.data.length === 20 && cB.data[0].time === S("2026-12-29T14:30:00Z") + 25200, cB.data && cB.data[0]);
+  t("time axis shows hours on 1h", B.log.charts[0].tsOpts.some(function (x) { return x.timeVisible === true; }));
+  t("note on 1h: Thai time · lines from 1h bars (signals use daily bars)", /เวลาไทย/.test(pb.note.textContent) && /Model 8/.test(pb.note.textContent), pb.note.textContent);
+  t("the choice is remembered (assetChart_v1 tf 1h)", JSON.parse(B.store.assetChart_v1 || "{}").tf === "1h", B.store);
+  var nFetch = B.log.fetches.length;
+  click(pb.btn("D")); await flush(); click(pb.btn("1h")); await flush();
+  t("back to 1h within 60 s → no new 1h request (kept in memory)", B.log.fetches.filter(function (u) { return /interval=1h/.test(u); }).length === 1, B.log.fetches.slice(nFetch));
+  await B.AC.setTimeframe("2h");
+  t("setTimeframe of an unknown timeframe → nothing happens", B.log.fetches.length === nFetch && pb.btn("1h").getAttribute("aria-pressed") === "true");
+
+  console.log("== out-of-order answers ==");
+  var C = boot(), pc = page(C);
+  C.AC.mount(pc.host, opts());
+  await flush();
+  C.log.pending[0].answer(P15); await flush();
+  click(pc.btn("1h")); click(pc.btn("4h"));
+  await flush();
+  var q1h = C.log.pending.filter(function (p) { return /interval=1h/.test(p.url); })[0], q4h = C.log.pending.filter(function (p) { return /interval=4h/.test(p.url); })[0];
+  var four = p1h(400, 5); four.interval = "4h";
+  q4h.answer(four); await flush();
+  q1h.answer(p1h(50, 20)); await flush();
+  var cC = seriesOf(C.log.charts[0], "Candlestick")[0];
+  t("1h then 4h clicked, 1h answers last → the chart shows the 4h bars, 4h active", cC.data.length === 5 && cC.data[0].open === 400 && pc.btn("4h").getAttribute("aria-pressed") === "true" && pc.btn("1h").getAttribute("aria-pressed") === "false", { n: cC.data.length, open: cC.data[0] && cC.data[0].open });
+
+  console.log("== no bars / failed request ==");
+  var E = boot(), pe = page(E);
+  E.AC.mount(pe.host, opts({ symbol: "PTT.BK", providerSymbol: "PTT.BK" }));
+  await flush(); E.log.pending[0].answer({ bars: [] }); await flush();
+  t("D still shows its closed bars when the 15m answer is empty (no unfinished bar)", seriesOf(E.log.charts[0], "Candlestick")[0].data.length === 300 && !/ยังไม่ปิด/.test(pe.note.textContent));
+  click(pe.btn("W")); await flush();
+  E.log.pending.filter(function (p) { return /interval=1wk/.test(p.url); })[0].answer({ interval: "1wk", bars: [], error: "Yahoo request failed (429)" });
+  await flush();
+  var box = textOf(pe.host);
+  t("W answers no bars → \"ไม่มีราคาราย สัปดาห์ ของ PTT.BK\" in the chart box", /ไม่มีราคาราย/.test(box) && /สัปดาห์/.test(box) && /PTT\.BK/.test(box), box);
+  var back = pe.host.querySelectorAll("button").filter(function (b) { return /รายวัน/.test(b.textContent); })[0];
+  t("…with a button back to D · the old candles cleared (nothing misleading under the message)", !!back && seriesOf(E.log.charts[0], "Candlestick")[0].data.length === 0);
+  if (back) click(back);
+  await flush();
+  t("the button → D again, candles back, message gone", pe.btn("D").getAttribute("aria-pressed") === "true" && seriesOf(E.log.charts[0], "Candlestick")[0].data.length === 300 && !/ไม่มีราคาราย/.test(textOf(pe.host)));
+  click(pe.btn("15m")); await flush();
+  var p15 = E.log.pending.filter(function (p) { return /interval=15m/.test(p.url); });
+  if (p15.length > 1) p15[p15.length - 1].fail(new Error("offline"));
+  await flush();
+  t("15m from memory (the empty answer) → the same Thai message, no request, no throw", /ไม่มีราคาราย 15 นาที ของ PTT\.BK/.test(textOf(pe.host)) && unhandled.length === 0, { box: textOf(pe.host), unhandled: unhandled });
+  var E2 = boot({ responder: function (url) { return /interval=1h/.test(url) ? new Error("offline") : { bars: [] }; } }), pe2 = page(E2);
+  E2.AC.mount(pe2.host, opts({ symbol: "AAA", providerSymbol: "AAA" })); await flush();
+  click(pe2.btn("1h")); await flush();
+  t("a request that fails → the Thai message, no throw", /ไม่มีราคาราย 1 ชม\. ของ AAA/.test(textOf(pe2.host)) && unhandled.length === 0, { box: textOf(pe2.host), unhandled: unhandled });
+  click(pe2.btn("1h")); await flush();
+  t("…and the failure is not remembered: clicking again asks again", E2.log.fetches.filter(function (u) { return /interval=1h/.test(u); }).length === 2, E2.log.fetches);
+
+  console.log("== closes only (a Thai fund's NAV) ==");
+  var F = boot(), pf = page(F);
+  var dates = DAILY.map(function (b) { return b.date; }), cl = DAILY.map(function (b) { return b.close; });
+  F.AC.mount(pf.host, opts({ symbol: "K-FUND", providerSymbol: "K-FUND", dailyBars: null, closesOnly: { dates: dates, closes: cl } }));
+  await flush();
+  var cF = F.log.charts[0];
+  t("a price line instead of candles · no volume pane · 4 indicator lines", seriesOf(cF, "Candlestick").length === 0 && seriesOf(cF, "Histogram").length === 0 && seriesOf(cF, "Line").length === 5);
+  t("timeframes other than D disabled (with a reason) · D active · no request at all", TF.filter(function (k) { return k !== "D"; }).every(function (k) { return pf.btn(k).disabled === true && pf.btn(k).title; }) && pf.btn("D").disabled === false && F.log.fetches.length === 0, F.log.fetches);
+  click(pf.btn("1h")); await flush();
+  t("clicking a disabled timeframe does nothing", F.log.fetches.length === 0 && pf.btn("D").getAttribute("aria-pressed") === "true");
+  t("the candle key (ขึ้น / ลง) is hidden — a price line has no up / down candles", pf.lines.querySelector(".a360-candle-key").hidden === true);
+  var F3 = boot({ responder: function () { return { bars: [] }; } }), pf3 = page(F3);
+  F3.AC.mount(pf3.host, opts({ dailyBars: null, closesOnly: { dates: dates, closes: cl } })); await flush();
+  F3.AC.mount(pf3.host, opts()); await flush();
+  t("…and shown again when the same box gets candles", pf3.lines.querySelector(".a360-candle-key").hidden === false && seriesOf(F3.log.charts[F3.log.charts.length - 1], "Candlestick").length === 1);
+
+  console.log("== re-render (same symbol) ==");
+  var G = boot({ responder: function (url) { return /interval=4h/.test(url) ? Object.assign(p1h(70, 8), { interval: "4h" }) : /interval=15m/.test(url) ? P15 : { bars: [] }; } }), pg1 = page(G);
+  G.AC.mount(pg1.host, opts()); await flush();
+  click(pg1.btn("4h")); await flush();
+  var nG = G.log.fetches.length, node = pg1.host.children[0], rangeBefore = G.log.charts[0].range;
+  var pg2 = page(G);
+  G.AC.mount(pg2.host, opts());
+  await flush();
+  t("mount again with fresh markup → same chart node moved into the new box · no new chart · no new request", G.log.charts.length === 1 && pg2.host.children[0] === node && G.log.fetches.length === nG, { charts: G.log.charts.length, fetches: G.log.fetches.slice(nG) });
+  t("…timeframe kept (4h active on the new buttons) · zoom untouched · readout and note filled again", pg2.btn("4h").getAttribute("aria-pressed") === "true" && G.log.charts[0].range === rangeBefore && /PLTR/.test(textOf(pg2.readout)) && pg2.note.textContent.length > 0);
+  click(pg2.btn("12h")); await flush();
+  t("the new buttons work (12h asked)", G.log.fetches.some(function (u) { return /interval=12h/.test(u); }));
+  G.AC.mount(page(G).host, opts({ symbol: "MSFT", providerSymbol: "MSFT" }));
+  await flush();
+  t("another symbol → the old chart removed, a new one built", G.log.charts.length === 2 && G.log.charts[0].removed === true && G.log.charts[1].removed === false);
+  var Wt = boot({ responder: function () { return P15; } }), pw1 = page(Wt);
+  function waitText(host) { var w = new El("div", { class: "a360-tv-wait" }); w.textContent = "กำลังโหลดกราฟ…"; host.appendChild(w); }
+  waitText(pw1.host);
+  Wt.AC.mount(pw1.host, opts()); await flush();
+  t("the page's \"กำลังโหลดกราฟ…\" placeholder is replaced by the chart (the box holds only the chart)", pw1.host.children.length === 1 && pw1.host.children[0].className === "a360-tv" && !/กำลังโหลดกราฟ/.test(textOf(pw1.host)), pw1.host.children.map(function (c) { return c.className; }));
+  var pw2 = page(Wt); waitText(pw2.host);
+  Wt.AC.mount(pw2.host, opts()); await flush();
+  t("…and again when the same chart moves into fresh markup", pw2.host.children.length === 1 && pw2.host.children[0].className === "a360-tv" && Wt.log.charts.length === 1, pw2.host.children.map(function (c) { return c.className; }));
+  var G2 = boot({ responder: function () { return { bars: [] }; } }), pq = page(G2);
+  G2.AC.mount(pq.host, opts({ dailyBars: null, closesOnly: { dates: dates, closes: cl } })); await flush();
+  G2.AC.mount(page(G2).host, opts()); await flush();
+  t("same symbol but daily OHLC arrives after a closes-only mount → rebuilt with candles", G2.log.charts.length === 2 && seriesOf(G2.log.charts[1], "Candlestick").length === 1);
+
+  console.log("== line toggle · prefs ==");
+  var H = boot({ responder: function () { return P15; } }), ph = page(H);
+  H.AC.mount(ph.host, opts()); await flush();
+  click(ph.line("sma200"));
+  var s200 = seriesOf(H.log.charts[0], "Line").filter(function (s) { return s.opts.color === "#64748b"; })[0];
+  t("click SMA200 → that series hidden (visible:false) · button aria-pressed false · saved", s200.opts.visible === false && ph.line("sma200").getAttribute("aria-pressed") === "false" && JSON.stringify(JSON.parse(H.store.assetChart_v1).hidden) === "[\"sma200\"]", { opts: s200.opts, store: H.store });
+  click(ph.line("sma200"));
+  t("click again → shown, saved hidden []", s200.opts.visible === true && JSON.parse(H.store.assetChart_v1).hidden.length === 0);
+  var H2 = boot({ responder: function (url) { return /interval=1wk/.test(url) ? { interval: "1wk", partialLast: true, bars: [{ t: 1, date: "2026-12-21", open: 1, high: 2, low: 0.5, close: 1.5, volume: 3 }, { t: 2, date: "2026-12-28", open: 1.5, high: 2.5, low: 1, close: 2, volume: 4 }] } : P15; } }), ph2 = page(H2);
+  H2.store.assetChart_v1 = JSON.stringify({ tf: "W", hidden: ["ema26"] });
+  H2.AC.mount(ph2.host, opts()); await flush();
+  var cH2 = seriesOf(H2.log.charts[0], "Candlestick")[0], e26 = seriesOf(H2.log.charts[0], "Line").filter(function (s) { return s.opts.color === "#a855f7"; })[0];
+  t("a saved choice (W, EMA26 hidden) is where the chart opens", ph2.btn("W").getAttribute("aria-pressed") === "true" && cH2.data.length === 2 && cH2.data[1].time === "2026-12-28" && e26.opts.visible === false && ph2.line("ema26").getAttribute("aria-pressed") === "false");
+  t("W with partialLast → readout says ยังไม่ปิด · lines too short say แท่งไม่พอ", /ยังไม่ปิด/.test(textOf(ph2.readout)) && /แท่งไม่พอ/.test(ph2.line("sma225").querySelector(".a360-lv").textContent), [textOf(ph2.readout), ph2.line("sma225").querySelector(".a360-lv").textContent]);
+
+  console.log("== full screen ==");
+  var K = boot({ responder: function () { return P15; } }), pk = page(K), fsLog = [];
+  K.AC.mount(pk.host, opts({ onFullscreenChange: function (on) { fsLog.push(on); } })); await flush();
+  click(pk.fs);
+  t("no requestFullscreen (iPhone Safari) → the card becomes a fixed overlay (a360-fs-on) · isFullscreen true", pk.card.classList.contains("a360-fs-on") && K.AC.isFullscreen() === true && pk.fs.getAttribute("aria-pressed") === "true", pk.card.className);
+  t("…the button's label says how to leave (no ฿)", /ออก/.test(pk.fs.getAttribute("aria-label") || "") && !/฿/.test(pk.fs.getAttribute("aria-label") || ""), pk.fs.getAttribute("aria-label"));
+  K.fireDoc("keydown", { key: "Escape", type: "keydown" });
+  t("Esc → overlay off · isFullscreen false · page told both times", !pk.card.classList.contains("a360-fs-on") && K.AC.isFullscreen() === false && JSON.stringify(fsLog) === "[true,false]", fsLog);
+  click(pk.fs); click(pk.fs);
+  t("the button twice → on then off", !pk.card.classList.contains("a360-fs-on"));
+  var asked = 0;
+  pk.card.requestFullscreen = function () { asked++; K.document.fullscreenElement = pk.card; K.fireDoc("fullscreenchange", {}); return Promise.resolve(); };
+  click(pk.fs); await flush();
+  t("requestFullscreen present → used on the card · isFullscreen true", asked === 1 && K.AC.isFullscreen() === true && !pk.card.classList.contains("a360-fs-on"));
+  click(pk.fs); await flush();
+  t("…the button again → exitFullscreen", K.document.fullscreenElement === null && K.AC.isFullscreen() === false);
+  pk.card.requestFullscreen = function () { return Promise.reject(new Error("not allowed in this frame")); };
+  click(pk.fs); await flush();
+  t("requestFullscreen refused (iframe) → falls back to the overlay", pk.card.classList.contains("a360-fs-on") && unhandled.length === 0, unhandled);
+  K.AC.dispose();
+  t("dispose → chart removed · overlay class cleared", K.log.charts[0].removed === true && !pk.card.classList.contains("a360-fs-on"));
+  // 2027-01-01 symbol menu: picking another symbol rebuilds the chart inside the same card — full screen must survive it
+  var Kp = boot({ responder: function () { return P15; } }), pkp = page(Kp);
+  Kp.AC.mount(pkp.host, opts()); await flush();
+  click(pkp.fs);
+  Kp.AC.mount(pkp.host, opts({ symbol: "BTCUSD", providerSymbol: "BTC-USD" })); await flush();
+  t("overlay full screen + mount another symbol → new chart, card still a360-fs-on, isFullscreen true, button says leave", Kp.log.charts.length === 2 && Kp.log.charts[0].removed === true && pkp.card.classList.contains("a360-fs-on") && Kp.AC.isFullscreen() === true && pkp.fs.getAttribute("aria-pressed") === "true", { charts: Kp.log.charts.length, cls: pkp.card.className });
+  Kp.fireDoc("keydown", { key: "Escape", type: "keydown" });
+  t("…Esc after the pick still leaves the overlay", !pkp.card.classList.contains("a360-fs-on") && Kp.AC.isFullscreen() === false, pkp.card.className);
+
+  console.log("== odd input ==");
+  var X = boot({ responder: function () { return { bars: [] }; } }), px = page(X);
+  X.AC.mount(px.host, opts({ symbol: "<img src=x onerror=alert(1)>", providerSymbol: "BAD" })); await flush();
+  t("the symbol is escaped in the readout (no markup from a URL parameter)", !/<img/i.test(px.readout.innerHTML) && /&lt;img/.test(px.readout.innerHTML), px.readout.innerHTML);
+  var Y = boot(), py = page(Y);
+  Y.AC.mount(py.host, opts({ symbol: "NONE", providerSymbol: "NONE", dailyBars: null, closesOnly: null }));
+  await flush();
+  t("no price data at all → a Thai message, no request, no throw", /ยังไม่มีราคา/.test(textOf(py.host)) && Y.log.fetches.length === 0, textOf(py.host));
+  var Wn = boot(); delete Wn.window.LightweightCharts; var pw = page(Wn);
+  Wn.AC.mount(pw.host, opts());
+  t("library missing → a Thai message instead of a chart, no throw", /กราฟ/.test(textOf(pw.host)) && Wn.log.charts.length === 0, textOf(pw.host));
+  // final review (2026-12-31): D judges "closed" at the payload's fetchedAt (the engine's rule), and a payload a cutoff
+  // has passed since is asked again once — a tab left open overnight must not show a mid-day bar as the system's close
+  console.log("== stale daily payload ==");
+  var R = boot(), pr = page(R);
+  R.AC.mount(pr.host, opts({ symbol: "BTC-USD", providerSymbol: "BTC-USD", dailyBars: dailyBars(300, "2019-12-31"), dailyFetchedAt: "2019-12-31T12:00:00.000Z" }));
+  await flush();
+  var candR = seriesOf(R.log.charts[0], "Candlestick")[0];
+  t("payload fetched mid-day 31 Dec 2019 → 31 Dec not drawn as closed · note says 30 ธ.ค. 2019", candR.data[candR.data.length - 1].time === "2019-12-30" && /30 ธ\.ค\. 2019/.test(pr.note.textContent), [candR.data[candR.data.length - 1].time, pr.note.textContent]);
+  var askR = R.log.pending.filter(function (p) { return /days=1500/.test(p.url) && !/interval=/.test(p.url); });
+  t("…a cutoff has passed since fetchedAt → the daily payload is asked again, once", askR.length === 1 && /symbol=BTC-USD/.test(askR[0].url), R.log.fetches);
+  askR[0].answer({ bars: dailyBars(301, "2020-01-01"), fetchedAt: "2020-01-02T00:05:00.000Z" });
+  await flush();
+  t("…the fresh answer redraws D: closed bars to 1 Jan 2020 · note says 1 ม.ค. 2020", candR.data[candR.data.length - 1].time === "2020-01-01" && /1 ม\.ค\. 2020/.test(pr.note.textContent), [candR.data[candR.data.length - 1].time, pr.note.textContent]);
+  R.AC.mount(page(R).host, opts({ symbol: "BTC-USD", providerSymbol: "BTC-USD", dailyBars: dailyBars(300, "2019-12-31"), dailyFetchedAt: "2019-12-31T12:00:00.000Z" }));
+  await flush();
+  t("…a page re-render with the old payload keeps the fresh one (no new request, same chart)", R.log.fetches.filter(function (u) { return /days=1500/.test(u); }).length === 1 && R.log.charts.length === 1 && /1 ม\.ค\. 2020/.test(R.document.getElementById("a360Note").textContent), R.log.fetches);
+
+  // 2027-01-01 (the user: "หน้ากราฟ อยากให้ขึ้นข้อมูลตาม model8 ของฉันด้วย … เห็นเป็นสัญลักษณ์ก็ได้ … BTC ETH จะเป็น model7c"):
+  // one chip after "SYM · TF" — the zone on the closed daily bars (AssetChartModel), QQQ asked once for the half lot
+  console.log("== Model 8 / 7C chip ==");
+  var N0 = boot(), pn0 = page(N0);
+  N0.AC.mount(pn0.host, opts()); await flush();
+  t("no model module on the page → no chip, no QQQ request, the chart as before", !/a360-mz/.test(pn0.readout.innerHTML) && N0.log.fetches.every(function (u) { return !/QQQ/.test(u); }) && /PLTR · D/.test(pn0.readout.innerHTML), N0.log.fetches);
+  function chipOf(h) { var m = /<span class="a360-mz is-([a-z]+)" title="([^"]*)"><b>([^<]+)<\/b> ([^<]+)<\/span>/.exec(h || ""); return m ? { tone: m[1], title: m[2], tag: m[3], text: m[4] } : null; }
+  function qqqAsks(lg) { return lg.fetches.filter(function (u) { return /symbol=QQQ&days=1500/.test(u); }).length; }
+  function rngT(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; var x = Math.imul(seed ^ seed >>> 15, 1 | seed); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; }; }
+  function pathT(seed, n) { var r = rngT(seed), c = 100, drift = 0, out = []; for (var i = 0; i < n; i++) { if (i % 40 === 0) drift = (r() - 0.5) * 0.012; if (i > n - 30 && i % 6 === 0) drift = (r() - 0.5) * 0.03; c = Math.max(1, c * (1 + drift + (r() - 0.5) * 0.03)); out.push(Math.round(c * 100) / 100); } return out; }
+  var WD = (function () { var out = [], t0 = Date.parse("2026-12-29T00:00:00Z"); for (var ms = t0; out.length < 400; ms -= DAY) { var wd = new Date(ms).getUTCDay(); if (wd !== 0 && wd !== 6) out.unshift(new Date(ms).toISOString().slice(0, 10)); } return out; })();
+  function barsT(cl) { return WD.map(function (d, i) { return { date: d, open: cl[i], high: cl[i] * 1.01, low: cl[i] * 0.99, close: cl[i], volume: 1000 }; }); }
+  var FRESH = new Date(Date.now() - 1000).toISOString();   // a fresh payload (no cutoff since) — every bar to 29 Dec is final
+  var QQQP = { bars: barsT(WD.map(function (_, i) { return Math.round((300 + i * 0.5) * 100) / 100; })), fetchedAt: FRESH };
+  var K = boot({ model: true }), pk = page(K), ACM = K.window.AssetChartModel, hs = null;
+  // a stock whose half lot is open on day 1–3 with QQQ above its SMA 150 (found with the module itself)
+  for (var sd = 1; ACM && sd <= 400 && !hs; sd++) {
+    var cb = barsT(pathT(sd, 400)), at = Date.parse(FRESH);
+    var wq = ACM.badgeOf({ symbol: "X", bars: cb, asOf: at, qqq: { bars: QQQP.bars, asOf: at } }), nq = ACM.badgeOf({ symbol: "X", bars: cb, asOf: at, qqq: null });
+    if (wq && wq.kind === "HALF" && nq && nq.kind && nq.kind !== "HALF") hs = { bars: cb, zone: nq };
+  }
+  t("the label's modules run in the page's window (AssetChartModel) · a half-lot stock found for the checks below", !!ACM && !!hs);
+  K.AC.mount(pk.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  await flush();
+  var c0 = chipOf(pk.readout.innerHTML);
+  t("stock mount → one QQQ daily request · the chip right after \"NVDA · D\": M8 + the zone while QQQ is unanswered · hover: QQQ unknown",
+    qqqAsks(K.log) === 1 && c0 && c0.tag === "M8" && c0.text === hs.zone.icon + " " + hs.zone.label && c0.tone === hs.zone.tone && /QQQ: ยังไม่รู้/.test(c0.title) &&
+    pk.readout.innerHTML.indexOf('<b class="a360-rd-sym">NVDA · D</b><span class="a360-mz') === 0, { fetches: K.log.fetches, chip: c0, rd: pk.readout.innerHTML.slice(0, 120) });
+  K.log.pending.filter(function (p) { return /symbol=QQQ/.test(p.url); })[0].answer(QQQP);
+  await flush();
+  var c1 = chipOf(pk.readout.innerHTML);
+  t("…QQQ answers (above its SMA 150) → the chip turns ◑ ครึ่งไม้ (tone half) · the hover no longer says QQQ unknown", c1 && c1.tag === "M8" && c1.text === "◑ ครึ่งไม้" && c1.tone === "half" && !/ยังไม่รู้/.test(c1.title), c1);
+  K.AC.setTimeframe("1h"); await flush();
+  var a1h = K.log.pending.filter(function (p) { return /interval=1h/.test(p.url); })[0];
+  if (a1h) a1h.answer(p1h(200, 30));
+  await flush();
+  t("…on 1h the chip stays — the label is always the closed daily bars (NVDA · 1h ◑ ครึ่งไม้)", /NVDA · 1h/.test(pk.readout.innerHTML) && (chipOf(pk.readout.innerHTML) || {}).text === "◑ ครึ่งไม้", pk.readout.innerHTML.slice(0, 200));
+  K.AC.setTimeframe("D"); await flush();
+  t("…no ฿ and no raw markup in the hover text", !/฿/.test(pk.readout.innerHTML) && !/[<>]/.test(c1.title));
+  K.AC.mount(page(K).host, opts({ symbol: "BTCUSD", providerSymbol: "BTC-USD", dailyBars: dailyBars(300, "2026-12-29"), dailyFetchedAt: FRESH }));
+  await flush();
+  var cB = chipOf(K.document.getElementById("a360Readout").innerHTML);
+  t("BTC mount → tag 7C · no new QQQ request (BTC / ETH are Model 7C) · its hover names SMA200 and no QQQ", cB && cB.tag === "7C" && qqqAsks(K.log) === 1 && /SMA200/.test(cB.title) && !/QQQ/.test(cB.title), { chip: cB, q: qqqAsks(K.log) });
+  K.AC.mount(page(K).host, opts({ symbol: "PLTR", providerSymbol: "PLTR", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  await flush();
+  t("another stock in the same visit → QQQ is not asked again (kept for the page's life) · its chip uses it at once", qqqAsks(K.log) === 1 && (chipOf(K.document.getElementById("a360Readout").innerHTML) || {}).text === "◑ ครึ่งไม้", K.log.fetches);
+  K.AC.mount(page(K).host, opts({ symbol: "<img src=x>", providerSymbol: "X", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  await flush();
+  t("a symbol with markup → escaped in the head, never inside the chip", K.document.getElementById("a360Readout").innerHTML.indexOf("<img") < 0 && !!chipOf(K.document.getElementById("a360Readout").innerHTML));
+
+  var KB = boot({ model: true }), pkb = page(KB);
+  KB.AC.mount(pkb.host, opts({ symbol: "ETH-USD", providerSymbol: "ETH-USD", dailyBars: dailyBars(300, "2026-12-29"), dailyFetchedAt: FRESH }));
+  await flush();
+  t("a visit that opens on ETH (nothing cached) → 7C chip and no QQQ request at all", (chipOf(pkb.readout.innerHTML) || {}).tag === "7C" && qqqAsks(KB.log) === 0, KB.log.fetches);
+
+  var KF = boot({ model: true }), pkf = page(KF);
+  KF.AC.mount(pkf.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  await flush();
+  KF.log.pending.filter(function (p) { return /symbol=QQQ/.test(p.url); })[0].fail();
+  await flush();
+  var cf = chipOf(pkf.readout.innerHTML);
+  t("QQQ request fails → the zone stays, the hover says QQQ unknown, no throw", cf && cf.text === hs.zone.icon + " " + hs.zone.label && /QQQ: ยังไม่รู้/.test(cf.title), cf);
+  KF.AC.mount(page(KF).host, opts({ symbol: "PLTR", providerSymbol: "PLTR", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  await flush();
+  t("…the next stock asks QQQ again (a failure is not kept)", qqqAsks(KF.log) === 2, KF.log.fetches);
+
+  var KS = boot({ model: true }), pks = page(KS), upB = barsT(WD.map(function (_, i) { return 50 + i * 0.4; }));
+  KS.AC.mount(pks.host, opts({ symbol: "PLTR", providerSymbol: "PLTR", dailyBars: upB, dailyFetchedAt: "2026-12-29T12:00:00.000Z" }));
+  await flush();
+  var s0 = chipOf(pks.readout.innerHTML), askS = KS.log.pending.filter(function (p) { return /symbol=PLTR&days=1500/.test(p.url); });
+  t("stale daily payload: the chip ▲ ซื้อ on the closes final at its fetchedAt · the chart asks the daily payload again once", s0 && s0.text === "▲ ซื้อ" && s0.tone === "buy" && askS.length === 1, { chip: s0, fetches: KS.log.fetches });
+  askS[0].answer({ bars: upB.concat([{ date: "2026-12-30", open: 1, high: 1, low: 1, close: 1, volume: 1 }]), fetchedAt: "2026-12-31T00:00:00.000Z" });
+  await flush();
+  var s1 = chipOf(pks.readout.innerHTML);
+  t("…the fresh payload (30 Dec crashes under SMA 225) → the chip is recomputed: ▼ ขาย (tone sell)", s1 && s1.text === "▼ ขาย" && s1.tone === "sell", s1);
+
+  // final review (2027-01-01) I1: a tab left open past 22:00 UTC — the daily refresh brought the cross day, but the QQQ
+  // copy (fetched before the cutoff) stopped a day short, so the chip said the zone + "QQQ unknown" while /model8 said HALF
+  var half1 = null;
+  for (var sd1 = 1; sd1 <= 2000 && !half1; sd1++) {
+    var cb1 = barsT(pathT(sd1, 400)), atF = Date.parse("2026-12-29T22:30:00Z");
+    var full = ACM.badgeOf({ symbol: "X", bars: cb1, asOf: atF, qqq: { bars: QQQP.bars, asOf: atF } });
+    if (full && full.kind === "HALF" && full.day === 1) half1 = cb1;
+  }
+  t("(a stock whose half lot opens on the 29 Dec close — found with the module)", !!half1);
+  var KR = boot({ model: true, now: Date.parse("2026-12-29T23:00:00Z") }), pkr = page(KR);
+  KR.AC.mount(pkr.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: half1, dailyFetchedAt: "2026-12-29T12:00:00.000Z" }));
+  await flush();
+  KR.log.pending.filter(function (p) { return /symbol=QQQ/.test(p.url); })[0].answer({ bars: QQQP.bars.slice(0, -1), fetchedAt: "2026-12-29T12:00:00.000Z" });
+  await flush();
+  var r0 = chipOf(pkr.readout.innerHTML);
+  KR.log.pending.filter(function (p) { return /symbol=NVDA&days=1500/.test(p.url); })[0].answer({ bars: half1, fetchedAt: "2026-12-29T22:30:00.000Z" });
+  await flush();
+  var qAfter = KR.log.pending.filter(function (p) { return /symbol=QQQ/.test(p.url); });
+  t("tab open past 22:00 UTC: the daily refresh brings the cross day → QQQ (fetched before the cutoff) is asked again once",
+    r0 && r0.text.indexOf("ครึ่งไม้") < 0 && qAfter.length === 2, { before: r0, qqqAsks: qAfter.length });
+  if (qAfter[1]) qAfter[1].answer({ bars: QQQP.bars, fetchedAt: "2026-12-29T22:40:00.000Z" });
+  await flush();
+  var r1 = chipOf(pkr.readout.innerHTML);
+  t("…its answer reaches 29 Dec → the chip says ◑ ครึ่งไม้, as /model8 does on the same closes", r1 && r1.text === "◑ ครึ่งไม้" && r1.tone === "half", r1);
+
+  // re-graded from the review's minor 1: a saved timeframe other than D never refreshed the daily closes → the chip kept
+  // an old day on 1h until the user went back to D
+  var KT = boot({ model: true }), pkt = page(KT);
+  KT.store.assetChart_v1 = JSON.stringify({ tf: "1h", hidden: [] });
+  KT.AC.mount(pkt.host, opts({ symbol: "PLTR", providerSymbol: "PLTR", dailyBars: upB, dailyFetchedAt: "2026-12-29T12:00:00.000Z" }));
+  await flush();
+  var askT = KT.log.pending.filter(function (p) { return /symbol=PLTR&days=1500/.test(p.url); });
+  t("saved timeframe 1h + a stale daily payload → the daily payload is still asked again", /PLTR · 1h/.test(pkt.readout.innerHTML) && askT.length === 1, KT.log.fetches);
+  if (askT[0]) askT[0].answer({ bars: upB.concat([{ date: "2026-12-30", open: 1, high: 1, low: 1, close: 1, volume: 1 }]), fetchedAt: "2026-12-31T00:00:00.000Z" });
+  await flush();
+  var t1 = chipOf(pkt.readout.innerHTML);
+  t("…and the chip on 1h follows the fresh closes (▼ ขาย)", /PLTR · 1h/.test(pkt.readout.innerHTML) && t1 && t1.text === "▼ ขาย", t1);
+
+  console.log("== the asset page (asset-page.js + asset-chart.js together) ==");
+  var PG = bootPage();
+  await flush();
+  t("page loads with the chart card · the daily OHLC request goes out once · no chart yet (no closes-only line flashing before candles)", PG.ok && PG.log.fetches.filter(function (u) { return /days=1500/.test(u); }).length === 1 && PG.log.charts.length === 0 && !!PG.doc.getElementById("a360Chart"), { ok: PG.ok, fetches: PG.log.fetches, charts: PG.log.charts.length });
+  PG.answerDaily({ bars: DAILY });
+  await flush();
+  var pc1 = PG.log.charts[0];
+  t("the daily answer → one chart with candles (D)", PG.log.charts.length === 1 && seriesOf(pc1, "Candlestick").length === 1 && seriesOf(pc1, "Candlestick")[0].data.length >= 300);
+  var nodeP = PG.doc.getElementById("a360Chart").children[0];
+  PG.fire("portfolio-data-snapshot"); PG.fire("portfolio-data-snapshot"); PG.fire("watchlist-updated");
+  await flush();
+  t("snapshot ×2 + watchlist re-render → still one daily request, one chart, its node inside the new chart box (Review Focus 1)", PG.log.fetches.filter(function (u) { return /days=1500/.test(u); }).length === 1 && PG.log.charts.length === 1 && PG.doc.getElementById("a360Chart").children[0] === nodeP && PG.renders >= 4, { fetches: PG.log.fetches, charts: PG.log.charts.length, renders: PG.renders });
+  t("…and the new timeframe buttons are wired (D active)", PG.doc.getElementById("a360Tf").querySelector('[data-tf="D"]').getAttribute("aria-pressed") === "true");
+  click(PG.doc.getElementById("a360Fs"));
+  var rendersBefore = PG.renders;
+  PG.fire("portfolio-data-snapshot");
+  t("full screen on → a re-render waits (the card is not replaced under the user)", PG.renders === rendersBefore && PG.win.AssetChart.isFullscreen() === true, { renders: PG.renders, before: rendersBefore });
+  PG.fireDoc("keydown", { key: "Escape" });
+  await flush();
+  t("leaving full screen → the waiting render runs once", PG.renders === rendersBefore + 1 && PG.win.AssetChart.isFullscreen() === false && PG.log.charts.length === 1, { renders: PG.renders });
+  var PF = bootPage({ dailyFails: true });
+  await flush();
+  PF.answerDaily(null);
+  await flush();
+  t("the daily OHLC request fails → the page falls back to the snapshot's closes (a line, D only)", PF.log.charts.length === 1 && seriesOf(PF.log.charts[0], "Candlestick").length === 0 && seriesOf(PF.log.charts[0], "Line").length === 5 && PF.doc.getElementById("a360Tf").querySelector('[data-tf="1h"]').disabled === true);
+
+  var PS = bootPage();
+  await flush();
+  PS.answerDaily({ bars: dailyBars(300, "2019-12-31"), fetchedAt: "2019-12-31T12:00:00.000Z" });
+  await flush();
+  t("the page hands the daily answer's fetchedAt to the chart (an old one → the chart asks for the daily payload again)", PS.log.fetches.filter(function (u) { return /days=1500/.test(u); }).length === 2, PS.log.fetches);
+
+  // 2027-01-01, the user: "เมื่อกดดูกราฟแล้ว ให้สามารถเลือกหุ้นที่อยู่ใน ai portfolio ได้เลย รวมถึง btcusd กับ ethusd ด้วย"
+  console.log("== symbol menu (asset-chart-picker.js) ==");
+  function change(el, value) { el.value = value; (el.listeners.change || []).slice().forEach(function (f) { f({ type: "change", target: el }); }); }
+  function dailyAsks(PGx, sym) { return PGx.log.fetches.filter(function (u) { return /days=1500/.test(u) && u.indexOf("symbol=" + encodeURIComponent(sym) + "&") >= 0; }).length; }
+  function rdOf(PGx) { return PGx.doc.getElementById("a360Readout").innerHTML; }
+  var HOLD = [{ canonicalSymbol: "PLTR", isHolding: true }, { canonicalSymbol: "NVDA", isHolding: true }, { canonicalSymbol: "GULF.BK", isHolding: true }, { canonicalSymbol: "AMZN", isHolding: false }];
+  var M = bootPage({ holdings: HOLD, pltrData: true });
+  await flush();
+  M.answerDaily({ bars: DAILY }, "NVDA");
+  await flush();
+  var selM = function () { return M.doc.getElementById("a360Sym"); }, lnkM = function () { return M.doc.getElementById("a360SymPage"); }, hostM = function () { return M.doc.getElementById("a360Chart"); };
+  t("the chart card has the menu: หุ้นใน AI Portfolio Manager (NVDA selected, PLTR) · คริปโต (BTC, ETH) · no หน้านี้ (NVDA is held) · GULF / AMZN absent",
+    /<optgroup label="หุ้นใน AI Portfolio Manager"><option value="NVDA" selected>NVDA<\/option><option value="PLTR">PLTR<\/option><\/optgroup><optgroup label="คริปโต"><option value="BTCUSD">BTC<\/option><option value="ETH-USD">ETH<\/option><\/optgroup>/.test(M.html) && !/หน้านี้/.test(M.html) && !/GULF|AMZN/.test(M.html) && !!selM(), M.html.slice(M.html.indexOf("a360Sym") - 40, M.html.indexOf("a360Sym") + 600));
+  var selTag = (/<select[^>]*id="a360Sym"[^>]*>/.exec(M.html) || [""])[0];
+  t("…the menu names itself (aria-label, no ฿) · the link is hidden while the chart shows the page's own symbol", /aria-label="[^"฿]+"/.test(selTag) && lnkM() && lnkM().hidden === true, [selTag, lnkM() && lnkM().hidden]);
+  change(selM(), "PLTR"); await flush();
+  t("pick PLTR → one daily request for PLTR · the old chart stays meanwhile, dimmed", dailyAsks(M, "PLTR") === 1 && M.log.charts.length === 1 && hostM().classList.contains("a360-chart-loading"), { fetches: M.log.fetches, charts: M.log.charts.length, cls: hostM().className });
+  M.answerDaily({ bars: dailyBars(300, "2026-12-29") }, "PLTR"); await flush();
+  t("…its answer → the chart rebuilt for PLTR (readout says PLTR) · no longer dimmed", M.log.charts.length === 2 && M.log.charts[0].removed === true && /PLTR · D/.test(rdOf(M)) && !hostM().classList.contains("a360-chart-loading"), [M.log.charts.length, rdOf(M)]);
+  t("…link \"เปิดหน้า PLTR ›\" to /asset/PLTR (PLTR has its own asset page)", lnkM().hidden === false && lnkM().href === "/asset/PLTR" && lnkM().textContent === "เปิดหน้า PLTR ›", [lnkM().hidden, lnkM().href, lnkM().textContent]);
+  var nodeM = hostM().children[0], asksM = M.log.fetches.length;
+  M.fire("portfolio-data-snapshot"); M.fire("watchlist-updated"); await flush();
+  t("re-renders keep the pick: menu on PLTR, link shown, the same chart node, no new request (Review Focus 4)", selM().value === "PLTR" && lnkM().hidden === false && hostM().children[0] === nodeM && M.log.charts.length === 2 && M.log.fetches.length === asksM, { value: selM().value, charts: M.log.charts.length, fetches: M.log.fetches.slice(asksM) });
+  change(selM(), "ETH-USD"); await flush();
+  t("pick ETH → a daily request for ETH-USD", dailyAsks(M, "ETH-USD") === 1, M.log.fetches);
+  change(selM(), "BTCUSD"); await flush();
+  M.answerDaily({ bars: dailyBars(300, "2026-12-30") }, "ETH-USD"); await flush();
+  t("ETH's answer arriving after BTC was picked → no ETH chart (Review Focus 2)", M.log.charts.length === 2 && dailyAsks(M, "BTC-USD") === 1, { charts: M.log.charts.length, fetches: M.log.fetches });
+  M.answerDaily({ bars: dailyBars(300, "2026-12-30") }, "BTC-USD"); await flush();
+  t("…BTC's answer → the chart for BTCUSD, asking Yahoo's BTC-USD for 15m · no link (no BTC data in this snapshot)", M.log.charts.length === 3 && /BTCUSD · D/.test(rdOf(M)) && M.log.fetches.some(function (u) { return /symbol=BTC-USD&interval=15m/.test(u); }) && lnkM().hidden === true, [rdOf(M), M.log.fetches]);
+  change(selM(), "ETH-USD"); await flush();
+  t("ETH again → its remembered answer, no new request · chart ETH-USD · no link (ETH has no asset page)", dailyAsks(M, "ETH-USD") === 1 && M.log.charts.length === 4 && /ETH-USD · D/.test(rdOf(M)) && lnkM().hidden === true, [M.log.charts.length, rdOf(M)]);
+  change(selM(), "NVDA"); await flush();
+  t("back to the page's NVDA → remembered bars, no new daily request · link hidden", dailyAsks(M, "NVDA") === 1 && M.log.charts.length === 5 && /NVDA · D/.test(rdOf(M)) && lnkM().hidden === true, [M.log.charts.length, rdOf(M)]);
+  click(M.doc.getElementById("a360Fs"));
+  var rM = M.renders;
+  change(selM(), "PLTR"); await flush();
+  t("full screen + pick PLTR → chart swapped, still full screen, the page not re-rendered (Review Focus 3)", M.win.AssetChart.isFullscreen() === true && M.doc.getElementById("a360ChartCard").classList.contains("a360-fs-on") && M.log.charts.length === 6 && /PLTR · D/.test(rdOf(M)) && M.renders === rM, { fs: M.win.AssetChart.isFullscreen(), charts: M.log.charts.length, renders: M.renders - rM });
+  M.fireDoc("keydown", { key: "Escape" }); await flush();
+  t("…Esc → out of full screen, the chart still PLTR", M.win.AssetChart.isFullscreen() === false && /PLTR · D/.test(rdOf(M)) && selM().value === "PLTR");
+  M.snapshot.portfolioHoldings.data = HOLD.filter(function (h) { return h.canonicalSymbol !== "PLTR"; });
+  M.fire("portfolio-data-snapshot"); await flush();
+  t("PLTR sold meanwhile (gone from the menu) → a re-render brings the chart back to NVDA", selM().value === "NVDA" && /NVDA · D/.test(rdOf(M)) && !/value="PLTR"/.test(M.html), [selM().value, rdOf(M)]);
+
+  var MF = bootPage({ holdings: HOLD, pltrData: true });
+  await flush();
+  MF.answerDaily({ bars: DAILY }, "NVDA"); await flush();
+  change(MF.doc.getElementById("a360Sym"), "PLTR"); await flush();
+  MF.failDaily("PLTR"); await flush();
+  var pLine = MF.log.charts[1] ? seriesOf(MF.log.charts[1], "Line")[0] : null, pLast = pLine && pLine.data && pLine.data.length ? pLine.data[pLine.data.length - 1].value : null;
+  t("PLTR's daily request fails → the snapshot's PLTR closes (a line, D only · last 355.4 = PLTR's, not NVDA's 177.7)", MF.log.charts.length === 2 && seriesOf(MF.log.charts[1], "Candlestick").length === 0 && seriesOf(MF.log.charts[1], "Line").length === 5 && /PLTR · D/.test(rdOf(MF)) && Math.abs(pLast - 355.4) < 1e-9, [MF.log.charts.length, rdOf(MF), pLast]);
+  change(MF.doc.getElementById("a360Sym"), "ETH-USD"); await flush();
+  MF.failDaily("ETH-USD"); await flush();
+  t("ETH's daily request fails and the snapshot has no ETH → the chart says ยังไม่มีราคาของ ETH-USD", /ยังไม่มีราคาของ ETH-USD/.test(textOf(MF.doc.getElementById("a360Chart"))), textOf(MF.doc.getElementById("a360Chart")));
+  // final review (2027-01-01) #1: a failed request was remembered for the whole visit — choosing the symbol again never asked
+  change(MF.doc.getElementById("a360Sym"), "NVDA"); await flush();
+  MF.fire("portfolio-data-snapshot"); await flush();
+  t("…a re-render does not ask ETH again (only a deliberate pick retries)", dailyAsks(MF, "ETH-USD") === 1, MF.log.fetches);
+  change(MF.doc.getElementById("a360Sym"), "ETH-USD"); await flush();
+  t("…choosing ETH again asks for it again (a failed request is retried by the next pick)", dailyAsks(MF, "ETH-USD") === 2, MF.log.fetches);
+  MF.answerDaily({ bars: dailyBars(300, "2026-12-30") }, "ETH-USD"); await flush();
+  var chMF = MF.log.charts[MF.log.charts.length - 1];
+  t("…and its answer draws ETH-USD with candles", /ETH-USD · D/.test(rdOf(MF)) && seriesOf(chMF, "Candlestick").length === 1 && seriesOf(chMF, "Candlestick")[0].data.length >= 290, rdOf(MF));
+
+  var ME = bootPage({ displaySymbol: "<b>NV</b>" });
+  await flush();
+  t("no holdings → หน้านี้ (the page's symbol) + คริปโต · the page's label escaped in the menu (Review Focus 5)", /<optgroup label="หน้านี้"><option value="NVDA" selected>&lt;b&gt;NV&lt;\/b&gt;<\/option><\/optgroup><optgroup label="คริปโต">/.test(ME.html) && !/<option[^>]*><b>/.test(ME.html), ME.html.slice(ME.html.indexOf("a360Sym") - 40, ME.html.indexOf("a360Sym") + 300));
+
+  // the menu swaps symbols in place: each gets its own chip · BTC / ETH never ask for QQQ (Review Focus 4)
+  var MM = bootPage({ holdings: HOLD, model: true });
+  await flush();
+  MM.answerDaily({ bars: hs.bars, fetchedAt: FRESH }, "NVDA"); await flush();
+  t("asset page: NVDA's chart carries the M8 chip · one QQQ request", qqqAsks(MM.log) === 1 && (chipOf(rdOf(MM)) || {}).tag === "M8", { fetches: MM.log.fetches, rd: rdOf(MM).slice(0, 160) });
+  change(MM.doc.getElementById("a360Sym"), "BTCUSD"); await flush();
+  MM.answerDaily({ bars: dailyBars(300, "2026-12-30"), fetchedAt: FRESH }, "BTC-USD"); await flush();
+  t("…pick BTC → 7C chip · QQQ not asked again", (chipOf(rdOf(MM)) || {}).tag === "7C" && qqqAsks(MM.log) === 1, { fetches: MM.log.fetches, rd: rdOf(MM).slice(0, 160) });
+  change(MM.doc.getElementById("a360Sym"), "PLTR"); await flush();
+  MM.answerDaily({ bars: hs.bars, fetchedAt: FRESH }, "PLTR"); await flush();
+  t("…pick PLTR → M8 chip again, still one QQQ request", (chipOf(rdOf(MM)) || {}).tag === "M8" && qqqAsks(MM.log) === 1, { fetches: MM.log.fetches, rd: rdOf(MM).slice(0, 160) });
+
+  t("no unhandled rejection anywhere", unhandled.length === 0, unhandled);
+
+  console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
+  process.exit(fail ? 1 : 0);
+})().catch(function (e) { console.log("  FAIL  test threw — " + (e && e.stack || e)); process.exit(1); });

@@ -9,8 +9,12 @@ const sevenC = require("../lib/public-7c-signals").handle;
 const eight = require("../lib/public-8-signals").handle;
 // the last day asked for: a stock through tomorrow from 22:00 UTC (05:00 Thai · 2026-12-30) · BTC / ETH through today
 const { ohlcEndDate } = require("../lib/ohlc-end-date");
+// ?interval=15m|1h|4h|12h|1wk|1mo — the asset chart's other timeframes (2026-12-31): lib/intraday-bars.js
+const intraday = require("../lib/intraday-bars");
 
 const CACHE_NORMAL = "s-maxage=300, stale-while-revalidate=600";
+// 15m / 1h / 4h / 12h move all day: a minute, then a stale copy for two while the CDN asks again
+const CACHE_INTRADAY = "s-maxage=60, stale-while-revalidate=120";
 // a 24-hour market's finished day the provider could not price yet (rebuild.missing): kept 60 s and never served stale,
 // so the day shows within a minute once Yahoo (or its hours) has it — 2026-12-23 the usual cache kept 21 Dec 15 minutes
 const CACHE_MISSING_DAY = "s-maxage=60";
@@ -31,6 +35,23 @@ module.exports = async function handler(req, res) {
   ).trim();
   if (!symbol) {
     send(res, 400, { error: "Please provide symbol.", bars: [] });
+    return;
+  }
+  const interval = String((req.query && req.query.interval) || new URL(req.url, "http://local").searchParams.get("interval") || "").trim();
+  if (interval) {
+    if (!Object.prototype.hasOwnProperty.call(intraday.INTERVALS, interval)) {
+      send(res, 400, { error: "Unknown interval.", bars: [] });
+      return;
+    }
+    let payload;
+    try {
+      payload = await intraday.fetchIntraday(symbol, interval);
+    } catch (error) {
+      payload = { symbol, interval, bars: [], error: String((error && error.message) || error) };
+    }
+    // an answer that failed (bars [] + error) is kept a minute, never served stale — not the usual 15 minutes
+    const cache = payload && payload.error ? CACHE_MISSING_DAY : (/^1(wk|mo)$/.test(interval) ? CACHE_NORMAL : CACHE_INTRADAY);
+    send(res, 200, payload, cache);
     return;
   }
   const end = ohlcEndDate(symbol, Date.now());

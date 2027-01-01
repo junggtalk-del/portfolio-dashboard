@@ -39,7 +39,7 @@ function t(name, cond, extra) {
 
 var TONES = ["gc-calm", "gc-normal", "gc-warning", "gc-danger", "gc-neutral"];
 var GC_V = "20261121-gc-2";
-var V = { css: "20261122-asset-4", js: "20261122-a360-6" };
+var V = { css: "20261231-asset-5", js: "20261231-a360-7" };
 
 // ---------------------------------------------------------------- snapshot สมมุติ (NVDA · ขาขึ้น · ถือครอง)
 var N = 260;
@@ -191,7 +191,7 @@ var h = A.html();
 t("โหลด scoring.js + signal-quality.js + asset-page.js ใน VM แล้ววาดหน้า", A.loaded && h.length > 3000 && /Asset 360/.test(h), h.slice(0, 200));
 t("ทุกการ์ดเป็นแก้ว tone เดียว · ไม่ซ้อนกัน", cards(h).length >= 14 && cards(h).every(function (c) { return toneOf(c).indexOf("gc-") === 0; }) && nestedGlass(h).length === 0,
   { n: cards(h).length, bad: cards(h).filter(function (c) { return toneOf(c).indexOf("gc-") !== 0; }).map(function (c) { return c.raw; }), nested: nestedGlass(h) });
-t("คลาส / id / ข้อความเดิมยังอยู่ (mc-card mc-panel · a360Chart · a360Range · หัว panel)", /id="a360Chart"/.test(h) && /id="a360Range"/.test(h) &&
+t("คลาส / id / ข้อความเดิมยังอยู่ (mc-card mc-panel · a360Chart · a360Tf กรอบเวลาแทนปุ่มช่วงเดิม · หัว panel)", /id="a360Chart"/.test(h) && /id="a360Tf"/.test(h) && !/id="a360Range"/.test(h) && !/data-range="/.test(h) &&
   ["Asset Snapshot", "Price Chart", "Signal &amp; Action", "Technical Indicators", "Portfolio Impact", "Underlying Exposure", "Signal History", "Data Quality"].every(function (s) { return h.indexOf("<h2>" + s + "</h2>") >= 0; }) &&
   (h.match(/class="mc-card mc-panel mc-fade/g) || []).length === 8);
 
@@ -314,9 +314,16 @@ A.S.fresh = { key: "fresh", thai: "ข้อมูลสด" };
 var h6 = A.rerender();
 t("Signal History: gc-table ใน gc-table-wrap ที่โฟกัสได้ (aria-label ไม่มีเงิน) · คอลัมน์ตัวเลข gc-cell-num",
   /<div class="gc-table-wrap" tabindex="0" role="region" aria-label="ประวัติสัญญาณ"><table class="a360-table gc-table">/.test(h6) && (h6.match(/class="num gc-cell-num"/g) || []).length >= 2);
-t("Price Chart: ปุ่มช่วง = gc-btn gc-btn-ghost · คง data-range + is-active ที่ 1M", /<button class="gc-btn gc-btn-ghost is-active" data-range="1M">1M<\/button>/.test(h6) &&
-  (h6.match(/<button class="gc-btn gc-btn-ghost[^"]*" data-range="/g) || []).length === 6);
-t("Price Chart: สีแท่ง / เส้นที่มีความหมายคงเดิม (legend)", /background:#10b981/.test(h6) && /background:#f43f5e/.test(h6) && /background:#f59e0b/.test(h6) && /background:#a855f7/.test(h6));
+// 2026-12-31 (the user): กราฟแบบ TradingView — กรอบเวลา 15m 1h 4h 12h D W M แทนปุ่มช่วง 1M–MAX (ซูม/ลากแทน)
+t("Price Chart: กรอบเวลา 7 ปุ่ม gc-btn gc-btn-ghost data-tf · ค่าเริ่มต้น D is-active (aria-pressed)",
+  /<button type="button" class="gc-btn gc-btn-ghost is-active" data-tf="D" aria-pressed="true">D<\/button>/.test(h6) &&
+  (h6.match(/<button type="button" class="gc-btn gc-btn-ghost[^"]*" data-tf="/g) || []).length === 7 &&
+  ["15m", "1h", "4h", "12h", "D", "W", "M"].every(function (k) { return h6.indexOf('data-tf="' + k + '"') >= 0; }));
+t("Price Chart: สีแท่ง / เส้นที่มีความหมายคงเดิม + SMA200 #64748b + SMA225 #0ea5e9 (ปุ่มเส้นกดซ่อน/แสดงได้)", /background:#10b981/.test(h6) && /background:#f43f5e/.test(h6) && /background:#f59e0b/.test(h6) && /background:#a855f7/.test(h6) &&
+  /background:#64748b/.test(h6) && /background:#0ea5e9/.test(h6) &&
+  ["ema12", "ema26", "sma200", "sma225"].every(function (k) { return new RegExp('<button type="button" class="a360-line" data-line="' + k + '" aria-pressed="true">').test(h6); }));
+t("Price Chart: ปุ่มเต็มจอ (aria-label ไทย ไม่มีเงิน) · กล่อง readout / note · เครดิต TradingView", /id="a360Fs"[^>]*aria-label="เปิดกราฟเต็มจอ"/.test(h6) && /id="a360Readout"/.test(h6) && /id="a360Note"/.test(h6) &&
+  /id="a360ChartCard"/.test(h6) && /TradingView Lightweight Charts/.test(h6) && /href="https:\/\/www\.tradingview\.com\/"/.test(h6));
 
 // ================================================================ 6 · Privacy Lock
 t("ฟัง portfolio-privacy-changed บน document แล้ววาดใหม่", A.hasPrivacyListener());
@@ -344,6 +351,12 @@ t("asset.html: theme.css → mission-control.css → glass-cards.css (" + GC_V +
   files.indexOf("glass-cards.css") < files.indexOf("asset.css") && sh.filter(function (s) { return s === "glass-cards.css@" + GC_V; }).length === 1 && files.filter(function (f) { return f === "glass-cards.css"; }).length === 1, sh);
 t("asset.html: Inter 700", /fonts\.googleapis\.com\/css2\?family=Inter:wght@[^"&]*700/.test(HTML));
 t("asset.html: เวอร์ชัน bump (asset.css " + V.css + " · asset-page.js " + V.js + ")", sh.indexOf("asset.css@" + V.css) >= 0 && HTML.indexOf('src="/asset-page.js?v=' + V.js + '"') >= 0);
+var at = function (s) { return HTML.indexOf(s); };
+t("asset.html: technical-indicators.js → lightweight-charts 5.4.0 (vendored) → asset-chart.js → asset-page.js",
+  at('src="/technical-indicators.js?v=20260617-action-priority"') > 0 &&
+  at('src="/technical-indicators.js?v=20260617-action-priority"') < at('src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"') &&
+  at('src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"') < at('src="/asset-chart.js?v=20261231-ac-1"') &&
+  at('src="/asset-chart.js?v=20261231-ac-1"') < at('src="/asset-page.js?v=' + V.js + '"') && !/cdn|unpkg|jsdelivr/i.test(HTML.match(/<script[^>]*lightweight[^>]*>/i) ? HTML.match(/<script[^>]*lightweight[^>]*>/i)[0] : "cdn"));
 var CSS = read("asset.css"), CSSB = CSS.replace(/\/\*[\s\S]*?\*\//g, "");
 // ผิวเก่าใต้การ์ดแก้วปิดที่ไฟล์กลาง mission-control.css แล้ว (2026-11-22 integration) — asset.css ไม่ต้องมีสำเนา
 var MCB = read("mission-control.css").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -356,6 +369,29 @@ t("asset.css: ปุ่ม mc-btn + gc-btn (#a360Load) ไม่ยก / ไม�
 t("asset.css: ไม่มี rule พื้น/ขอบของ .a360-ind ตัวเปล่าที่จะชนะ gc-card (asset.css โหลดหลัง glass-cards.css)", !/(^|\})\s*\.a360-ind\s*\{[^}]*(background|border)/.test(CSSB));
 t("asset.css: โทเคนในการ์ด = หมึกแก้ว · สีสถานะยกให้ ≥ 4.5:1", /\.asset-360 \.gc-card \{[^}]*--mc-muted: var\(--gc-ink-2\)[^}]*--mc-emerald: #7cf5c6[^}]*--app-up: #7cf5c6/.test(CSSB));
 t("asset.css: ไม่มีฟอนต์จุด (Doto / dot-matrix / LED)", !/doto|dot-?matrix|\bLED\b/i.test(CSS));
+// ภาพจริงจอ 390 (2026-12-31): 7 ปุ่มกรอบเวลาล้นขวา ปุ่ม M ถูกตัด (แถวเลื่อนข้างได้แต่ไม่มีแถบเลื่อนให้เห็น) → จอแคบแบ่งความกว้างเท่ากัน
+// กองทุน (ราคาปิดอย่างเดียว · เส้นราคา): asset-chart.js ตั้ง hidden ที่ป้าย ขึ้น / ลง — display: inline-flex ของผู้เขียนชนะ [hidden] ของเบราว์เซอร์ จึงต้องมี rule นี้
+t("asset.css: ป้าย ขึ้น / ลง ที่ถูกตั้ง hidden หายจริง (.a360-candle-key[hidden] { display: none; })", /\.a360-candle-key\[hidden\] \{ display: none; \}/.test(CSSB));
+// เมนูเลือกหุ้นของกราฟ (2027-01-01): ลิงก์ "เปิดหน้า X ›" ตั้ง hidden เมื่อกราฟเป็นตัวของหน้าเอง / ETH — display ของผู้เขียนต้องไม่ชนะ [hidden]
+// · รายการที่เปิดออกมาเป็นของระบบ (พื้นขาว) → ตัวหนังสือในรายการต้องเข้ม ไม่ใช่หมึกแก้วสีขาว · ระหว่างรอราคาตัวใหม่ กราฟเดิมจางลง
+t("asset.css: เมนูเลือกหุ้น — ลิงก์ hidden หายจริง · รายการเปิดตัวหนังสือเข้มบนพื้นขาว · กราฟเดิมจางระหว่างรอ",
+  /\.a360-sym-page\[hidden\] \{ display: none; \}/.test(CSSB) && /\.a360-sym option, \.a360-sym optgroup \{ color: #0b0b12; background: #fff; \}/.test(CSSB) &&
+  /\.a360-chart-loading \.a360-tv \{[^}]*opacity: 0\.45/.test(CSSB));
+t("asset.html: foreign-sleeve.js → asset-chart-picker.js (20270101-acp-1) → asset-page.js",
+  at('src="/foreign-sleeve.js?v=') > 0 && at('src="/foreign-sleeve.js?v=') < at('src="/asset-chart-picker.js?v=20270101-acp-1"') &&
+  at('src="/asset-chart-picker.js?v=20270101-acp-1"') < at('src="/asset-page.js?v=' + V.js + '"'));
+// ป้าย Model 8 / 7C บนกราฟ (2027-01-01): ชิปเดียวต่อท้าย "SYM · TF" — 6 โทน (ซื้อ · ถือ · ลด 50% · ขาย · ครึ่งไม้ · ไม่ครบ)
+t("asset.css: ชิป .a360-mz มีครบ 6 โทน (is-buy · is-hold · is-reduce · is-sell · is-half · is-none) · ตัวชิปไม่ตัดบรรทัด",
+  /\.a360-mz \{[^}]*white-space: nowrap/.test(CSSB) && ["buy", "hold", "reduce", "sell", "half", "none"].every(function (k) { return new RegExp("\\.a360-mz\\.is-" + k + " \\{[^}]*color:").test(CSSB); }));
+t("asset.html: technical-indicators → model8-rules → system-trading-engine → system-trading-crypto (20261230-r17-sdt-8) → asset-chart-model (20270101-acm-1) → asset-chart.js",
+  at('src="/technical-indicators.js?v=') > 0 && at('src="/technical-indicators.js?v=') < at('src="/model8-rules.js?v=20261230-r17-sdt-8"') &&
+  at('src="/model8-rules.js?v=20261230-r17-sdt-8"') < at('src="/system-trading-engine.js?v=20261230-r17-sdt-8"') &&
+  at('src="/system-trading-engine.js?v=20261230-r17-sdt-8"') < at('src="/system-trading-crypto.js?v=20261230-r17-sdt-8"') &&
+  at('src="/system-trading-crypto.js?v=20261230-r17-sdt-8"') < at('src="/asset-chart-model.js?v=20270101-acm-1"') &&
+  at('src="/asset-chart-model.js?v=20270101-acm-1"') < at('src="/asset-chart.js?v='));
+var MQ680 =(CSSB.match(/@media \(max-width: 680px\) \{([\s\S]*?)\n\}/) || [])[1] || "";
+t("asset.css: จอ ≤ 680px ปุ่มกรอบเวลา 7 ปุ่มแบ่งความกว้างแถวเท่ากัน (flex: 1 1 0 · min-width: 0) ไม่มีปุ่มหลุดขอบ",
+  /\.asset-360 \.a360-tf \.gc-btn \{[^}]*flex: 1 1 0[^}]*min-width: 0/.test(MQ680), MQ680);
 var JS = read("asset-page.js");
 var blockA = JS.slice(JS.indexOf("// ---------------------------------------------------------------- glass cards"), JS.indexOf("function getSnapshot"));
 var blockB = JS.slice(JS.indexOf("function metric("), JS.indexOf("function watchlistControl"));

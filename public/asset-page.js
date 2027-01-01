@@ -3,9 +3,14 @@
 
   const root = document.getElementById("asset360");
   const isDev = location.hostname === "localhost" || location.hostname === "127.0.0.1";
-  let range = "1M";
   let CURRENT = null;
   const ohlcCache = {};
+  const ohlcAt = {};       // the daily answer's fetchedAt — the chart judges which bars are closed at it (engine rule)
+  const ohlcTried = {};    // the daily OHLC request answered nothing / failed → the chart uses the snapshot's closes
+  const ohlcInflight = {}; // one request per symbol, however many renders happen meanwhile
+  let renderPending = false; // a render that waited while the chart was full screen
+  let PICK_GROUPS = [];      // the chart's symbol menu (2027-01-01): AssetChartPicker.listOf for this page
+  let chartPick = null;      // the menu's item the chart shows instead of the page's symbol · null = the page's own
 
   // ---------------------------------------------------------------- helpers
   function fin(v) {
@@ -121,39 +126,6 @@
     return "$";
   }
 
-  // ---------------------------------------------------------------- series math
-  function emaSeries(vals, period) {
-    const out = new Array(vals.length).fill(null);
-    const nums = vals.map(Number);
-    let start = -1, seed = 0;
-    for (let i = 0; i + period <= nums.length; i += 1) {
-      const win = nums.slice(i, i + period);
-      if (win.every(Number.isFinite)) { start = i; seed = win.reduce((a, b) => a + b, 0) / period; break; }
-    }
-    if (start < 0) return out;
-    let ema = seed;
-    out[start + period - 1] = ema;
-    const k = 2 / (period + 1);
-    for (let i = start + period; i < nums.length; i += 1) {
-      if (!Number.isFinite(nums[i])) { out[i] = null; continue; }
-      ema = (nums[i] - ema) * k + ema;
-      out[i] = ema;
-    }
-    return out;
-  }
-  function smaSeries(vals, period) {
-    const out = new Array(vals.length).fill(null);
-    for (let i = period - 1; i < vals.length; i += 1) {
-      let sum = 0, ok = true;
-      for (let j = i - period + 1; j <= i; j += 1) {
-        const v = Number(vals[j]);
-        if (!Number.isFinite(v)) { ok = false; break; }
-        sum += v;
-      }
-      if (ok) out[i] = sum / period;
-    }
-    return out;
-  }
   function supportResistance(closes, current, extra) {
     const n = closes.length;
     const levels = [];
@@ -187,165 +159,114 @@
   }
 
   // ---------------------------------------------------------------- chart
-  function rangeCount(r, len) {
-    const map = { "1M": 22, "3M": 66, "6M": 132, "1Y": 252, "3Y": 756, MAX: len };
-    return Math.min(len, map[r] || 252);
+  // Price Chart = public/asset-chart.js on Lightweight Charts (2026-12-31, the user: candles + volume · 15m 1h 4h 12h D W
+  // M · full screen · EMA12 / EMA26 / SMA200 / SMA225). The page hands it the daily OHLC — or the snapshot's closes when
+  // there is none (a Thai fund's NAV) — and mounts again after every render: the same symbol keeps the same chart.
+  const CHART_IDS = { tf: "a360Tf", readout: "a360Readout", lines: "a360Lines", note: "a360Note", fs: "a360Fs", card: "a360ChartCard" };
+  const CHART_TF = ["15m", "1h", "4h", "12h", "D", "W", "M"];
+  const CHART_LINES = [["ema12", "EMA12", "#f59e0b"], ["ema26", "EMA26", "#a855f7"], ["sma200", "SMA200", "#64748b"], ["sma225", "SMA225", "#0ea5e9"]];
+  const FS_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  function chartPrefs() {
+    try { return window.AssetChart ? window.AssetChart.data.loadPrefs(window.localStorage) : { tf: "D", hidden: [] }; } catch (_e) { return { tf: "D", hidden: [] }; }
   }
-  function fmtAxis(v) {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return "";
-    if (Math.abs(n) >= 1000) return n.toLocaleString("en-US", { maximumFractionDigits: 0 });
-    return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  function onChartFullscreen(on) { if (!on && renderPending) render(); }
+  // the symbol the chart shows: the menu's pick, else the page's own (2027-01-01, the user: "เมื่อกดดูกราฟแล้ว ให้สามารถเลือก
+  // หุ้นที่อยู่ใน ai portfolio ได้เลย รวมถึง btcusd กับ ethusd ด้วย") — the other cards stay on the page's symbol
+  function chartTarget() {
+    if (!CURRENT) return null;
+    if (chartPick) return { key: chartPick.key, provider: chartPick.provider || chartPick.key, label: chartPick.label };
+    return { key: CURRENT.key, provider: CURRENT.providerSymbol || CURRENT.key, label: CURRENT.displaySymbol };
   }
-
-  // Candlestick + volume chart with price/date axes. Falls back to a line chart
-  // when only closing prices are available (e.g. Thai mutual-fund NAV).
-  // Build the candle series, reconciling stale OHLC bars with the latest snapshot
-  // closes so the most recent day always matches the real latest price + direction.
-  function effectiveBars(c) {
-    const closes = (c.closes || []).map(Number);
-    const dates = c.dates || [];
-    const vols = c.volumes || [];
-    let bars = Array.isArray(c.bars) ? c.bars.map((b) => ({ date: b.date, open: Number(b.open), high: Number(b.high), low: Number(b.low), close: Number(b.close), volume: Number(b.volume) })) : [];
-    if (closes.length < 1) return bars;
-    let startIdx, prevClose;
-    if (bars.length) {
-      const di = dates.lastIndexOf(bars[bars.length - 1].date);
-      if (di < 0) return bars; // dates don't align with snapshot — trust OHLC as-is
-      startIdx = di + 1;
-      prevClose = bars[bars.length - 1].close;
-    } else {
-      bars.push({ date: dates[0], open: closes[0], high: closes[0], low: closes[0], close: closes[0], volume: Number(vols[0]) || null });
-      startIdx = 1;
-      prevClose = closes[0];
-    }
-    for (let i = startIdx; i < closes.length; i += 1) {
-      const cl = closes[i];
-      if (!Number.isFinite(cl)) continue;
-      const op = Number.isFinite(prevClose) ? prevClose : cl;
-      bars.push({ date: dates[i], open: op, high: Math.max(op, cl), low: Math.min(op, cl), close: cl, volume: Number(vols[i]) || null });
-      prevClose = cl;
-    }
-    return bars;
+  // closes for a symbol with no daily OHLC answer: the page's own from CURRENT, a pick's from the snapshot (none → null)
+  function closesFor(key) {
+    if (key === CURRENT.key) return { dates: CURRENT.dates, closes: CURRENT.closes };
+    const snapshot = getSnapshot(), hist = snapshot && snapshot.historicalData && snapshot.historicalData[key];
+    return hist && Array.isArray(hist.closes) && Array.isArray(hist.dates) && hist.closes.length ? { dates: hist.dates, closes: hist.closes.map(Number) } : null;
   }
-
-  function drawChart() {
-    const c = CURRENT;
-    if (!c || ((!c.closes || c.closes.length < 2) && (!c.bars || c.bars.length < 2))) {
-      return `<div class="mc-empty"><strong>ไม่มีข้อมูลกราฟ</strong>กด Load Latest Data เพื่อโหลดราคาย้อนหลัง</div>`;
-    }
-    const allBars = effectiveBars(c);
-    const hasOHLC = allBars.length > 1;
-    const fullCloses = hasOHLC ? allBars.map((b) => Number(b.close)) : c.closes.map(Number);
-    const fullDates = hasOHLC ? allBars.map((b) => b.date) : c.dates;
-    const e12f = emaSeries(fullCloses, 12), e26f = emaSeries(fullCloses, 26), s200f = smaSeries(fullCloses, 200);
-    const count = rangeCount(range, fullCloses.length);
-    const s = Math.max(0, fullCloses.length - count);
-    const closes = fullCloses.slice(s);
-    const dates = fullDates.slice(s);
-    const e12 = e12f.slice(s), e26 = e26f.slice(s), s200 = s200f.slice(s);
-    const bars = hasOHLC ? allBars.slice(s) : null;
-    const n = closes.length;
-    if (n < 2) return `<div class="mc-empty"><strong>ข้อมูลย้อนหลังไม่พอ</strong></div>`;
-
-    const W = 1000, H = 380, leftPad = 8, rightPad = 52, topPad = 8;
-    const showVol = hasOHLC && bars.some((b) => Number.isFinite(Number(b.volume)) && Number(b.volume) > 0);
-    const priceBottom = showVol ? 286 : 344;
-    const volTop = priceBottom + 14, volBottom = 360;
-    const innerW = W - leftPad - rightPad;
-
-    const pv = [];
-    if (hasOHLC) bars.forEach((b) => { const h = Number(b.high), l = Number(b.low); if (Number.isFinite(h)) pv.push(h); if (Number.isFinite(l)) pv.push(l); });
-    else closes.forEach((v) => { if (Number.isFinite(v)) pv.push(v); });
-    [e12, e26, s200].forEach((arr) => arr.forEach((v) => { if (Number.isFinite(Number(v))) pv.push(Number(v)); }));
-    if (!pv.length) return `<div class="mc-empty"><strong>ไม่มีข้อมูลกราฟ</strong></div>`;
-    let pMin = Math.min(...pv), pMax = Math.max(...pv);
-    const padP = (pMax - pMin) * 0.06 || 1;
-    pMin -= padP; pMax += padP;
-    const pSpan = (pMax - pMin) || 1;
-    const xAt = (i) => leftPad + (n > 1 ? (i / (n - 1)) * innerW : innerW / 2);
-    const pY = (v) => topPad + (1 - (v - pMin) / pSpan) * (priceBottom - topPad);
-    const cw = Math.max(1, (innerW / n) * 0.6);
-
-    // gridlines
-    let svg = "";
-    const yLabels = [];
-    const LBL = 5;
-    for (let g = 0; g <= LBL; g += 1) {
-      const val = pMin + (pSpan * g) / LBL;
-      const y = pY(val);
-      svg += `<line x1="${leftPad}" y1="${y.toFixed(1)}" x2="${W - rightPad}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.10)" stroke-width="1"/>`;
-      yLabels.push(`<div class="a360-ylabel" style="top:${((y / H) * 100).toFixed(2)}%">${c.cur}${fmtAxis(val)}</div>`);
-    }
-
-    // volume
-    if (showVol) {
-      const vmax = Math.max(...bars.map((b) => Number(b.volume) || 0)) || 1;
-      bars.forEach((b, i) => {
-        const v = Number(b.volume);
-        if (!Number.isFinite(v) || v <= 0) return;
-        const up = Number(b.close) >= Number(b.open);
-        const h = (v / vmax) * (volBottom - volTop);
-        svg += `<rect x="${(xAt(i) - cw / 2).toFixed(1)}" y="${(volBottom - h).toFixed(1)}" width="${cw.toFixed(1)}" height="${h.toFixed(1)}" fill="${up ? "#10b981" : "#f43f5e"}" opacity="0.4"/>`;
-      });
-    }
-
-    // candles or line
-    if (hasOHLC) {
-      bars.forEach((b, i) => {
-        const o = Number(b.open), h = Number(b.high), l = Number(b.low), cl = Number(b.close);
-        if (![o, h, l, cl].every(Number.isFinite)) return;
-        const up = cl >= o;
-        const col = up ? "#10b981" : "#f43f5e";
-        const x = xAt(i);
-        svg += `<line x1="${x.toFixed(1)}" y1="${pY(h).toFixed(1)}" x2="${x.toFixed(1)}" y2="${pY(l).toFixed(1)}" stroke="${col}" stroke-width="1"/>`;
-        const yT = pY(Math.max(o, cl)), yB = pY(Math.min(o, cl));
-        svg += `<rect x="${(x - cw / 2).toFixed(1)}" y="${yT.toFixed(1)}" width="${cw.toFixed(1)}" height="${Math.max(1, yB - yT).toFixed(1)}" fill="${col}"/>`;
-      });
-    } else {
-      const pts = closes.map((v, i) => (Number.isFinite(v) ? `${xAt(i).toFixed(1)},${pY(v).toFixed(1)}` : null)).filter(Boolean).join(" ");
-      svg += `<polyline points="${pts}" fill="none" stroke="#22d3ee" stroke-width="2"/>`;
-    }
-
-    // overlays EMA/SMA
-    const lineOf = (arr, color, dash) => {
-      const pts = arr.map((v, i) => (Number.isFinite(Number(v)) ? `${xAt(i).toFixed(1)},${pY(Number(v)).toFixed(1)}` : null)).filter(Boolean).join(" ");
-      return pts ? `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.5" ${dash ? `stroke-dasharray="${dash}"` : ""}/>` : "";
-    };
-    svg += lineOf(s200, "#64748b", "6 4") + lineOf(e26, "#a855f7") + lineOf(e12, "#f59e0b");
-
-    // x-axis date labels
-    const xLabels = [];
-    const ticks = Math.min(6, n);
-    for (let t = 0; t < ticks; t += 1) {
-      const i = Math.round((t * (n - 1)) / (ticks - 1 || 1));
-      xLabels.push(`<div class="a360-xlabel" style="left:${((xAt(i) / W) * 100).toFixed(2)}%">${esc(String(dates[i] || "").slice(2))}</div>`);
-    }
-
-    return `<div class="a360-chart-inner"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${svg}</svg>${yLabels.join("")}${xLabels.join("")}</div>`;
+  // a pick with its own asset page (the snapshot has its price) → "เปิดหน้า X ›" · ETH has none
+  function pickLink() {
+    if (!chartPick) return null;
+    const snapshot = getSnapshot();
+    const k = resolveKey(chartPick.key, snapshot);
+    const hist = (snapshot && snapshot.historicalData && snapshot.historicalData[k]) || {};
+    const tech = (snapshot && snapshot.technicalSignals && snapshot.technicalSignals[k]) || {};
+    const has = fin(tech.latestClose) != null || fin(hist.latestClose) != null || (Array.isArray(hist.closes) && hist.closes.length > 0);
+    return has ? { href: `/asset/${encodeURIComponent(chartPick.key)}`, text: `เปิดหน้า ${chartPick.label} ›` } : null;
   }
-
-  function redrawChart() {
-    const el = document.getElementById("a360Chart");
-    if (el) el.innerHTML = drawChart();
+  function refreshPickLink() {
+    const a = document.getElementById("a360SymPage"), link = pickLink();
+    if (!a) return;
+    a.hidden = !link;
+    a.href = link ? link.href : "#";
+    a.textContent = link ? link.text : "";
+  }
+  function symbolMenu() {
+    if (!CURRENT || !PICK_GROUPS.length) return "";
+    const on = chartPick ? chartPick.key : CURRENT.key, link = pickLink();
+    const groups = PICK_GROUPS.map((g) => `<optgroup label="${esc(g.label)}">${g.items.map((i) => `<option value="${esc(i.key)}"${i.key === on ? " selected" : ""}>${esc(i.label)}</option>`).join("")}</optgroup>`).join("");
+    return `<span class="a360-sym-wrap"><select class="a360-sym" id="a360Sym" aria-label="เลือกสินทรัพย์ที่จะดูกราฟ" title="เลือกสินทรัพย์ที่จะดูกราฟ">${groups}</select></span>` +
+      `<a class="a360-sym-page" id="a360SymPage" href="${link ? esc(link.href) : "#"}"${link ? "" : " hidden"}>${link ? esc(link.text) : ""}</a>`;
+  }
+  function pickSymbol(value) {
+    if (!CURRENT || !window.AssetChartPicker) return;
+    const item = window.AssetChartPicker.find(PICK_GROUPS, String(value || ""));
+    chartPick = item && item.key !== CURRENT.key ? item : null;
+    refreshPickLink();
+    // a deliberate pick retries a request that failed before (Yahoo 429 / offline) — re-renders never do (final review #1)
+    const t = chartTarget();
+    if (t && !ohlcCache[t.key] && !ohlcInflight[t.key]) delete ohlcTried[t.key];
+    ensureOhlc();
+  }
+  function markLoading(on) {
+    const host = document.getElementById("a360Chart");
+    if (host && host.classList) host.classList.toggle("a360-chart-loading", !!on);
+  }
+  function mountChart() {
+    const host = document.getElementById("a360Chart");
+    if (!host || !CURRENT) return;
+    if (!window.AssetChart) { host.innerHTML = `<div class="mc-empty"><strong>โหลดตัววาดกราฟไม่สำเร็จ</strong>ลองโหลดหน้าใหม่</div>`; return; }
+    const t = chartTarget(), bars = ohlcCache[t.key] || null;
+    // the daily OHLC answer is still on its way: wait — no closes-only line flashing before the candles
+    if (!bars && !ohlcTried[t.key]) return;
+    markLoading(false);
+    window.AssetChart.mount(host, {
+      symbol: t.key, providerSymbol: t.provider, cur: t.key === CURRENT.key ? CURRENT.cur : currencyFor(t.key, ""),
+      dailyBars: bars, dailyFetchedAt: bars ? ohlcAt[t.key] || null : null, closesOnly: bars ? null : closesFor(t.key),
+      ids: CHART_IDS, onFullscreenChange: onChartFullscreen
+    });
   }
 
   function ensureOhlc() {
-    if (!CURRENT || CURRENT.bars) return;
-    const key = CURRENT.key;
-    if (ohlcCache[key]) { CURRENT.bars = ohlcCache[key]; redrawChart(); return; }
-    const sym = CURRENT.providerSymbol || key;
+    const target = chartTarget();
+    if (!target) return;
+    const key = target.key;
+    if (ohlcCache[key] || ohlcTried[key]) { mountChart(); return; }
+    markLoading(true);
+    if (ohlcInflight[key]) return;
+    ohlcInflight[key] = true;
+    const sym = target.provider || key;
     fetch(`/api/ohlc?symbol=${encodeURIComponent(sym)}&days=1500`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         const bars = d && Array.isArray(d.bars) ? d.bars.filter((b) => Number.isFinite(Number(b.close))) : [];
-        if (bars.length) { ohlcCache[key] = bars; if (CURRENT && CURRENT.key === key) { CURRENT.bars = bars; redrawChart(); } }
+        if (bars.length) { ohlcCache[key] = bars; ohlcAt[key] = d.fetchedAt; }
+        else ohlcTried[key] = true;
       })
-      .catch(() => {});
+      .catch(() => { ohlcTried[key] = true; })
+      .then(() => {
+        ohlcInflight[key] = false;
+        if (CURRENT && CURRENT.key === key && ohlcCache[key]) { CURRENT.bars = ohlcCache[key]; CURRENT.barsAt = ohlcAt[key]; }
+        // the menu moved on to another symbol meanwhile → this answer is only remembered (no chart for it)
+        const now = chartTarget();
+        if (now && now.key === key) mountChart();
+      });
   }
 
   // ---------------------------------------------------------------- render
   function render() {
+    // full screen (the chart card): replacing the page would throw the user out of it — run once they leave
+    if (window.AssetChart && window.AssetChart.isFullscreen()) { renderPending = true; return; }
+    renderPending = false;
     const snapshot = getSnapshot();
     const raw = rawSymbol();
     if (!raw) { root.innerHTML = emptyPage("ไม่พบสัญลักษณ์ในลิงก์"); return; }
@@ -419,7 +340,18 @@
     if (fin(tech.sma200)) dynamicLevels.push({ price: fin(tech.sma200), type: "sma200", source: "SMA200" });
     if (fin(tech.ema26)) dynamicLevels.push({ price: fin(tech.ema26), type: "ema26", source: "EMA26" });
     const sr = price != null && closes.length >= 20 ? supportResistance(closes, price, dynamicLevels) : { supports: [], resistances: [] };
-    CURRENT = { dates, closes, volumes: Array.isArray(hist.volumes) ? hist.volumes : [], cur, sr, key, displaySymbol: displaySym, assetName: name, assetType, currency: cur === "$" ? "USD" : "THB", providerSymbol: asset.providerSymbol || asset.provider_symbol || key, bars: ohlcCache[key] || null };
+    CURRENT = { dates, closes, volumes: Array.isArray(hist.volumes) ? hist.volumes : [], cur, sr, key, displaySymbol: displaySym, assetName: name, assetType, currency: cur === "$" ? "USD" : "THB", providerSymbol: asset.providerSymbol || asset.provider_symbol || key, bars: ohlcCache[key] || null, barsAt: ohlcAt[key] || null };
+
+    // the chart's symbol menu: PM's held stocks + BTC + ETH (+ this page's symbol when it is neither) · a pick that left the
+    // menu (sold meanwhile) or is this page's own symbol → back to the page's own
+    PICK_GROUPS = [];
+    if (window.AssetChartPicker) {
+      try { PICK_GROUPS = window.AssetChartPicker.listOf((snapshot.portfolioHoldings && snapshot.portfolioHoldings.data) || [], { key, label: displaySym, provider: CURRENT.providerSymbol }); } catch (_e) { PICK_GROUPS = []; }
+    }
+    if (chartPick) {
+      const still = window.AssetChartPicker ? window.AssetChartPicker.find(PICK_GROUPS, chartPick.key) : null;
+      chartPick = still && still.key !== key ? still : null;
+    }
 
     const fresh = (window.PortfolioDataSnapshot && window.PortfolioDataSnapshot.freshness && window.PortfolioDataSnapshot.freshness(snapshot)) || { thai: "—", key: "" };
 
@@ -533,21 +465,22 @@
   }
 
   function mainGrid(timing, quadrant, action, sq, signal) {
-    const chart = `<section class="mc-card mc-panel mc-fade gc-card gc-neutral">
+    const pref = chartPrefs();
+    const tfOn = CHART_TF.indexOf(pref.tf) >= 0 ? pref.tf : "D";
+    const chart = `<section class="mc-card mc-panel mc-fade gc-card gc-neutral a360-chart-card" id="a360ChartCard">
       <div class="mc-panel-head">
-        <div><h2>Price Chart</h2><span class="mc-sub">แท่งเทียน + วอลุ่ม + EMA12 / EMA26 / SMA200</span></div>
-        <div class="a360-range" id="a360Range">
-          ${["1M", "3M", "6M", "1Y", "3Y", "MAX"].map((r) => `<button class="gc-btn gc-btn-ghost${r === range ? " is-active" : ""}" data-range="${r}">${r}</button>`).join("")}
-        </div>
+        <div><h2>Price Chart</h2><span class="mc-sub">แท่งเทียน + วอลุ่ม + EMA12 / EMA26 / SMA200 / SMA225</span></div>
+        <div class="a360-head-tools">${symbolMenu()}<button type="button" class="gc-btn gc-btn-ghost a360-fs" id="a360Fs" aria-label="เปิดกราฟเต็มจอ" aria-pressed="false" title="เปิดกราฟเต็มจอ">${FS_ICON}<span>เต็มจอ</span></button></div>
       </div>
-      <div class="a360-chart-wrap" id="a360Chart">${drawChart()}</div>
-      <div class="a360-legend">
-        <span><i style="background:#10b981"></i>แท่งขึ้น</span>
-        <span><i style="background:#f43f5e"></i>แท่งลง</span>
-        <span><i style="background:#f59e0b"></i>EMA12</span>
-        <span><i style="background:#a855f7"></i>EMA26</span>
-        <span><i style="background:#64748b"></i>SMA200</span>
+      <div class="a360-tf" id="a360Tf" role="group" aria-label="กรอบเวลา">${CHART_TF.map((k) => `<button type="button" class="gc-btn gc-btn-ghost${k === tfOn ? " is-active" : ""}" data-tf="${k}" aria-pressed="${k === tfOn}">${k}</button>`).join("")}</div>
+      <div class="a360-readout" id="a360Readout"></div>
+      <div class="a360-lines" id="a360Lines" role="group" aria-label="เส้นบนกราฟ กดเพื่อซ่อนหรือแสดง">
+        <span class="a360-candle-key"><i style="background:#10b981"></i>ขึ้น<i style="background:#f43f5e"></i>ลง</span>
+        ${CHART_LINES.map(([k, name, color]) => { const off = pref.hidden.indexOf(k) >= 0; return `<button type="button" class="a360-line${off ? " is-off" : ""}" data-line="${k}" aria-pressed="${!off}"><i style="background:${color}"></i>${name}<span class="a360-lv"></span></button>`; }).join("")}
       </div>
+      <div class="a360-chart-wrap" id="a360Chart"><div class="a360-tv-wait">กำลังโหลดกราฟ…</div></div>
+      <div class="a360-note" id="a360Note"></div>
+      <div class="a360-credit">กราฟวาดด้วย <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a> · Copyright © 2025 TradingView, Inc.</div>
     </section>`;
 
     const reasons = (timing && timing.reasons) || [];
@@ -709,14 +642,6 @@
   }
 
   function wireButtons() {
-    const rangeEl = document.getElementById("a360Range");
-    if (rangeEl) rangeEl.addEventListener("click", (e) => {
-      const b = e.target.closest("[data-range]");
-      if (!b) return;
-      range = b.dataset.range;
-      rangeEl.querySelectorAll("[data-range]").forEach((x) => x.classList.toggle("is-active", x === b));
-      redrawChart();
-    });
     const wlAdd = document.getElementById("a360WlAdd");
     if (wlAdd) wlAdd.addEventListener("click", () => window.Watchlist && window.Watchlist.openModal({
       canonicalSymbol: CURRENT.key, displaySymbol: CURRENT.displaySymbol, assetName: CURRENT.assetName,
@@ -726,6 +651,8 @@
     if (wlEdit) wlEdit.addEventListener("click", () => { const it = window.Watchlist && window.Watchlist.getBySymbol(CURRENT.key); if (it) window.Watchlist.openModal(it); });
     const wlRemove = document.getElementById("a360WlRemove");
     if (wlRemove) wlRemove.addEventListener("click", () => { const it = window.Watchlist && window.Watchlist.getBySymbol(CURRENT.key); if (it && window.confirm("ลบออกจาก Watchlist?")) window.Watchlist.remove(it.id); });
+    const symSel = document.getElementById("a360Sym");
+    if (symSel) symSel.addEventListener("change", (e) => pickSymbol(e && e.target ? e.target.value : symSel.value));
 
     const loadBtn = document.getElementById("a360Load");
     if (loadBtn) loadBtn.addEventListener("click", () => {
