@@ -519,13 +519,13 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   t("…no part → null", Cf.S.cryptoResult(OLD) === null && Cf.S.cryptoResult(null) === null && env({ noCrypto: true }).S.cryptoResult(rc) === null);
 
   var Cw = env(), Sw = Cw.S;
-  var BTCA = { ticker: "BTC-USD", kind: "SELL", label: "BTC", since: "2026-12-10", last: FRI, bars: 2, expiresAt: Date.parse("2026-12-14T00:00:00Z"), cal: "7d" };
+  var BTCA = { ticker: "BTC-USD", kind: "SELL", label: "BTC", since: "2026-12-10", last: FRI, bars: 2, expiresAt: Date.parse("2026-12-14T00:00:00Z"), cal: "7d", model: "9" };
   Sw.writeAlerts(PREV.items, 200);
   var ev1 = Cw.events.length;
   t("writeAlerts(null, 0, { items, from }) → the coins' part kept beside the stocks' (from stays 200 · cryptoFrom 300) · said once",
     Sw.writeAlerts(null, 0, { items: [BTCA], from: 300 }) === true && same(alertsIn(Cw).items.map(function (a) { return a.ticker; }), ["META", "BTC-USD"]) && alertsIn(Cw).from === 200 && alertsIn(Cw).cryptoFrom === 300 && Cw.events.length === ev1 + 1, alertsIn(Cw));
-  t("…a coin's alert is kept as { ticker, kind, label, since, last, bars, expiresAt, cal } · a Model 8 stock's keeps its 8 keys + model",
-    same(Object.keys(alertsIn(Cw).items[1]).sort(), ["bars", "cal", "expiresAt", "kind", "label", "last", "since", "ticker"]) && same(Object.keys(alertsIn(Cw).items[0]), ["ticker", "kind", "grade", "since", "last", "bars", "expiresAt", "unconfirmed", "model"]), alertsIn(Cw).items);
+  t("…a coin's alert is kept as { ticker, kind, label, since, last, bars, expiresAt, cal, model 9 } · a Model 8 stock's keeps its 8 keys + model",
+    same(Object.keys(alertsIn(Cw).items[1]).sort(), ["bars", "cal", "expiresAt", "kind", "label", "last", "model", "since", "ticker"]) && alertsIn(Cw).items[1].model === "9" && same(Object.keys(alertsIn(Cw).items[0]), ["ticker", "kind", "grade", "since", "last", "bars", "expiresAt", "unconfirmed", "model"]), alertsIn(Cw).items);
   t("a stocks' write that says nothing of the coins keeps them (the page's redraw · onRevalued · /home's background scan)",
     Sw.writeAlerts([], 250) === true && same(alertsIn(Cw).items.map(function (a) { return a.ticker; }), ["BTC-USD"]) && alertsIn(Cw).from === 250 && alertsIn(Cw).cryptoFrom === 300, alertsIn(Cw));
   t("…the coins' part from an OLDER scan does not replace it → false", Sw.writeAlerts(null, 0, { items: [], from: 299 }) === false && alertsIn(Cw).items.length === 1);
@@ -548,7 +548,7 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
   await Cb.S.backgroundScan();
   var ab = alertsIn(Cb);
   t("backgroundScan: the coins' alerts are written with the stocks' (BTC SELL day 2 · cal 7d) · cryptoFrom = the part's scannedAt · the part is kept",
-    same(ab.items.map(function (a) { return a.ticker + ":" + a.kind + ":" + a.bars + ":" + (a.cal || ""); }).sort(), ["BTC-USD:SELL:2:7d", "META:SELL:1:", "SHOP:BUY:1:"]) && !!Cb.big.sdt_scan_v1.crypto && ab.cryptoFrom === Cb.big.sdt_scan_v1.crypto.scannedAt, ab);
+    same(ab.items.map(function (a) { return a.ticker + ":" + a.kind + ":" + a.bars + ":" + (a.cal ? a.cal + ":" + a.model : ""); }).sort(), ["BTC-USD:SELL:2:7d:9", "META:SELL:1:", "SHOP:BUY:1:"]) && !!Cb.big.sdt_scan_v1.crypto && ab.cryptoFrom === Cb.big.sdt_scan_v1.crypto.scannedAt, ab);
   var Cv = env({ series: coins(CSELL2(), CDOWN()), pm: 503, local: { sdtAlerts_v1: PREV, sdtConfig_v2: { source: "pm", holdings: ["SHOP"], weights: {} } } });
   await Cv.S.backgroundScan();
   t("…AI Portfolio Manager unreadable (no read kept): the stocks' list kept stays · the coins' alerts are written anyway (they need no holdings)",
@@ -616,9 +616,15 @@ function alertsIn(e) { return JSON.parse(e.store.sdtAlerts_v1 || "null"); }
     same(ra.map(mk), ["SHOP:HALF:8", "META:HALFSELL:8"]) && same(Ma.S.alertsInfo(Date.parse(SAT_ISO)).items.map(mk), ["SHOP:HALF:8", "META:HALFSELL:8"]), { ra: ra, info: Ma.S.alertsInfo(Date.parse(SAT_ISO)) });
   var M7 = env({ local: { sdtAlerts_v1: { v: 1, from: 5, cryptoFrom: 6, items: [
     { ticker: "GOOG", kind: "SELL", grade: "B", since: FRI, last: FRI, bars: 3, expiresAt: EXP, unconfirmed: false },
-    { ticker: "BTC-USD", kind: "SELL", label: "BTC", since: FRI, last: FRI, bars: 1, expiresAt: EXP, cal: "7d" }] } } });
-  t("…a list stored before the switch (a 7C SELL GOOG) shows nothing for the stocks · a coin's alert (7C by design, no model) still shows",
-    same(M7.S.readAlerts(Date.parse(SAT_ISO)).map(mk), ["BTC-USD:SELL:-"]) && same(M7.S.alertsInfo(Date.parse(SAT_ISO)).items.map(mk), ["BTC-USD:SELL:-"]), M7.S.alertsInfo(Date.parse(SAT_ISO)));
+    { ticker: "BTC-USD", kind: "SELL", label: "BTC", since: FRI, last: FRI, bars: 1, expiresAt: EXP, cal: "7d", model: "9" },
+    { ticker: "ETH-USD", kind: "REDUCE", label: "ETH", since: FRI, last: FRI, bars: 1, expiresAt: EXP, cal: "7d" }] } } });
+  t("…a list stored before the switch (a 7C SELL GOOG) shows nothing for the stocks · a Model 9 coin alert shows",
+    same(M7.S.readAlerts(Date.parse(SAT_ISO)).map(mk), ["BTC-USD:SELL:9"]) && same(M7.S.alertsInfo(Date.parse(SAT_ISO)).items.map(mk), ["BTC-USD:SELL:9"]), M7.S.alertsInfo(Date.parse(SAT_ISO)));
+  // 2027-01-01 (Model 9): a coin alert without model "9" is 7C's (ETH REDUCE — stored before the switch, or written by a
+  // tab opened before it): kept as found, never shown or counted
+  t("Model 9: the 7C coin alert (ETH REDUCE, no model) is left out by readAlerts and alertsInfo · still stored as found",
+    !M7.S.readAlerts(Date.parse(SAT_ISO)).some(function (a) { return a.ticker === "ETH-USD"; }) && !M7.S.alertsInfo(Date.parse(SAT_ISO)).items.some(function (a) { return a.ticker === "ETH-USD"; }) &&
+    alertsIn(M7).items.some(function (a) { return a.ticker === "ETH-USD" && a.kind === "REDUCE"; }), alertsIn(M7).items);
   // …and its stocks' part (no model mark on the list) is not a Model 8 judgment: /home must ask for a scan, never say
   // "no new signal" from 7C's scan — scanned false, from 0 · the coins' time stays
   var i7 = M7.S.alertsInfo(Date.parse(SAT_ISO));

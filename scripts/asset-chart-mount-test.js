@@ -501,7 +501,7 @@ function bootPage(o) {
 
   // 2027-01-01 (the user: "หน้ากราฟ อยากให้ขึ้นข้อมูลตาม model8 ของฉันด้วย … เห็นเป็นสัญลักษณ์ก็ได้ … BTC ETH จะเป็น model7c"):
   // one chip after "SYM · TF" — the zone on the closed daily bars (AssetChartModel), QQQ asked once for the half lot
-  console.log("== Model 8 / 7C chip ==");
+  console.log("== Model 8 / 9 chip ==");
   var N0 = boot(), pn0 = page(N0);
   N0.AC.mount(pn0.host, opts()); await flush();
   t("no model module on the page → no chip, no QQQ request, the chart as before", !/a360-mz/.test(pn0.readout.innerHTML) && N0.log.fetches.every(function (u) { return !/QQQ/.test(u); }) && /PLTR · D/.test(pn0.readout.innerHTML), N0.log.fetches);
@@ -541,7 +541,7 @@ function bootPage(o) {
   K.AC.mount(page(K).host, opts({ symbol: "BTCUSD", providerSymbol: "BTC-USD", dailyBars: dailyBars(300, "2026-12-29"), dailyFetchedAt: FRESH }));
   await flush();
   var cB = chipOf(K.document.getElementById("a360Readout").innerHTML);
-  t("BTC mount → tag 7C · no new QQQ request (BTC / ETH are Model 7C) · its hover names SMA200 and no QQQ", cB && cB.tag === "7C" && qqqAsks(K.log) === 1 && /SMA200/.test(cB.title) && !/QQQ/.test(cB.title), { chip: cB, q: qqqAsks(K.log) });
+  t("BTC mount → tag M9 · no new QQQ request (BTC / ETH are Model 9) · its hover names SMA200 and no QQQ", cB && cB.tag === "M9" && qqqAsks(K.log) === 1 && /SMA200/.test(cB.title) && !/QQQ/.test(cB.title), { chip: cB, q: qqqAsks(K.log) });
   K.AC.mount(page(K).host, opts({ symbol: "PLTR", providerSymbol: "PLTR", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
   await flush();
   t("another stock in the same visit → QQQ is not asked again (kept for the page's life) · its chip uses it at once", qqqAsks(K.log) === 1 && (chipOf(K.document.getElementById("a360Readout").innerHTML) || {}).text === "◑ ครึ่งไม้", K.log.fetches);
@@ -552,7 +552,7 @@ function bootPage(o) {
   var KB = boot({ model: true }), pkb = page(KB);
   KB.AC.mount(pkb.host, opts({ symbol: "ETH-USD", providerSymbol: "ETH-USD", dailyBars: dailyBars(300, "2026-12-29"), dailyFetchedAt: FRESH }));
   await flush();
-  t("a visit that opens on ETH (nothing cached) → 7C chip and no QQQ request at all", (chipOf(pkb.readout.innerHTML) || {}).tag === "7C" && qqqAsks(KB.log) === 0, KB.log.fetches);
+  t("a visit that opens on ETH (nothing cached) → M9 chip and no QQQ request at all", (chipOf(pkb.readout.innerHTML) || {}).tag === "M9" && qqqAsks(KB.log) === 0, KB.log.fetches);
 
   var KF = boot({ model: true }), pkf = page(KF);
   KF.AC.mount(pkf.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
@@ -659,13 +659,14 @@ function bootPage(o) {
   await flush();
   t("SOL-USD → no chip · no arrows · no QQQ request · the arrows button says this asset has no signal · no arrows sentence in the note",
     !chipOf(pas.readout.innerHTML) && lastApi(AS.log) && lastApi(AS.log).markers.length === 0 && qqqAsks(AS.log) === 0 &&
-    /ไม่มีสัญญาณสำหรับสินทรัพย์นี้ — Model 8 ใช้กับหุ้น · 7C ใช้กับ BTC \/ ETH/.test(pas.line("arrows").title) && !/ลูกศร =/.test(pas.note.textContent),
+    /ไม่มีสัญญาณสำหรับสินทรัพย์นี้ — Model 8 ใช้กับหุ้น · Model 9 ใช้กับ BTC \/ ETH/.test(pas.line("arrows").title) && !/ลูกศร =/.test(pas.note.textContent),
     { chip: chipOf(pas.readout.innerHTML), m: lastApi(AS.log) && lastApi(AS.log).markers.length, q: qqqAsks(AS.log), title: pas.line("arrows").title, note: pas.note.textContent });
   A1.AC.setTimeframe("1h"); await flush();
   var a1h1 = A1.log.pending.filter(function (p) { return /interval=1h/.test(p.url); })[0];
   if (a1h1) a1h1.answer(p1h(200, 30));
   await flush();
-  t("intraday (1h): no arrows · the button's title says arrows show on D / W / M", lastApi(A1.log).markers.length === 0 && /ลูกศรแสดงบนกราฟรายวัน สัปดาห์ และเดือน/.test(pa1.line("arrows").title), { m: lastApi(A1.log).markers.length, title: pa1.line("arrows").title });
+  t("intraday (1h): no arrows · the button's title says arrows show on D / W / M · the note names Model 8 / 9 (no 7C)", lastApi(A1.log).markers.length === 0 && /ลูกศรแสดงบนกราฟรายวัน สัปดาห์ และเดือน/.test(pa1.line("arrows").title) &&
+    /สัญญาณ Model 8 \/ 9 ใช้แท่งรายวัน/.test(pa1.note.textContent) && !/7C/.test(pa1.note.textContent), { m: lastApi(A1.log).markers.length, title: pa1.line("arrows").title });
   var wPay = { bars: hs.bars.filter(function (b) { return new Date(b.date + "T00:00:00Z").getUTCDay() === 1; }) };
   A1.AC.setTimeframe("W"); await flush();
   var aW = A1.log.pending.filter(function (p) { return /interval=1wk/.test(p.url); })[0];
@@ -679,11 +680,14 @@ function bootPage(o) {
   A1.AC.mount(page(A1, true).host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
   await flush();
   t("markersOf is not re-run on a timeframe switch or a re-mount of the same data (2 runs: before / after QQQ)", moCalls === 2, moCalls);
-  A1.AC.mount(page(A1, true).host, opts({ symbol: "BTCUSD", providerSymbol: "BTC-USD", dailyBars: dailyBars(300, "2026-12-29"), dailyFetchedAt: FRESH }));
+  var paB = page(A1, true);
+  A1.AC.mount(paB.host, opts({ symbol: "BTCUSD", providerSymbol: "BTC-USD", dailyBars: dailyBars(300, "2026-12-29"), dailyFetchedAt: FRESH }));
   await flush();
   var bB = dailyBars(300, "2026-12-29"), wantB = D1.marksFor("D", D1.toChartBars("D", D1.finalDaily(bB, at0, true)), realMO({ symbol: "BTCUSD", provider: "BTC-USD", bars: bB, asOf: at0, qqq: { bars: QQQP.bars, asOf: at0 } }), ACM1.ARROW);
-  t("BTC: the crypto card's arrows (7C) · the note says แบบการ์ดคริปโต", jsq(lastApi(A1.log).markers) === jsq(wantB) && /ลูกศร = สัญญาณวันแรกแบบการ์ดคริปโต/.test(A1.document.getElementById("a360Note").textContent) &&
-    wantB.every(function (m) { return m.model === "7C"; }), { got: lastApi(A1.log).markers.length, want: wantB.length, note: A1.document.getElementById("a360Note").textContent });
+  t("BTC: the crypto card's arrows (Model 9) · the note says แบบการ์ดคริปโต · the button says Model 9 แบบการ์ดคริปโต", jsq(lastApi(A1.log).markers) === jsq(wantB) && /ลูกศร = สัญญาณวันแรกแบบการ์ดคริปโต/.test(A1.document.getElementById("a360Note").textContent) &&
+    /ลูกศรสัญญาณ Model 9 แบบการ์ดคริปโต/.test(paB.line("arrows").title) && !/7C/.test(paB.line("arrows").title) &&
+    !/7C/.test(A1.document.getElementById("a360Note").textContent) &&
+    wantB.every(function (m) { return m.model === "9"; }), { title: paB.line("arrows").title, got: lastApi(A1.log).markers.length, want: wantB.length, note: A1.document.getElementById("a360Note").textContent });
 
   var A3 = boot({ model: true }), pa3 = page(A3, true);
   A3.AC.mount(pa3.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
@@ -848,7 +852,7 @@ function bootPage(o) {
   t("asset page: NVDA's chart carries the M8 chip · one QQQ request", qqqAsks(MM.log) === 1 && (chipOf(rdOf(MM)) || {}).tag === "M8", { fetches: MM.log.fetches, rd: rdOf(MM).slice(0, 160) });
   change(MM.doc.getElementById("a360Sym"), "BTCUSD"); await flush();
   MM.answerDaily({ bars: dailyBars(300, "2026-12-30"), fetchedAt: FRESH }, "BTC-USD"); await flush();
-  t("…pick BTC → 7C chip · QQQ not asked again", (chipOf(rdOf(MM)) || {}).tag === "7C" && qqqAsks(MM.log) === 1, { fetches: MM.log.fetches, rd: rdOf(MM).slice(0, 160) });
+  t("…pick BTC → M9 chip · QQQ not asked again", (chipOf(rdOf(MM)) || {}).tag === "M9" && qqqAsks(MM.log) === 1, { fetches: MM.log.fetches, rd: rdOf(MM).slice(0, 160) });
   change(MM.doc.getElementById("a360Sym"), "PLTR"); await flush();
   MM.answerDaily({ bars: hs.bars, fetchedAt: FRESH }, "PLTR"); await flush();
   t("…pick PLTR → M8 chip again, still one QQQ request", (chipOf(rdOf(MM)) || {}).tag === "M8" && qqqAsks(MM.log) === 1, { fetches: MM.log.fetches, rd: rdOf(MM).slice(0, 160) });

@@ -1,29 +1,35 @@
 (function (root) {
   "use strict";
   // ============================================================
-  // System Daily Trading — Model 7C signals for BTC and ETH, signal only (2026-12-18)
-  // spec: docs/superpowers/specs/2026-12-18-sdt-crypto-signals-design.md
+  // System Daily Trading — Model 9 signals for BTC and ETH, signal only (2026-12-18 · Model 9 since 2027-01-01)
+  // spec: docs/superpowers/specs/2026-12-18-sdt-crypto-signals-design.md · docs/superpowers/specs/2027-01-01-model9-crypto-design.md
   //
   // The user: "ต้องการให้มีสัญญาณ model7C กับ BTCUSD กับ ETHUSD ด้วย แต่เนื่องจากไม่ใช่หุ้น จะทำได้อย่างไรบ้าง" — picked:
   //   · สัญญาณอย่างเดียว: the zone and its alert, no %, no money, no size, nothing taken from the stocks' cash
   //   · ทุกวัน 7 วัน: the coin's own daily bars (a UTC day, weekends included) — one bar = one day, so SMA 200 ≈ 200 days
   //     and ROC 63 ≈ 9 weeks · an alert's three days are calendar days
-  // The rules are Model 7C's, unchanged (system-trading-engine.js — the same cleanSeries, the same EMA / SMA arrays):
-  //   SELL    Close <= SMA 200                                  held: sell it all · not held: wait
-  //   REDUCE  EMA 12 <= EMA 26, Close > SMA 200                 held: cut to half · not held: wait
-  //   BUY     EMA 12 > EMA 26, Close > SMA 200, ROC 63 > 0      not held: buy · cut before: top back up · held: keep
+  // 2027-01-01 — Model 9 replaces 7C for the coins. The user picked "ข้อ 1" of the BTC backtest (1 million, 1–10 years
+  // back: 7C that sells it all when EMA 12 turns under EMA 26, where 7C cut to half) and said "เพิ่ม model9 สำหรับ btc eth
+  // เป็นแบบ ข้อ 1 แล้วให้ btc กับ eth ใช้ model9 แทนไปเลย". The indicators are the engine's (system-trading-engine.js —
+  // the same cleanSeries, the same EMA / SMA arrays); the zones:
+  //   SELL    EMA 12 <= EMA 26 OR Close <= SMA 200              held: sell it all · not held: wait (under SMA 200 an
+  //                                                             EMA turn up buys nothing — it waits for all three)
+  //   BUY     EMA 12 > EMA 26, Close > SMA 200, ROC 63 > 0      not held: buy · held: keep
   //   HOLD    EMA 12 > EMA 26, Close > SMA 200, ROC 63 <= 0     keep · no new entry — never an alert
   //   null    no SMA 200 yet (< 200 bars) / no data             signals not complete
+  // There is no REDUCE: an EMA turn above SMA 200 and a later SMA break are one SELL run (one alert).
   // There is no holding here, so the zone says what the rules say for every case and the user picks theirs.
   // since = the first bar of the zone's unbroken run · day = calendar days from since to the close, inclusive (a bar
   // Yahoo left out does not shift it) · an alert runs days 1–3 and ends when day 4's close is final (00:00 UTC four days
   // after since) — as a stock's, on calendar days. Its record carries cal "7d" (the engine's alertDayOf counts calendar
-  // days for it) and no grade, weight or money.
+  // days for it), model "9" (the readers show a coin's alert only with it — a tab opened before 2027-01-01 writes 7C's
+  // without it) and no grade, weight or money.
   // Pure: no DOM, no network, no storage. Browser: window.SystemTradingCrypto · Node: module.exports. ES5 only.
   // Needs: technical-indicators.js (AITechnicalIndicators) · system-trading-engine.js (SystemTrading).
   // ============================================================
 
-  var VERSION = "sdtc-1";
+  var VERSION = "sdtc-2";   // 2027-01-01 sdtc-2: Model 9 (EMA 12 <= EMA 26 = SELL · no REDUCE)
+  var MODEL = "9";
   var COINS = [{ ticker: "BTC-USD", label: "BTC" }, { ticker: "ETH-USD", label: "ETH" }];
   // what a coin may be typed as — none of these is a stock of the watchlist (system-trading-store.js turns them away)
   var ALIASES = ["BTC-USD", "ETH-USD", "BTCUSD", "ETHUSD", "BTC", "ETH"];
@@ -58,12 +64,11 @@
     var T = indicators(), closes = series.map(function (p) { return p[1]; }), n = closes.length;
     var e12 = T.calculateEMA(closes, 12), e26 = T.calculateEMA(closes, 26), s200 = T.calculateSMA(closes, 200);
     function at_(arr, i) { var v = arr[i]; return typeof v === "number" && isFinite(v) ? v : null; }
-    // the zone on bar i — the engine's three tests (indicatorsOf), and the fourth this card shows
+    // the zone on bar i — Model 9: either test failing sells, all three buy, the rest holds
     function zoneAt(i) {
       var a = at_(e12, i), b = at_(e26, i), s = at_(s200, i);
       if (s == null || a == null || b == null) return null;
-      if (closes[i] <= s) return "SELL";
-      if (a <= b) return "REDUCE";
+      if (closes[i] <= s || a <= b) return "SELL";
       return i >= 63 && closes[i] / closes[i - 63] > 1 ? "BUY" : "HOLD";
     }
     r.date = series[n - 1][0]; r.close = closes[n - 1];
@@ -100,19 +105,19 @@
     return { asOf: asOf, rows: rows };
   }
 
-  // the signals in their first ALERT_DAYS days → [{ ticker, kind, label, since, last, bars, expiresAt, cal }]
-  //   kind = SELL · REDUCE · BUY (the zone) · bars = the day (by date) · expiresAt = day 4's close final
+  // the signals in their first ALERT_DAYS days → [{ ticker, kind, label, since, last, bars, expiresAt, cal, model }]
+  //   kind = SELL · BUY (the zone) · bars = the day (by date) · expiresAt = day 4's close final · model "9"
   function alertsOf(res) {
     var out = [];
     (isObj(res) && Array.isArray(res.rows) ? res.rows : []).forEach(function (r) {
-      if (!isObj(r) || (r.zone !== "SELL" && r.zone !== "REDUCE" && r.zone !== "BUY")) return;
+      if (!isObj(r) || (r.zone !== "SELL" && r.zone !== "BUY")) return;
       if (typeof r.day !== "number" || r.day < 1 || r.day > ALERT_DAYS || typeof r.since !== "string" || !isFinite(dayMs(r.since)) || typeof r.date !== "string") return;
-      out.push({ ticker: r.ticker, kind: r.zone, label: r.label, since: r.since, last: r.date, bars: r.day, expiresAt: dayMs(r.since) + (ALERT_DAYS + 1) * DAY_MS, cal: CAL });
+      out.push({ ticker: r.ticker, kind: r.zone, label: r.label, since: r.since, last: r.date, bars: r.day, expiresAt: dayMs(r.since) + (ALERT_DAYS + 1) * DAY_MS, cal: CAL, model: MODEL });
     });
     return out;
   }
 
-  var SystemTradingCrypto = { VERSION: VERSION, COINS: COINS, TICKERS: COINS.map(function (c) { return c.ticker; }), ALIASES: ALIASES, CAL: CAL, ALERT_DAYS: ALERT_DAYS,
+  var SystemTradingCrypto = { VERSION: VERSION, MODEL: MODEL, COINS: COINS, TICKERS: COINS.map(function (c) { return c.ticker; }), ALIASES: ALIASES, CAL: CAL, ALERT_DAYS: ALERT_DAYS,
     isCrypto: isCrypto, scan: scan, alertsOf: alertsOf };
   if (typeof window !== "undefined") window.SystemTradingCrypto = SystemTradingCrypto;
   if (typeof module !== "undefined" && module.exports) module.exports = SystemTradingCrypto;

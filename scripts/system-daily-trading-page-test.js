@@ -2769,7 +2769,11 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   // 2026-12-30 (r17): a US stock's close counts from 22:00 UTC (05:00 Thai) — the engine, the crypto module (24-hour
   // rule kept), the store (latestFinal · coins cleaned by the 24-hour rule) and the page (the rule's text) changed
   t("…and on from 20261229-r16-sdt-8 together (2026-12-30 · r17) — no html still loads an r16 copy",
-    tags[0] === "20261230-r17-sdt-8" && htmls0().every(function (f) { return read(f).indexOf("r16-sdt-8") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r16-sdt-8") >= 0; })]);
+    tags[0] !== "20261229-r16-sdt-8" && htmls0().every(function (f) { return read(f).indexOf("r16-sdt-8") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r16-sdt-8") >= 0; })]);
+  // 2027-01-01 (r18 · Model 9): BTC / ETH on Model 9 — the crypto module, the store (coin alerts need model "9") and the page
+  // (the crypto card) changed · the engine did not (still sdt-8), so the family tag still ends with sdt-8
+  t("…and on from 20261230-r17-sdt-8 together (2027-01-01 · r18 · Model 9 for BTC / ETH) — no html still loads an r17 copy",
+    tags[0] === "20270101-r18-sdt-8" && htmls0().every(function (f) { return read(f).indexOf("r17-sdt-8") < 0; }), [tags[0], htmls0().filter(function (f) { return read(f).indexOf("r17-sdt-8") >= 0; })]);
   var engPages = htmls0().filter(function (f) { return read(f).indexOf("/system-trading-engine.js?v=") >= 0; });
   t("2026-12-29: every page that loads the engine (" + engPages.join(" · ") + ") loads model8-rules.js after the indicators and right before the engine, with the engine's tag — the engine will not scan without it",
     // 2027-01-01: asset.html joined (the Price Chart's Model 8 / 7C label reads the same rule modules) — 4 → 5
@@ -2789,8 +2793,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("vercel.json: /system-daily-trading → /system-daily-trading.html, before the SPA catch-all (which stays last)",
     (vj.rewrites || []).some(function (r) { return r.source === "/system-daily-trading" && r.destination === "/system-daily-trading.html"; }) && rw.indexOf("/system-daily-trading") < rw.length - 1 && rw[rw.length - 1] === "/((?!api/.*).*)", rw.slice(-4));
   var htmls = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); });
-  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45|20261218-nav-46|20261219-nav-47|20261223-nav-48|20261224-nav-49|20261224-nav-50|20261224-nav-51|20261224-nav-52|20261225-nav-53|20261229-nav-54|20261229-nav-55|20261230-nav-56)"/.test(read(f)); });
-  t("every page loads the new menu (no nav-39 … nav-56 left · 2027-01-01 nav-57: the Price Chart menu item /chart)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20270101-nav-57") >= 0; }), old);
+  var old = htmls.filter(function (f) { return /app-navigation\.js\?v=(?:20261215-nav-39|20261216-nav-40|20261216-nav-41|20261217-nav-42|20261217-nav-43|20261218-nav-44|20261218-nav-45|20261218-nav-46|20261219-nav-47|20261223-nav-48|20261224-nav-49|20261224-nav-50|20261224-nav-51|20261224-nav-52|20261225-nav-53|20261229-nav-54|20261229-nav-55|20261230-nav-56|20270101-nav-57)"/.test(read(f)); });
+  t("every page loads the new menu (no nav-39 … nav-57 left · 2027-01-01 nav-58: Model 9 for BTC / ETH — SDT_SCRIPTS r18 · menu badge counts model \"9\" coin alerts · /chart subtitle)", old.length === 0 && htmls.some(function (f) { return read(f).indexOf("app-navigation.js?v=20270101-nav-58") >= 0; }), old);
   var css = read("system-daily-trading.css");
   // is there a rule that names exactly this selector (alone or in a list) and whose declarations match?
   function ruleWith(sheet, sel, re) {
@@ -3165,7 +3169,7 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   // ---- 2026-12-18 · the user: "ต้องการให้มีสัญาณ model7C กับ BTCUSD กับ ETHUSD ด้วย แต่เนื่อยงจากไม่ใช่หุ้น" — picked:
   // signal only (no %, no money, no size) · daily bars every day. A card of its own under the signals block; its alerts
   // join the banner (and the menu, /home) on calendar days.
-  console.log("== 2026-12-18: BTC + ETH — Model 7C, signal only ==");
+  console.log("== 2026-12-18: BTC + ETH — signal only (Model 9 since 2027-01-01) ==");
   var CX_SELL1 = function () { return bars(chain(30000, [[287, 50], [1, -12000]])); };      // falls through its SMA 200 on 14 Dec's close → SELL, day 1
   var CX_HOLD = function () { return bars(chain(1000, [[225, 10], [30, -20], [33, 6]])); };  // EMA bull above SMA 200, ROC 63 < 0 → HOLD
   function cxSeries(tk) { return tk === "BTC-USD" ? CX_SELL1() : tk === "ETH-USD" ? CX_HOLD() : demoSeries(tk); }
@@ -3185,10 +3189,10 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("…the stocks' part is the very page without the coins — signals, cards, board and table unchanged; the crypto card is the only addition",
     cxh !== "" && resultsOf(rcx).replace(cxh, "") === resultsOf(rnx), [resultsOf(rcx).length, cxh.length, resultsOf(rnx).length]);
   t("the crypto card sits right under the signals block, before the summary cards: <section id=\"sdtCrypto\">",
-    /<section id="sdtCrypto" class="gc-card gc-neutral sdt-card sdt-crypto" aria-label="สัญญาณ Model 7C ของคริปโต">/.test(cxh) &&
+    /<section id="sdtCrypto" class="gc-card gc-neutral sdt-card sdt-crypto" aria-label="สัญญาณ Model 9 ของคริปโต">/.test(cxh) &&
       resultsOf(rcx).indexOf("sdt-signals") < resultsOf(rcx).indexOf('id="sdtCrypto"') && resultsOf(rcx).indexOf('id="sdtCrypto"') < resultsOf(rcx).indexOf('class="sdt-summary"'), cxh.slice(0, 300));
-  t("…its head: คริปโต · Model 7C — signal only, no money, bars every day — and the close it judged (14 ธ.ค. 2569)",
-    /คริปโต · Model 7C/.test(cxh) && /สัญญาณอย่างเดียว ไม่คิดเงิน/.test(cxh) && /นับแท่งทุกวัน/.test(cxh) && /จากราคาปิด 14 ธ\.ค\. 2569/.test(cxh), cxh.slice(0, 500));
+  t("…its head: คริปโต · Model 9 — signal only, no money, bars every day — and the close it judged (14 ธ.ค. 2569)",
+    /คริปโต · Model 9/.test(cxh) && /สัญญาณอย่างเดียว ไม่คิดเงิน/.test(cxh) && /นับแท่งทุกวัน/.test(cxh) && /จากราคาปิด 14 ธ\.ค\. 2569/.test(cxh), cxh.slice(0, 500));
   var btc = coinOf(cxh, "BTC-USD"), eth = coinOf(cxh, "ETH-USD");
   t("BTC: SELL · its close · new, day 1 of 3 · what it means held (ขายทั้งหมด) and not held (รอ) · why · the three checks",
     /class="sdt-cx sdt-cx-sell" id="sdtCx-BTC-USD" data-coin="BTC-USD"/.test(btc) && /<b class="sdt-cx-tk">BTC<\/b>/.test(btc) && /\$32,350\.00/.test(btc) && /sdt-badge sdt-b-sell">SELL</.test(btc) &&
@@ -3276,11 +3280,39 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   await flushQ();
   t("another tab kept newer coins (cryptoFrom newer): this tab takes them up — ETH now SELL like BTC · nothing fetched", /sdt-cx-sell/.test(coinOf(cxOf(rcx), "ETH-USD")) && CX.calls.length === 22, coinOf(cxOf(rcx), "ETH-USD"));
 
-  t("the rules card: a paragraph for the coins — the same conditions on the coin's daily bars, every day · signal only · 3 calendar days",
-    /<li><b>คริปโต \(BTC · ETH\):<\/b>/.test(rcx.innerHTML) && /สัญญาณอย่างเดียว/.test(rcx.innerHTML.slice(rcx.innerHTML.indexOf("คริปโต (BTC · ETH)"))) && /วันปฏิทิน/.test(rcx.innerHTML));
+  t("the rules card: a paragraph for the coins — Model 9 on the coin's daily bars, every day · signal only · 3 calendar days",
+    /<li><b>คริปโต \(BTC · ETH\) — Model 9:<\/b>/.test(rcx.innerHTML) && /สัญญาณอย่างเดียว/.test(rcx.innerHTML.slice(rcx.innerHTML.indexOf("คริปโต (BTC · ETH)"))) && /วันปฏิทิน/.test(rcx.innerHTML));
   t("…no phrase the site bans (EMA12/26 · SMA200 · กฎ 1–3) on the page or in the card", !/EMA12\/26 · SMA200/.test(rcx.innerHTML + cxh) && !/กฎ [123]/.test(rcx.innerHTML + cxh));
   t("stylesheet: the crypto card's tiles laid out side by side, coloured by zone (sell · reduce · buy · hold)",
     ruleWith(css, ".sdt-cx-list", /display:\s*(grid|flex)/) && ruleWith(css, ".sdt-cx-sell", /--sdt-sell/) && ruleWith(css, ".sdt-cx-reduce", /--sdt-reduce/) && ruleWith(css, ".sdt-cx-buy", /--sdt-buy/) && ruleWith(css, ".sdt-cx-hold", /--sdt-hold/));
+
+  // ---- 2027-01-01 · Model 9 replaces 7C for the coins (the user: "เพิ่ม model9 สำหรับ btc eth เป็นแบบ ข้อ 1 แล้วให้ btc กับ eth
+  // ใช้ model9 แทนไปเลย"): EMA 12 <= EMA 26 sells it all, above SMA 200 too · no REDUCE · BUY has no "cut before" line
+  console.log("== 2027-01-01: Model 9 on the crypto card ==");
+  var CX9_EMA = function () { return bars(chain(1000, [[258, 10], [30, -20]])); };   // EMA 12 under EMA 26, still above SMA 200
+  var CX9_UP = function () { return bars(chain(1000, [[288, 10]])); };               // all three → BUY
+  var M9 = page({ crypto: true, series: function (tk) { return tk === "BTC-USD" ? CX9_EMA() : tk === "ETH-USD" ? CX9_UP() : demoSeries(tk); }, storedV2: CXCFG }), r9 = new Root();
+  M9.doc.rootEl = r9;
+  await M9.P.load(r9);
+  var c9 = cxOf(r9), b9 = coinOf(c9, "BTC-USD"), e9 = coinOf(c9, "ETH-USD");
+  t("EMA 12 ≤ EMA 26 above SMA 200: SELL (not REDUCE) · held: ขายทั้งหมด · why names the EMA test only · SMA 200 ✓",
+    /class="sdt-cx sdt-cx-sell"/.test(b9) && /sdt-badge sdt-b-sell">SELL</.test(b9) && /ถ้าถืออยู่: <b>ขายทั้งหมด<\/b>/.test(b9) && /EMA 12 ≤ EMA 26/.test(b9) && b9.indexOf("Close ≤ SMA 200") < 0 &&
+      /sdt-ck sdt-ck-y">SMA 200 ✓/.test(b9) && b9.indexOf("REDUCE") < 0 && b9.indexOf("ครึ่ง") < 0, b9);
+  t("…under SMA 200 with EMA 12 ≤ EMA 26 too (the first card's BTC): why names both tests", /EMA 12 ≤ EMA 26 · Close ≤ SMA 200/.test(btc), btc);
+  t("BUY: ถ้ายังไม่ถือ ซื้อ · ถ้าถืออยู่ ถือต่อ — no ถ้าเคยลดไว้ (Model 9 never cuts to half)",
+    /sdt-b-buy">BUY</.test(e9) && /ถ้ายังไม่ถือ: <b>ซื้อ<\/b>/.test(e9) && /ถ้าถืออยู่: <b>ถือต่อ<\/b>/.test(e9) && e9.indexOf("ถ้าเคยลดไว้") < 0 && e9.indexOf("เติมกลับ") < 0, e9);
+  t("the crypto card never says Model 7C", c9.indexOf("7C") < 0 && cxh.indexOf("7C") < 0, c9.slice(0, 300));
+  var rules9 = r9.innerHTML.slice(r9.innerHTML.indexOf("<li><b>คริปโต (BTC · ETH)"));
+  rules9 = rules9.slice(0, rules9.indexOf("</li>"));
+  t("the rules card: Model 8's line says the coins use Model 9 · the coins' paragraph: SELL when Close ≤ SMA 200 or EMA 12 ≤ EMA 26 · no ลด 50% · under SMA 200 no buy",
+    /คริปโตใช้ Model 9/.test(r9.innerHTML) && r9.innerHTML.indexOf("คริปโตยังใช้ Model 7C") < 0 && /Close ≤ SMA 200 หรือ EMA 12 ≤ EMA 26/.test(rules9) && /ไม่มีลด 50%/.test(rules9) &&
+      rules9.indexOf("7C") < 0 && rules9.indexOf("REDUCE") < 0 && /ใต้ SMA 200/.test(rules9), rules9);
+  // Review Focus 3: a scan kept in this browser before the switch (its coins' part) is judged by Model 9 the moment the page opens
+  var K9 = page({ crypto: true, series: cxSeries, storedV2: CXCFG, big: { sdt_scan_v1: M9.kept("sdt_scan_v1") } }), rk9 = new Root();
+  K9.doc.rootEl = rk9;
+  await K9.P.open(rk9);
+  t("a scan kept from before (its coins' part) opens as Model 9 at once — BTC SELL (EMA) · nothing fetched",
+    K9.calls.length === 0 && /sdt-cx-sell/.test(coinOf(cxOf(rk9), "BTC-USD")) && /EMA 12 ≤ EMA 26/.test(coinOf(cxOf(rk9), "BTC-USD")), K9.calls);
 
   console.log("== 2026-12-19: พอร์ตจริง vs พอร์ตตามระบบ — the card on the page ==");
   function vsOf(r) { var b = r.querySelector("#sdtVs"); return b ? b.innerHTML : ""; }
@@ -3424,8 +3456,8 @@ t("the outside row is in baht too (PM: QQQM 37.5% of ฿1,000,000 = ฿375,000)"
   t("…a SELL says Close ≤ SMA 225 (its tile and its row)", /SELL · Close ≤ SMA 225/.test(tileOf(H8, "META")) && /Close ≤ SMA 225 — ขายออกทั้งหมด/.test(rowOf(H8, "META")), tileOf(H8, "META"));
   var RULES8 = (function () { var X = page({ series: m8Series }), r = new Root(); X.P.load(r); return r.innerHTML; })();
   var rulesCard = RULES8.slice(RULES8.indexOf('<details class="gc-card gc-neutral sdt-card sdt-rules">'));
-  t("labels: the rules card starts กติกาของ Model 8 · names ครึ่งไม้, QQQ, SMA 150 · says the coins use Model 7C",
-    /<summary>กติกาของ Model 8/.test(rulesCard) && /ครึ่งไม้/.test(rulesCard) && /QQQ/.test(rulesCard) && /SMA 150/.test(rulesCard) && /<li><b>คริปโต[^<]*<\/b>[^]*?Model 7C/.test(rulesCard), rulesCard.slice(0, 300));
+  t("labels: the rules card starts กติกาของ Model 8 · names ครึ่งไม้, QQQ, SMA 150 · says the coins use Model 9 (2027-01-01)",
+    /<summary>กติกาของ Model 8/.test(rulesCard) && /ครึ่งไม้/.test(rulesCard) && /QQQ/.test(rulesCard) && /SMA 150/.test(rulesCard) && /<li><b>คริปโต[^<]*Model 9[^<]*<\/b>/.test(rulesCard) && rulesCard.indexOf("คริปโตยังใช้ Model 7C") < 0, rulesCard.slice(0, 300));
   var cfg8 = P.configHtml(CFG, {});
   t("labels: the reset button says คืนค่าเริ่มต้นของ Model 8", /คืนค่าเริ่มต้นของ Model 8 \(/.test(cfg8) && cfg8.indexOf("Model 7C") < 0);
   var noCx = rulesCard.replace(/<li><b>คริปโต[\s\S]*?<\/li>/, "");

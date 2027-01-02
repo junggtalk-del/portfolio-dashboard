@@ -2,7 +2,7 @@
   "use strict";
   // ============================================================
   // AssetChart — the asset page's TradingView-style price chart (2026-12-31, the user: candles + volume, 15m 1h 4h
-  // 12h D W M, full screen, the Model 7C / Model 8 lines EMA12 · EMA26 · SMA200 · SMA225).
+  // 12h D W M, full screen, the Model 7C / Model 8 lines EMA12 · EMA26 · SMA200 · SMA225 — BTC / ETH on Model 9 since 2027-01-01).
   //   AssetChart.data   pure helpers (this half — tested in Node: scripts/asset-chart-data-test.js)
   //   AssetChart.mount  draws with Lightweight Charts (vendor/lightweight-charts, Apache-2.0)
   // D = closed daily bars only (the engine's rule: a stock's bar from 22:00 UTC of its date, BTC / ETH from 00:00 UTC
@@ -334,7 +334,7 @@
     return hit && hit.payload && Date.now() - hit.at < MEM_MS ? hit.payload : null;
   }
 
-  // ---------- the Model 8 / 7C label (2027-01-01 · AssetChartModel, asset-chart-model.js — no module on the page = no
+  // ---------- the Model 8 / 9 label (2027-01-01 · AssetChartModel, asset-chart-model.js — no module on the page = no
   // chip). Always the closed daily bars of the payload, whatever timeframe is on screen. Model 8 needs QQQ's closes for
   // the half lot: asked once per visit, again only after a stock cutoff (22:00 UTC) passed since its fetchedAt
   var QQQ_URL = "/api/ohlc?symbol=QQQ&days=1500";
@@ -365,7 +365,7 @@
         closesOnly: S.closesMode ? S.opts.closesOnly : null, qqq: QQQ.data });
     } catch (e) { S.badge = null; }
   }
-  // Model 8 only (BTC / ETH = 7C: no QQQ) · loadQqq decides whether its copy is still good · the chip follows its answer
+  // Model 8 only (BTC / ETH = Model 9: no QQQ) · loadQqq decides whether its copy is still good · the chip follows its answer
   // unless the chart moved on (another symbol / torn down)
   function refreshQqq(chart) {
     var M = model();
@@ -386,11 +386,11 @@
 
   // ---------- the arrows (2027-01-01 · /chart): markersOf once per data + QQQ copy (a timeframe switch or a re-mount of
   // the same data reuses them) · drawn with the library's series markers plugin — an older build without it: no arrows
-  function is7C() {
+  function isCoin9() {   // BTC / ETH = Model 9 (since 2027-01-01, was 7C)
     var M = model();
-    return !!(M && S.opts && M.modelFor(S.opts.symbol, S.opts.providerSymbol) === "7C");
+    return !!(M && S.opts && M.modelFor(S.opts.symbol, S.opts.providerSymbol) === "9");
   }
-  // "8" · "7C" · null = this asset has no model here (a 24-hour pair other than BTC / ETH · final review 2027-01-01)
+  // "8" · "9" · null = this asset has no model here (a 24-hour pair other than BTC / ETH · final review 2027-01-01)
   function signalModel() {
     var M = model();
     return M && S.opts ? M.modelFor(S.opts.symbol, S.opts.providerSymbol) : null;
@@ -398,7 +398,7 @@
   function computeMarks() {
     var M = model();
     if (!M || typeof M.markersOf !== "function" || !S.opts) { S.marks = []; S.marksKey = null; return; }
-    var key = S.dataKey + "|" + (S.daily ? S.daily.asOf : "-") + "|" + (is7C() ? "7C" : QQQ.data ? QQQ.data.asOf : "none");
+    var key = S.dataKey + "|" + (S.daily ? S.daily.asOf : "-") + "|" + (isCoin9() ? "9" : QQQ.data ? QQQ.data.asOf : "none");
     if (key === S.marksKey) return;
     S.marksKey = key;
     try {
@@ -416,10 +416,10 @@
   function arrowsTitle() {
     var M = model(), off = S.hidden.indexOf("arrows") >= 0;
     if (!M) return "ไม่มีลูกศรสัญญาณบนหน้านี้";
-    if (S.opts && !signalModel()) return "ไม่มีสัญญาณสำหรับสินทรัพย์นี้ — Model 8 ใช้กับหุ้น · 7C ใช้กับ BTC / ETH";
+    if (S.opts && !signalModel()) return "ไม่มีสัญญาณสำหรับสินทรัพย์นี้ — Model 8 ใช้กับหุ้น · Model 9 ใช้กับ BTC / ETH";
     if (INTRADAY[S.tf]) return "ลูกศรแสดงบนกราฟรายวัน สัปดาห์ และเดือน";
-    var t = "ลูกศรสัญญาณ " + (is7C() ? "Model 7C แบบการ์ดคริปโต" : "Model 8 แบบหน้า /model8") + " · กดเพื่อ" + (off ? "แสดง" : "ซ่อน");
-    if (!is7C() && !QQQ.data) t += "\nQQQ: ยังไม่รู้ราคา — ยังไม่แสดงลูกศรครึ่งไม้";
+    var t = "ลูกศรสัญญาณ " + (isCoin9() ? "Model 9 แบบการ์ดคริปโต" : "Model 8 แบบหน้า /model8") + " · กดเพื่อ" + (off ? "แสดง" : "ซ่อน");
+    if (!isCoin9() && !QQQ.data) t += "\nQQQ: ยังไม่รู้ราคา — ยังไม่แสดงลูกศรครึ่งไม้";
     return t;
   }
   function refreshArrowBtn() {
@@ -462,7 +462,7 @@
   function chipHtml() {
     var b = S.badge;
     if (!b) return "";
-    return '<span class="a360-mz is-' + esc(b.tone) + '" title="' + esc(b.title).replace(/\n/g, "&#10;") + '"><b>' + (b.model === "7C" ? "7C" : "M8") + "</b> " + esc(b.icon + " " + b.label) + "</span>";
+    return '<span class="a360-mz is-' + esc(b.tone) + '" title="' + esc(b.title).replace(/\n/g, "&#10;") + '"><b>' + (b.model === "9" ? "M9" : "M8") + "</b> " + esc(b.icon + " " + b.label) + "</span>";
   }
 
   // ---------- message box over the chart (loading · no bars · no data)
@@ -617,9 +617,9 @@
     else if (S.tf === "D") {
       var lf = S.dayFinal.length ? S.dayFinal[S.dayFinal.length - 1].date : null;
       txt = (lf ? "แท่งปิดล่าสุดที่ระบบใช้ตัดสิน " + thaiDate(lf) : "ยังไม่มีแท่งที่ปิดแล้ว") + (partial ? " · แท่งสุดท้ายยังไม่ปิด" : "");
-    } else if (INTRADAY[S.tf]) txt = "เวลาไทย · เส้นคิดจากแท่ง " + TF_LABEL[S.tf] + " (สัญญาณ Model 8 / 7C ใช้แท่งรายวัน)" + (partial ? " · แท่งล่าสุดยังไม่ปิด" : "");
-    else txt = "เส้นคิดจากแท่งราย" + TF_LABEL[S.tf] + " (สัญญาณ Model 8 / 7C ใช้แท่งรายวัน)" + (partial ? " · แท่งล่าสุดยังไม่ปิด" : "");
-    if (txt && S.tf === "D" && signalModel()) txt +=" · ลูกศร = สัญญาณวันแรกแบบ" + (is7C() ? "การ์ดคริปโต" : "หน้า /model8") + " (ช่วงต้นกราฟอาจต่างเล็กน้อย)";
+    } else if (INTRADAY[S.tf]) txt = "เวลาไทย · เส้นคิดจากแท่ง " + TF_LABEL[S.tf] + " (สัญญาณ Model 8 / 9 ใช้แท่งรายวัน)" + (partial ? " · แท่งล่าสุดยังไม่ปิด" : "");
+    else txt = "เส้นคิดจากแท่งราย" + TF_LABEL[S.tf] + " (สัญญาณ Model 8 / 9 ใช้แท่งรายวัน)" + (partial ? " · แท่งล่าสุดยังไม่ปิด" : "");
+    if (txt && S.tf === "D" && signalModel()) txt +=" · ลูกศร = สัญญาณวันแรกแบบ" + (isCoin9() ? "การ์ดคริปโต" : "หน้า /model8") + " (ช่วงต้นกราฟอาจต่างเล็กน้อย)";
     box.textContent = txt;
   }
   function refreshControls() {

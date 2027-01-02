@@ -274,7 +274,7 @@ function sameSeries(a, b) {
   var TICK = { symbol: "BTCUSDT", lastPrice: "60123.45000000", priceChangePercent: "-1.237", closeTime: CLOSE_MS };
   // the signals block for page 8 (2026-12-30) rides along: ?lt=desksig through our CDN (built in deskSignalsProvider)
   var SIG = { v: 1, at: new Date().toISOString(), s: { ok: true, asOf: "2026-12-29", n: 24, j: 22, short: ["CBRS", "SPCX"], ns: 2 }, c: { ok: true, asOf: "2026-12-29" },
-    list: [{ m: "8", t: "NVDA", k: "BUY", d: "2026-12-29", n: 1 }, { m: "7c", t: "BTC", k: "REDUCE", d: "2026-12-28", n: 2 }], more: 0 };
+    list: [{ m: "8", t: "NVDA", k: "BUY", d: "2026-12-29", n: 1 }, { m: "9", t: "BTC", k: "SELL", d: "2026-12-28", n: 2 }], more: 0 };   // crypto = Model 9 since 2027-01-01 (was m "7c")
   function liveRoutes(tick, tickUs, coreRoute, sigRoute) {
     var m = {};
     m[BASE + "/api/bitcoin?lt=deskcore"] = coreRoute || { status: 200, body: core };

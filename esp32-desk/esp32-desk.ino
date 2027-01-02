@@ -1,5 +1,5 @@
 // ESP32 desk display for the portfolio dashboard — "Cheap Yellow Display" (ESP32-2432S028R, 320×240 touch)
-// Screens (30 s each): 1 the watch dial — clock + Model 8 / crypto 7C chart signals (dial.ino; a new signal brings it up
+// Screens (30 s each): 1 the watch dial — clock + Model 8 / crypto Model 9 chart signals (dial.ino; a new signal brings it up
 //          by itself and blinks until the screen is tapped) · 2 Bitcoin today — either can be switched off in the
 //          settings menu. (The five-questions, history, BTC-mood, two Nasdaq and clock pages were taken out 2026-12-30:
 //          the user's call — the dial carries the clock.)
@@ -31,8 +31,8 @@
 
 // types used in function signatures go first: the Arduino build puts its generated prototypes above the first function
 struct Gauge { lv_obj_t *clip, *m; lv_meter_indicator_t *needle; };   // half-circle gauge
-// page 1 (the watch dial): the signal block ?lt=desk carries as `sig` — Model 8 stocks + crypto 7C, days 1–3 (dial.ino)
-struct SigRow { char m[3]; char t[8]; char k[10]; char d[11]; uint8_t n; };   // m "8" | "7c" · kind · first day · day N
+// page 1 (the watch dial): the signal block ?lt=desk carries as `sig` — Model 8 stocks + crypto Model 9, days 1–3 (dial.ino)
+struct SigRow { char m[3]; char t[8]; char k[10]; char d[11]; uint8_t n; };   // m "8" | "9" (| "7c" before 2027-01-01) · kind · first day · day N
 struct Sig {
   bool have; uint32_t at; uint32_t gotMs;                      // at = when the site built it (unix s) · gotMs = millis() then
   bool sOk; char asOf[11]; int n, j, ns; char shortTk[3][8]; int nShort;   // stocks: list size · judged · short history

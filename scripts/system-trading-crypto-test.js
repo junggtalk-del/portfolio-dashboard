@@ -1,12 +1,14 @@
-// System Daily Trading — Model 7C signals for BTC + ETH, signal only (public/system-trading-crypto.js)
+// System Daily Trading — Model 9 signals for BTC + ETH, signal only (public/system-trading-crypto.js)
 //   node scripts/system-trading-crypto-test.js
 // Spec: docs/superpowers/specs/2026-12-18-sdt-crypto-signals-design.md. The user (2026-12-18): "ต้องการให้มีสัญญาณ
 // model7C กับ BTCUSD กับ ETHUSD ด้วย" — picked: signal only (no %, no money, no size) · daily bars every day of the week.
+// 2027-01-01 — Model 9 replaces 7C for the coins (docs/superpowers/specs/2027-01-01-model9-crypto-design.md · the user:
+// "เพิ่ม model9 สำหรับ btc eth เป็นแบบ ข้อ 1 แล้วให้ btc กับ eth ใช้ model9 แทนไปเลย"): EMA 12 <= EMA 26 sells it all.
 // What must stay true:
-//   · the same rules as the stocks, on the coin's own daily closes (EMA 12 / EMA 26 / SMA 200 / ROC 63 — one bar = one day)
-//   · one zone per coin, whether or not it is held: SELL Close <= SMA 200 · REDUCE EMA 12 <= EMA 26 above SMA 200 ·
-//     BUY all three entry conditions · HOLD EMA 12 > EMA 26 above SMA 200 but ROC 63 <= 0 · null = signals not complete
-//   · SELL / REDUCE / BUY start on the same bar as the engine's runs (the same arrays, the same tests)
+//   · the indicators of the stocks, on the coin's own daily closes (EMA 12 / EMA 26 / SMA 200 / ROC 63 — one bar = one day)
+//   · one zone per coin, whether or not it is held: SELL EMA 12 <= EMA 26 OR Close <= SMA 200 · BUY all three entry
+//     conditions · HOLD EMA 12 > EMA 26 above SMA 200 but ROC 63 <= 0 · null = signals not complete · never REDUCE
+//   · BUY starts on the engine's entry run · SELL above SMA 200 starts on the engine's reduce run (one run with the SMA break)
 //   · the day of a signal is counted by DATE (calendar days, weekends too) — a missing bar does not shift it
 //   · an alert lasts days 1–3 and ends when day 4's close is final · no money, no grade, no weight in it · HOLD never alerts
 //   · a series that is not data never becomes a price of 0
@@ -49,7 +51,7 @@ function rowOf(res, tk) { return res.rows.filter(function (r) { return r.ticker 
 function runsOf(b, now) { return ST.indicatorsOf(ST.cleanSeries(b, now || NOW)).runs; }
 
 console.log("== the coins ==");
-t("VERSION sdtc-1 · two coins, fixed: BTC-USD (BTC) · ETH-USD (ETH)", C.VERSION === "sdtc-1" && JSON.stringify(C.COINS) === JSON.stringify([{ ticker: "BTC-USD", label: "BTC" }, { ticker: "ETH-USD", label: "ETH" }]), C.COINS);
+t("VERSION sdtc-2 · MODEL \"9\" · two coins, fixed: BTC-USD (BTC) · ETH-USD (ETH)", C.VERSION === "sdtc-2" && C.MODEL === "9" && JSON.stringify(C.COINS) === JSON.stringify([{ ticker: "BTC-USD", label: "BTC" }, { ticker: "ETH-USD", label: "ETH" }]), C.COINS);
 t("isCrypto: BTC-USD · ETH-USD · BTCUSD · ETHUSD · BTC · ETH — any case, spaces trimmed", ["BTC-USD", "eth-usd", " BTCUSD ", "ethusd", "btc", "ETH"].every(C.isCrypto));
 t("isCrypto: a stock / nothing / not text → false", !["AAPL", "BTCX", "ETHE", "", null, undefined, 5, {}, []].some(C.isCrypto));
 
@@ -63,7 +65,7 @@ t("falling: SELL (Close <= SMA 200)", r.zone === "SELL" && r.conds.sma === false
 r = rowOf(only(EMA_BULL_BELOW()), "BTC-USD");
 t("EMA bull but below SMA 200: SELL (SMA 200 comes first, as for a stock)", r.zone === "SELL" && r.conds.ema === true && r.conds.sma === false, r);
 r = rowOf(only(EMA_BEAR_ABOVE()), "BTC-USD");
-t("EMA 12 <= EMA 26 above SMA 200: REDUCE", r.zone === "REDUCE" && r.conds.ema === false && r.conds.sma === true, r);
+t("EMA 12 <= EMA 26 above SMA 200: SELL (Model 9 sells it all — no REDUCE)", r.zone === "SELL" && r.conds.ema === false && r.conds.sma === true, r);
 r = rowOf(only(BULL_ROC_NEG()), "BTC-USD");
 t("EMA bull above SMA 200, ROC 63 <= 0: HOLD (keep · no new entry)", r.zone === "HOLD" && r.conds.ema === true && r.conds.sma === true && r.conds.roc === false, r);
 r = rowOf(only(SHORT_UP()), "BTC-USD");
@@ -72,36 +74,44 @@ var both = only(UP());
 r = rowOf(both, "ETH-USD");
 t("ETH with no series → zone null, note no-data, close null (not 0) · both coins always listed, BTC first", both.rows.length === 2 && both.rows[0].ticker === "BTC-USD" && r.zone === null && r.note === "no-data" && r.close === null && r.date === null, both.rows);
 
-console.log("== the same runs as the engine (SELL / REDUCE / BUY) ==");
-[["BUY", UP, "entry"], ["SELL", DOWN, "sell"], ["SELL", EMA_BULL_BELOW, "sell"], ["REDUCE", EMA_BEAR_ABOVE, "reduce"]].forEach(function (c) {
+console.log("== runs against the engine's (BUY = entry · SELL above SMA 200 = reduce · SELL under = from the EMA turn) ==");
+[["BUY", UP, "entry"], ["SELL", EMA_BEAR_ABOVE, "reduce"]].forEach(function (c) {
   var b = c[1](), row = rowOf(only(b), "BTC-USD"), run = runsOf(b)[c[2]];
-  t(c[0] + " (" + c[1].name + "): since and bars = the engine's " + c[2] + " run (" + (run ? run.since + " · " + run.bars : "none") + ")", !!run && row.since === run.since && row.runBars === run.bars, { row: [row.since, row.runBars], run: run });
+  t(c[0] + " (" + c[1].name + "): since and bars = the engine's " + c[2] + " run (" + (run ? run.since + " · " + run.bars : "none") + ")", !!run && row.zone === c[0] && row.since === run.since && row.runBars === run.bars, { row: [row.zone, row.since, row.runBars], run: run });
+});
+[DOWN, EMA_BULL_BELOW].forEach(function (f) {
+  var b = f(), row = rowOf(only(b), "BTC-USD"), run = runsOf(b).sell, at = -1;
+  b.forEach(function (x, i) { if (x.date === row.since) at = i; });
+  var before = at > 0 ? rowOf(only(b.slice(0, at), undefined, { now: NOW }), "BTC-USD").zone : "none";
+  t("SELL (" + f.name + "): starts no later than the engine's sell run (" + (run ? run.since : "none") + ") · the bar before it is not SELL",
+    !!run && row.zone === "SELL" && row.since <= run.since && at >= 0 && before !== "SELL", { since: row.since, run: run, before: before });
 });
 r = rowOf(only(BULL_ROC_NEG()), "BTC-USD");
 t("HOLD has its own run: since = a real date in the series · runBars ≥ 1 · the bar before it is not HOLD",
   typeof r.since === "string" && r.runBars >= 1 && rowOf(only(BULL_ROC_NEG().slice(0, -r.runBars), undefined, { now: NOW }), "BTC-USD").zone !== "HOLD", r);
 
 console.log("== the day of a signal, by date ==");
-// REDUCE begins on a bar inside the falling tail of EMA_BEAR_ABOVE: cut the series there and walk it forward a day at a time
+// SELL (EMA 12 <= EMA 26, still above SMA 200) begins on a bar inside the falling tail of EMA_BEAR_ABOVE: cut the series
+// there and walk it forward a day at a time
 var full = EMA_BEAR_ABOVE(), since = rowOf(only(full), "BTC-USD").since, at = -1;
 full.forEach(function (b, i) { if (b.date === since) at = i; });
 function upTo(i) { return full.slice(0, i + 1); }
 function nowAfter(i) { return dms(full[i].date) + DAY + 3600e3; }
 var d1 = rowOf(only(upTo(at), undefined, { now: nowAfter(at) }), "BTC-USD"), d3 = rowOf(only(upTo(at + 2), undefined, { now: nowAfter(at + 2) }), "BTC-USD");
-t("the run's first bar: day 1 (" + since + ")", at > 0 && d1.zone === "REDUCE" && d1.since === since && d1.day === 1 && d1.runBars === 1, d1);
-t("two bars on: day 3", d3.zone === "REDUCE" && d3.since === since && d3.day === 3 && d3.runBars === 3, d3);
+t("the run's first bar: day 1 (" + since + ")", at > 0 && d1.zone === "SELL" && d1.since === since && d1.day === 1 && d1.runBars === 1, d1);
+t("two bars on: day 3", d3.zone === "SELL" && d3.since === since && d3.day === 3 && d3.runBars === 3, d3);
 var gap = upTo(at + 2).filter(function (b, i) { return i !== at + 1; });   // the middle day missing (Yahoo's empty 17 Dec)
 var dg = rowOf(only(gap, undefined, { now: nowAfter(at + 2) }), "BTC-USD");
-t("a day missing in between: still day 3 (counted by date) · 2 bars", dg.zone === "REDUCE" && dg.since === since && dg.day === 3 && dg.runBars === 2, dg);
+t("a day missing in between: still day 3 (counted by date) · 2 bars", dg.zone === "SELL" && dg.since === since && dg.day === 3 && dg.runBars === 2, dg);
 var long = rowOf(only(UP()), "BTC-USD");
 t("a long run: day = calendar days from since to the close, inclusive", long.day === (dms(long.date) - dms(long.since)) / DAY + 1, long);
 
 console.log("== alerts: days 1–3 · no money · end when day 4's close is final ==");
 function alertsAt(i, list) { return C.alertsOf(only(list || upTo(i), undefined, { now: nowAfter(i) })); }
 var a1 = alertsAt(at), a3 = alertsAt(at + 2), a4 = alertsAt(at + 3);
-t("day 1: one alert { ticker, kind, label, since, last, bars, expiresAt, cal } — nothing else (no grade · value · weight)",
-  a1.length === 1 && JSON.stringify(Object.keys(a1[0]).sort()) === JSON.stringify(["bars", "cal", "expiresAt", "kind", "label", "last", "since", "ticker"]), a1);
-t("…REDUCE · BTC-USD · BTC · since = last = day 1 · bars 1 · cal 7d", a1[0].kind === "REDUCE" && a1[0].ticker === "BTC-USD" && a1[0].label === "BTC" && a1[0].since === since && a1[0].last === since && a1[0].bars === 1 && a1[0].cal === "7d", a1[0]);
+t("day 1: one alert { ticker, kind, label, since, last, bars, expiresAt, cal, model } — nothing else (no grade · value · weight)",
+  a1.length === 1 && JSON.stringify(Object.keys(a1[0]).sort()) === JSON.stringify(["bars", "cal", "expiresAt", "kind", "label", "last", "model", "since", "ticker"]), a1);
+t("…SELL · BTC-USD · BTC · since = last = day 1 · bars 1 · cal 7d · model 9", a1[0].model === "9" && a1[0].kind === "SELL" && a1[0].ticker === "BTC-USD" && a1[0].label === "BTC" && a1[0].since === since && a1[0].last === since && a1[0].bars === 1 && a1[0].cal === "7d", a1[0]);
 t("…ends at 00:00 UTC four days after since (day 4's close final)", a1[0].expiresAt === dms(since) + 4 * DAY, [iso(a1[0].expiresAt), since]);
 t("day 3: still an alert, bars 3, the same end", a3.length === 1 && a3[0].bars === 3 && a3[0].expiresAt === a1[0].expiresAt, a3);
 t("day 4: no alert", a4.length === 0, a4);
@@ -114,6 +124,47 @@ var sellNew = (function () {
 })();
 t("a SELL running for months: no alert (past its three days)", sellNew);
 t("alertsOf(nothing usable) → [] (no throw)", (function () { try { return C.alertsOf(null).length === 0 && C.alertsOf({}).length === 0 && C.alertsOf({ rows: [null, 5, { zone: "SELL" }] }).length === 0; } catch (e) { return false; } })());
+
+console.log("== Model 9: the EMA turn above SMA 200, then the SMA break = one SELL run, one alert ==");
+// 258 up · 20 down by 1 (EMA 12 turns under EMA 26 on bar 272, still above SMA 200) · 60 down by 4 (under SMA 200 from bar 291)
+var turn = bars(chain(100, [[258, 1], [20, -1], [60, -4]]));
+var TI = require(path.join(PUB, "technical-indicators.js"));
+function z9Of(list) {   // the rule, worked out here on its own from the indicator arrays
+  var c = list.map(function (b) { return b.close; }), e12 = TI.calculateEMA(c, 12), e26 = TI.calculateEMA(c, 26), s200 = TI.calculateSMA(c, 200);
+  return c.map(function (x, i) {
+    var a = e12[i], b = e26[i], s = s200[i];
+    if (typeof s !== "number" || !isFinite(s) || typeof a !== "number" || typeof b !== "number") return null;
+    if (x <= s || a <= b) return "SELL";
+    return i >= 63 && x / c[i - 63] > 1 ? "BUY" : "HOLD";
+  });
+}
+var tz = z9Of(turn), kTurn = -1, kSma = -1;
+turn.forEach(function (b, i) {
+  if (i >= 258 && kTurn < 0 && tz[i] === "SELL") kTurn = i;
+  if (i >= 258 && kSma < 0 && b.close <= TI.calculateSMA(turn.slice(0, i + 1).map(function (x) { return x.close; }), 200)[i]) kSma = i;
+});
+t("fixture: EMA turns first (bar " + kTurn + "), the close breaks SMA 200 later (bar " + kSma + ") — more than 3 days apart", kTurn > 258 && kSma > kTurn + 3, [kTurn, kSma]);
+var oneRun = true, oneSince = turn[kTurn] ? turn[kTurn].date : null, lateAlerts = 0;
+for (var q = kTurn; q < turn.length; q++) {
+  var rq = rowOf(only(turn.slice(0, q + 1), undefined, { now: dms(turn[q].date) + DAY + 3600e3 }), "BTC-USD");
+  if (rq.zone !== "SELL" || rq.since !== oneSince) oneRun = false;
+  if (q >= kTurn + 3) lateAlerts += C.alertsOf(only(turn.slice(0, q + 1), undefined, { now: dms(turn[q].date) + DAY + 3600e3 })).length;
+}
+t("every close from the EMA turn on: SELL since the turn (" + oneSince + ") — the SMA break starts no new run", oneRun);
+t("…no alert after its three days (no second SELL alert at the SMA break)", lateAlerts === 0, lateAlerts);
+
+console.log("== Model 9 on every close of a zigzag: the zone = the rule worked out here · never REDUCE ==");
+var zig = bars(chain(100, [[150, 1], [60, -1.5], [90, 1.2], [40, -2], [120, 1], [70, -1], [170, 0.8]]));
+var zz = z9Of(zig), zBad = [], zSeen = {}, kinds = {};
+for (var zi = 200; zi < zig.length; zi++) {
+  var nowZ = dms(zig[zi].date) + DAY + 3600e3, resZ = only(zig.slice(0, zi + 1), undefined, { now: nowZ }), rz = rowOf(resZ, "BTC-USD");
+  zSeen[rz.zone] = true;
+  if (rz.zone !== zz[zi]) zBad.push([zig[zi].date, rz.zone, zz[zi]]);
+  C.alertsOf(resZ).forEach(function (a) { kinds[a.kind] = true; });
+}
+t("each close 200…" + (zig.length - 1) + ": the module's zone = the rule (EMA 12 ≤ 26 or Close ≤ SMA 200 → SELL · all three → BUY · else HOLD)", zBad.length === 0, zBad.slice(0, 5));
+t("…the zigzag visits SELL, BUY and HOLD · never REDUCE", zSeen.SELL && zSeen.BUY && zSeen.HOLD && !zSeen.REDUCE, Object.keys(zSeen));
+t("…its alerts are SELL / BUY only", Object.keys(kinds).length > 0 && Object.keys(kinds).every(function (k) { return k === "SELL" || k === "BUY"; }), Object.keys(kinds));
 
 console.log("== the engine's alertDayOf counts a crypto alert by calendar days ==");
 // a crypto alert whose day 1 is Friday 11 Dec 2026 (its close final Saturday 00:00 UTC)

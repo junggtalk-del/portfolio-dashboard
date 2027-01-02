@@ -6,19 +6,20 @@
   // จะได้ไม่รก ซึ่ง BTC ETH จะเป็น model7c")
   // spec: docs/superpowers/specs/2027-01-01-asset-chart-model-badge-design.md
   //
-  //   BTC / ETH → Model 7C: SystemTradingCrypto.scan's row (the crypto card of /system-daily-trading — same code)
+  //   BTC / ETH → Model 9 (since 2027-01-01, was 7C): SystemTradingCrypto.scan's row (the crypto card of
+  //     /system-daily-trading — same code · BUY / HOLD / SELL, no REDUCE)
   //   any other symbol → Model 8: what /model8 shows for it (lib/public-8-signals.js rowOf): Model8Rules.zonesOf walked by
   //     /model7c's walk + Model8Rules.halfEpisode with QQQ — the half event (open → HALF on its cross · broken → HALFSELL on
   //     its first EMA-down close · broken at or below SMA 225 → SELL) when it is on day 1–3 and not older than the walk's
   //     newest event (a tie → the half event), else the zone
   //   Closed daily bars only, judged at the payload's fetchedAt (SystemTrading.cleanSeries — a stock's bar from 22:00 UTC,
   //   a coin's from 00:00 UTC next day). The label knows nothing of what the user holds: their orders are on System Daily
-  //   Trading. No rule of Model 8 / 7C lives here — this only reads the rule modules' answers.
+  //   Trading. No rule of Model 8 / 9 lives here — this only reads the rule modules' answers.
   // Pure: no DOM, no network, no storage. Browser: window.AssetChartModel · Node: module.exports. ES5 only.
   // Needs: technical-indicators.js · model8-rules.js · system-trading-engine.js · system-trading-crypto.js
   // ============================================================
 
-  var VERSION = "acm-2";   // 2027-01-01 acm-2: markersOf — the arrows of /chart (and the asset chart)
+  var VERSION = "acm-3";   // 2027-01-01 acm-3: BTC / ETH on Model 9 (was 7C) · acm-2: markersOf — the arrows of /chart (and the asset chart)
   var DAY_MS = 86400000;
   var HALF_DAYS = 3;
   var COIN_OF = { "BTC-USD": "BTC-USD", BTCUSD: "BTC-USD", BTC: "BTC-USD", "ETH-USD": "ETH-USD", ETHUSD: "ETH-USD", ETH: "ETH-USD" };
@@ -53,9 +54,9 @@
   function mark(v) { return v === true ? "✓" : v === false ? "✗" : "–"; }
 
   // a Yahoo 24-hour pair (…-USD) other than BTC / ETH: no model on this site — Model 8 is for stocks (judged at the stock
-  // close, so an arrow could land on a day still open) and 7C covers BTC / ETH only (final review 2027-01-01)
+  // close, so an arrow could land on a day still open) and Model 9 covers BTC / ETH only (final review 2027-01-01)
   function otherPair(symbol, provider) { return !coinOf(symbol, provider) && (/-USD$/.test(key(provider)) || /-USD$/.test(key(symbol))); }
-  function modelFor(symbol, provider) { return coinOf(symbol, provider) ? "7C" : otherPair(symbol, provider) ? null : "8"; }
+  function modelFor(symbol, provider) { return coinOf(symbol, provider) ? "9" : otherPair(symbol, provider) ? null : "8"; }
 
   // /model7c's walk (lib/public-7c-signals.js) — copied for the browser; scripts/asset-chart-model-test.js pins it equal
   function walk(days) {
@@ -83,7 +84,7 @@
 
   function titleOf(b, coinLabel) {
     var line = "SMA" + b.smaN, lines = [];
-    lines.push((b.model === "7C" ? "Model 7C" : "Model 8") + " · " + (b.kind ? LOOK[b.kind].label : LOOK.none.label));
+    lines.push((b.model === "9" ? "Model 9" : "Model 8") + " · " + (b.kind ? LOOK[b.kind].label : LOOK.none.label));
     if (!b.kind) {
       lines.push("ต้องมีราคาปิดรายวันอย่างน้อย " + b.smaN + " วันก่อนจะบอกโซนได้");
     } else {
@@ -107,7 +108,7 @@
     return b;
   }
 
-  function badge7C(input, coin) {
+  function badge9(input, coin) {
     var series = {}, ats = {};
     series[coin] = input.bars;
     if (!(Array.isArray(input.bars) && input.bars.length)) {
@@ -119,7 +120,7 @@
     var row = null;
     (res.rows || []).forEach(function (r) { if (r.ticker === coin) row = r; });
     if (!row || !row.date) return null;
-    return finish({ model: "7C", kind: row.zone || null, zone: row.zone || null, date: row.date, since: row.since || null, day: row.day != null ? row.day : null,
+    return finish({ model: "9", kind: row.zone || null, zone: row.zone || null, date: row.date, since: row.since || null, day: row.day != null ? row.day : null,
       conds: { ema: row.conds.ema, sma: row.conds.sma, roc: row.conds.roc }, smaN: 200, qqq: "na" }, row.label || coin);
   }
 
@@ -170,14 +171,14 @@
   function badgeOf(input) {
     if (!isObj(input) || otherPair(input.symbol, input.provider)) return null;
     var coin = coinOf(input.symbol, input.provider);
-    try { return coin ? badge7C(input, coin) : badge8(input); }
+    try { return coin ? badge9(input, coin) : badge8(input); }
     catch (e) { return null; }
   }
 
   // ---------- the arrows (2027-01-01 · /chart, spec 2027-01-01-price-chart-page-design.md): an arrow on close d = the
   // signal the site shows as its day 1 on d — a stock: /model8 (lib/public-8-signals.js rowOf on the closes up to d and
-  // QQQ's up to d) · BTC / ETH: the crypto card (SystemTradingCrypto.scan on the closes up to d, zone BUY / REDUCE / SELL
-  // starting on d). scripts/asset-chart-model-test.js pins both equal to that replay.
+  // QQQ's up to d) · BTC / ETH: the crypto card, Model 9 (SystemTradingCrypto.scan on the closes up to d, zone BUY / SELL
+  // starting on d — the card's alert days; Model 9 has no REDUCE). scripts/asset-chart-model-test.js pins both equal to that replay.
   var ARROW = {
     BUY: { icon: "▲", label: "ซื้อ", tone: "buy", pos: "below", shape: "arrowUp" },
     HALF: { icon: "◑", label: "ครึ่งไม้", tone: "half", pos: "below", shape: "circle" },
@@ -210,14 +211,14 @@
     }
     return out;
   }
-  function markers7C(input, coin) {
+  function markers9(input, coin) {
     var s = seriesOf(input, true), out = [], at = time(input.asOf) != null ? input.asOf : Date.now(), C = crypto();
     for (var i = 0; i < s.length; i++) {
       var series = {}, ats = {};
       series[coin] = s.slice(0, i + 1); ats[coin] = at;
       var row = null;
       (C.scan({ series: series, ats: ats, now: at }).rows || []).forEach(function (r) { if (r.ticker === coin) row = r; });
-      if (row && row.since === s[i][0] && (row.zone === "BUY" || row.zone === "REDUCE" || row.zone === "SELL")) out.push({ date: s[i][0], kind: row.zone, model: "7C" });
+      if (row && row.since === s[i][0] && (row.zone === "BUY" || row.zone === "SELL")) out.push({ date: s[i][0], kind: row.zone, model: "9" });
     }
     return out;
   }
@@ -226,7 +227,7 @@
     if (!isObj(input) || otherPair(input.symbol, input.provider)) return [];
     try {
       var coin = coinOf(input.symbol, input.provider);
-      return coin ? markers7C(input, coin) : markers8(input);
+      return coin ? markers9(input, coin) : markers8(input);
     } catch (e) { return []; }
   }
 

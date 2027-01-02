@@ -135,13 +135,13 @@ var evil = A.C.html({ items: [alert({ ticker: "<img src=x>", kind: "SELL", grade
 t("what comes out of localStorage is escaped", evil.indexOf("<img") < 0 && evil.indexOf("&lt;img") >= 0 && evil.indexOf("<b>") < 0, evil);
 
 // ---- 2026-12-18 · BTC + ETH: a coin's alert (cal "7d" — calendar days, no grade) ----
-var FRI_SELL = { ticker: "BTC-USD", kind: "SELL", label: "BTC", since: "2026-12-18", last: "2026-12-18", bars: 1, expiresAt: D("2026-12-22T00:00:00Z"), cal: "7d" };
+var FRI_SELL = { ticker: "BTC-USD", kind: "SELL", label: "BTC", since: "2026-12-18", last: "2026-12-18", bars: 1, expiresAt: D("2026-12-22T00:00:00Z"), cal: "7d", model: "9" };
 var coinAt = function (when) { return A.C.html({ items: [FRI_SELL], from: D("2026-12-19T00:10:00Z"), scanned: true }, D(when)); };
 var cSun = coinAt("2026-12-20T03:00:00Z");
 t("a coin's alert: its name (BTC, not BTC-USD) · คริปโต where a stock says its grade · red (a SELL)",
   />BTC</.test(cSun) && cSun.indexOf("BTC-USD") < 0 && /BTC<\/b>\s*<span class="hs-grade hs-coin">คริปโต</.test(cSun) && /class="hs-card gc-card gc-danger/.test(cSun) && cSun.indexOf("฿") < 0, cSun);
 t("…its days are calendar days: Friday's SELL is on day 2 on Sunday, day 3 on Monday", /วันที่ 2\/3/.test(cSun) && /วันที่ 3\/3/.test(coinAt("2026-12-21T03:00:00Z")), cSun);
-t("…the line under the heading says the coins count every day — and that they keep Model 7C (2026-12-29: the stocks are Model 8)", /คริปโต \(Model 7C\) 3 วันแรก \(นับทุกวัน\)/.test(cSun) && !/คริปโต/.test(buys.slice(buys.indexOf("hs-sub"), buys.indexOf("</p>", buys.indexOf("hs-sub")))), cSun);
+t("…the line under the heading says the coins count every day — and that they use Model 9 (2027-01-01 · the stocks are Model 8)", /คริปโต \(Model 9\) 3 วันแรก \(นับทุกวัน\)/.test(cSun) && cSun.indexOf("7C") < 0 && !/คริปโต/.test(buys.slice(buys.indexOf("hs-sub"), buys.indexOf("</p>", buys.indexOf("hs-sub")))), cSun);
 // final review I1: the coins scanned, the stocks never judged here (AI Portfolio Manager unreadable on /signals) — the card
 // lists the coin and says the stocks were never scanned; with no coin alert either, it is the never-scanned card
 var onlyCoin = A.C.html({ items: [FRI_SELL], from: 0, scanned: false, cryptoFrom: D("2026-12-19T00:10:00Z") }, D("2026-12-20T03:00:00Z"));
@@ -251,7 +251,7 @@ t("nav: SDT_ALERT_KINDS includes HALF and HALFSELL (the menu badge counts the ha
 var pairs8 = list ? (list[1].match(/\["\w+", "[^"]+"\]/g) || []).map(function (s) { return JSON.parse(s)[0]; }) : [];
 t("nav: SDT_SCRIPTS loads model8-rules.js before the engine (the background scan runs Model 8)", pairs8.indexOf("Model8Rules") >= 0 && pairs8.indexOf("Model8Rules") < pairs8.indexOf("SystemTrading"), pairs8);
 t("nav: the System Daily Trading page's subtitle says Model 8", /"\/system-daily-trading": \{ category: "Portfolio", title: "[^"]+", subtitle: "Model 8 · /.test(nav), (/"\/system-daily-trading": \{[^}]*\}/.exec(nav) || [""])[0]);
-t("home.html loads the card at 20261230-hs-7 (redraws at 22:00 UTC: a US close from 05:00 Thai) and its stylesheet at 20261229-hs-3 (the half lot)", home.indexOf('/home-sdt-card.js?v=20261230-hs-7"') >= 0 && home.indexOf('/home-sdt-card.css?v=20261229-hs-3"') >= 0);
+t("home.html loads the card at 20270101-hs-8 (the subline names Model 9 for crypto) and its stylesheet at 20261229-hs-3 (the half lot)", home.indexOf('/home-sdt-card.js?v=20270101-hs-8"') >= 0 && home.indexOf('/home-sdt-card.css?v=20261229-hs-3"') >= 0);
 
 console.log((pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);

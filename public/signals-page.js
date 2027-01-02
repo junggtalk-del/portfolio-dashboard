@@ -1,7 +1,7 @@
 (function (root) {
   "use strict";
   // ============================================================
-  // /signals — Model 8 signals on a phone (2026-12-17 · round eight · Model 8 since 2026-12-29: the coins keep Model 7C)
+  // /signals — Model 8 signals on a phone (2026-12-17 · round eight · Model 8 since 2026-12-29 · the coins: Model 9 since 2027-01-01)
   // spec: docs/superpowers/specs/2026-12-17-sdt-signals-home-mobile-design.md §2
   //
   // The user: "ทำหน้าเฉพาะที่ให้เปิดบน mobile แล้วเห็นสัญญาณเลย" · chose: the phone scans for itself, with the computer's
@@ -92,7 +92,7 @@
     // 2026-12-18: the coins need no holdings and no settings — worked out before anything about the stocks can stop
     m.crypto = coinsOf(rec, now);
     // 2026-12-29 (Model 8): a scan kept from the 7C days (no days 800, no QQQ part) is never judged — it is scanned again
-    // at once (needsScan says so) · its coins still draw (they keep Model 7C) · the scan failed → a retry, no list
+    // at once (needsScan says so) · its coins still draw (Model 9, from their closes) · the scan failed → a retry, no list
     if (S().isOldScan(rec)) {
       if (st.scanError && !st.scanning) m.block = { text: st.scanError + " — ลองใหม่อีกครั้ง", retry: true };
       else m.waiting = "กำลังสแกนใหม่สำหรับ Model 8… (ราว 5–10 วินาที)";
@@ -138,16 +138,16 @@
   // The user: "ต้องการให้มีสัญาณ model7C กับ BTCUSD กับ ETHUSD ด้วย" — picked: signal only (no %, no money) · the coin's
   // own daily bars, every day. A section under the stocks: each coin's zone, what it means held and not held, its close,
   // since when · day N of 3 (calendar days) while it is an alert. Not loaded (no module) → no section.
+  // 2027-01-01 — Model 9: SELL / BUY / HOLD only (EMA 12 <= EMA 26 sells it all — no REDUCE, no "cut before" line)
   // → null (no module) · { rows: null } (no coins in the scan yet) · { asOf, rows: [{ ticker, label, zone, close, date,
   //   since, day, total, stale, note }], failed: [labels] }
   var COIN_DO = {
     SELL: [["ถ้าถืออยู่", "ขายทั้งหมด"], ["ถ้ายังไม่ถือ", "รอ"]],
-    REDUCE: [["ถ้าถืออยู่", "ลดให้เหลือครึ่งหนึ่ง"], ["ถ้ายังไม่ถือ", "รอ"]],
-    BUY: [["ถ้ายังไม่ถือ", "ซื้อ"], ["ถ้าเคยลดไว้", "เติมกลับ"], ["ถ้าถือเต็มแล้ว", "ถือต่อ"]],
+    BUY: [["ถ้ายังไม่ถือ", "ซื้อ"], ["ถ้าถืออยู่", "ถือต่อ"]],
     HOLD: [["ถ้าถืออยู่", "ถือต่อ"], ["ถ้ายังไม่ถือ", "ยังไม่เข้าใหม่"]]
   };
-  var COIN_LABEL = { SELL: "SELL", REDUCE: "REDUCE 50%", BUY: "BUY", HOLD: "HOLD" };
-  var COIN_CLASS = { SELL: "sell", REDUCE: "reduce", BUY: "buy", HOLD: "hold" };
+  var COIN_LABEL = { SELL: "SELL", BUY: "BUY", HOLD: "HOLD" };
+  var COIN_CLASS = { SELL: "sell", BUY: "buy", HOLD: "hold" };
   function coinsOf(rec, now) {
     var C = root.SystemTradingCrypto;
     if (!C) return null;
@@ -186,7 +186,7 @@
         (c.failed && c.failed.length ? '<p class="sg-note sg-note-quiet">ดึงราคา ' + esc(c.failed.join(", ")) + " รอบนี้ไม่ได้ — ใช้ราคาที่จำไว้ (ถ้ามี)</p>" : "") +
         // 2026-12-23 (review bug 2): the full page warned of the server's backup copy; this page did not
         (c.cached ? '<p class="sg-note sg-note-quiet">บางตัวใช้ข้อมูลสำรองของเซิร์ฟเวอร์ — วันที่ของราคาอาจเก่ากว่าปกติ</p>' : "");
-    return '<section class="sg-crypto gc-card gc-neutral" aria-label="สัญญาณ Model 7C ของคริปโต">' + head + body + "</section>";
+    return '<section class="sg-crypto gc-card gc-neutral" aria-label="สัญญาณ Model 9 ของคริปโต">' + head + body + "</section>";
   }
 
   // ---------------------------------------------------------------- drawing

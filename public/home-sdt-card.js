@@ -71,7 +71,7 @@
     var when = stampText(info.from);
     var head = '<div class="hs-head"><h2 class="hs-title" id="hsTitle">🚦 สัญญาณ System Daily Trading' + (items.length ? ' <span class="hs-count">' + items.length + " สัญญาณ</span>" : "") + "</h2>" +
       '<a class="hs-all" href="/system-daily-trading">ดูทั้งหมด →</a></div>' +
-      '<p class="hs-sub">Model 8 · แสดงสัญญาณใน 3 วันทำการแรก — ซื้อ / ขาย / REDUCE 50% / เติมกลับ / ครึ่งไม้' + (items.some(isCoin) ? " · คริปโต (Model 7C) 3 วันแรก (นับทุกวัน)" : "") + "</p>";
+      '<p class="hs-sub">Model 8 · แสดงสัญญาณใน 3 วันทำการแรก — ซื้อ / ขาย / REDUCE 50% / เติมกลับ / ครึ่งไม้' + (items.some(isCoin) ? " · คริปโต (Model 9) 3 วันแรก (นับทุกวัน)" : "") + "</p>";
     var body;
     // scanned = the STOCKS were judged here (alertsInfo.from is theirs alone) — a coins-only scan (/signals with the
     // AI Portfolio Manager unreadable) lists its coin alerts but must not pass for "no new stock signal"

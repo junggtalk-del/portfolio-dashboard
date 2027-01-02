@@ -1,7 +1,7 @@
 // ESP32 desk display · the signals block (2026-12-30)
 //   node scripts/desk-signals-test.js
 // lib/data-providers/deskSignalsProvider.js sigBlock(): the site's own /api/ohlc?mode=8 answer (Model 8 stocks, days
-// 1–3) + the BTC / ETH bars run through public/system-trading-crypto.js (the website's crypto card, 7C) → the small
+// 1–3) + the BTC / ETH bars run through public/system-trading-crypto.js (the website's crypto card, Model 9 since 2027-01-01) → the small
 // `sig` block the board's page 8 shows. Spec: docs/superpowers/specs/2026-12-30-esp32-signal-dial-design.md
 // All data below is SYNTHETIC; no network.
 "use strict";
@@ -44,18 +44,27 @@ function alertsFor(input) {
   Object.keys(input).forEach(function (k) { series[k] = input[k].bars; ats[k] = Date.parse(input[k].fetchedAt); });
   return C.alertsOf(C.scan({ series: series, ats: ats, now: NOW }));
 }
-// find a cut of the wave where BTC's newest alert is BUY on day 2 (the test must hold real 7C output, not a guess)
+// find a cut of the wave where BTC's newest alert is BUY on day 2 (the test must hold real Model 9 output, not a guess)
 var full = wave(460), btc = null;
 for (var cut = 300; cut <= full.length; cut++) {
   var a = alertsFor(cryptoInput(full.slice(0, cut), wave(400).map(function (x) { return x * 0.05; })));
   var b = a.filter(function (x) { return x.ticker === "BTC-USD"; })[0];
   if (b && b.kind === "BUY" && b.bars === 2) { btc = full.slice(0, cut); break; }
 }
-t("fixture: a cut exists where BTC is on day 2 of a BUY run (real 7C output)", !!btc);
+t("fixture: a cut exists where BTC is on day 2 of a BUY run (real Model 9 output)", !!btc);
 var ETH = [];
 for (var e = 0; e < 400; e++) ETH.push(1000 + 2 * e);   // steady climb: BUY for months → no alert in days 1–3
 var CRYPTO = cryptoInput(btc || full, ETH);
 var expCrypto = alertsFor(CRYPTO);
+// Model 9 (2027-01-01): the dip's first close with EMA 12 ≤ EMA 26 while still above SMA 200 — the card says SELL (7C said REDUCE)
+var bearCut = null;
+for (var cut2 = 300; cut2 <= full.length && !bearCut; cut2++) {
+  var inp2 = cryptoInput(full.slice(0, cut2), ETH), ser2 = {}, ats2 = {};
+  Object.keys(inp2).forEach(function (k) { ser2[k] = inp2[k].bars; ats2[k] = Date.parse(inp2[k].fetchedAt); });
+  var row2 = C.scan({ series: ser2, ats: ats2, now: NOW }).rows.filter(function (r) { return r.ticker === "BTC-USD"; })[0];
+  if (row2 && row2.zone === "SELL" && row2.conds.ema === false && row2.conds.sma === true && row2.day === 1) bearCut = inp2;
+}
+t("fixture: a cut exists where BTC turns EMA-down above SMA 200 — SELL on day 1 (real Model 9 output)", !!bearCut);
 
 var M8 = {
   ok: true, v: 1, version: "p8-2", computedAt: new Date(NOW).toISOString(), asOf: "2026-12-29", count: 24,
@@ -68,13 +77,13 @@ var M8 = {
 };
 function clone(x) { return JSON.parse(JSON.stringify(x)); }
 
-console.log("== sigBlock: Model 8 stocks + crypto 7C → the board's block ==");
+console.log("== sigBlock: Model 8 stocks + crypto Model 9 → the board's block ==");
 var s = P.sigBlock({ m8: M8, crypto: CRYPTO, now: NOW });
 t("v 1 · at = now as ISO", s && s.v === 1 && s.at === new Date(NOW).toISOString(), s && { v: s.v, at: s.at });
 t("stocks map 1:1 (m 8 · ticker · kind · date · day)", s && JSON.stringify(s.list[0]) === JSON.stringify({ m: "8", t: "NVDA", k: "BUY", d: "2026-12-29", n: 1 }) && s.list[1].k === "HALFSELL" && s.list[1].t === "DDOG" && s.list[1].n === 2, s && s.list);
 t("s = ok · asOf · n 24 · j 22 · short · ns 2", s && JSON.stringify(s.s) === JSON.stringify({ ok: true, asOf: "2026-12-29", n: 24, j: 22, short: ["CBRS", "SPCX"], ns: 2 }), s && s.s);
-var cr = s ? s.list.filter(function (r) { return r.m === "7c"; }) : [];
-t("crypto alerts after the stocks · m 7c · t = label · d = since · n = day (the crypto card's own alertsOf)",
+var cr = s ? s.list.filter(function (r) { return r.m === "9"; }) : [];
+t("crypto alerts after the stocks · m 9 · t = label · d = since · n = day (the crypto card's own alertsOf)",
   expCrypto.length >= 1 && cr.length === expCrypto.length && s.list.indexOf(cr[0]) === 2 &&
   cr.every(function (r, i) { var x = expCrypto[i]; return r.t === x.label && r.k === x.kind && r.d === x.since && r.n === x.bars; }), { got: cr, exp: expCrypto });
 t("BTC's alert is BUY day 2 · ETH (months into its run) has none", cr.length === 1 && cr[0].t === "BTC" && cr[0].k === "BUY" && cr[0].n === 2, cr);
@@ -82,6 +91,9 @@ t("c = ok · asOf of the coins", s && s.c && s.c.ok === true && s.c.asOf === "20
 t("more 0 when the list fits", s && s.more === 0, s && s.more);
 
 var m2 = clone(M8); m2.stale = ["AAA"]; m2.failed = ["BBB"];
+t("…every crypto row is BUY or SELL — never REDUCE (Model 9 has no half step)", cr.length >= 1 && cr.every(function (r) { return r.k === "BUY" || r.k === "SELL"; }), cr);
+var sBear = bearCut ? P.sigBlock({ m8: M8, crypto: bearCut, now: NOW }) : null, bearRows = sBear ? sBear.list.filter(function (r) { return r.t === "BTC"; }) : [];
+t("BTC's EMA-down day above SMA 200 → one row m 9 · k SELL · n 1 (not REDUCE)", bearRows.length === 1 && bearRows[0].m === "9" && bearRows[0].k === "SELL" && bearRows[0].n === 1, bearRows);
 var s2 = P.sigBlock({ m8: m2, crypto: CRYPTO, now: NOW });
 t("j leaves out stale + failed + short (24 − 2 − 1 − 1 = 20)", s2 && s2.s.j === 20, s2 && s2.s);
 var m3 = clone(M8); m3.short = ["S1", "S2", "S3", "S4", "S5"];
@@ -103,7 +115,7 @@ t("10 stock signals + 1 coin → 8 rows · more 3 · stocks first", s5 && s5.lis
 [null, { ok: false }, { ok: true }, { ok: true, asOf: 7 }, "x"].forEach(function (bad) {
   var sb = P.sigBlock({ m8: bad, crypto: CRYPTO, now: NOW });
   t("unusable mode=8 answer " + JSON.stringify(bad) + " → s.ok false · j 0 · crypto still there",
-    sb && sb.s.ok === false && sb.s.j === 0 && sb.s.n === 0 && sb.s.asOf === null && sb.list.some(function (r) { return r.m === "7c"; }), sb && sb.s);
+    sb && sb.s.ok === false && sb.s.j === 0 && sb.s.n === 0 && sb.s.asOf === null && sb.list.some(function (r) { return r.m === "9"; }), sb && sb.s);
 });
 
 var m6 = clone(M8);
@@ -127,11 +139,11 @@ t("no input at all → null, no throw", P.sigBlock() === null && P.sigBlock({}) 
 
 // final review (2026-12-30): partly failed answers must not read as "all clear"
 // · a coin body cached at 23:55 UTC (that day's bar still open) read at 00:20 UTC: the close that should be there is
-//   judged when desksig asks (the card's `asked` rule), so both coins are stale → c.ok false, no 7C rows
+//   judged when desksig asks (the card's `asked` rule), so both coins are stale → c.ok false, no coin rows
 var late = { bars: barsOf(wave(400), LAST), fetchedAt: new Date(LAST + DAY - 5 * 60000).toISOString() };
 var s7 = P.sigBlock({ m8: M8, crypto: { "BTC-USD": late, "ETH-USD": late }, now: LAST + DAY + 20 * 60000 });
-t("coins cached before midnight UTC, read after it → c.ok false · no 7C rows (judged at the ask, like the card)",
-  s7 && s7.c.ok === false && !s7.list.some(function (r) { return r.m === "7c"; }), s7 && { c: s7.c, list: s7.list });
+t("coins cached before midnight UTC, read after it → c.ok false · no coin rows (judged at the ask, like the card)",
+  s7 && s7.c.ok === false && !s7.list.some(function (r) { return r.m === "9" || r.m === "7c"; }), s7 && { c: s7.c, list: s7.list });
 // · QQQ missing = mode=8 cannot see half-lot events (its own page warns) → the stock part is not "checked"
 var m8q = clone(M8); m8q.qqqOk = false;
 var s8 = P.sigBlock({ m8: m8q, crypto: CRYPTO, now: NOW });

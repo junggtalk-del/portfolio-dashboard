@@ -399,10 +399,10 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
   t("head: mission-control.css → glass-cards.css → asset.css (asset-6) → chart.css (cp-1) · big-cache + data-snapshot + foreign-sleeve",
     at("/mission-control.css?v=") > 0 && at("/mission-control.css?v=") < at("/glass-cards.css?v=") && at("/glass-cards.css?v=") < at("/asset.css?v=20270101-asset-6") &&
     at("/asset.css?v=20270101-asset-6") < at("/chart.css?v=20270101-cp-1") && at('src="/big-cache.js?v=') > 0 && at('src="/data-snapshot.js?v=') > 0 && at('src="/foreign-sleeve.js?v=') > 0);
-  var order = ['src="/technical-indicators.js?v=20260617-action-priority"', 'src="/model8-rules.js?v=20261230-r17-sdt-8"', 'src="/system-trading-engine.js?v=20261230-r17-sdt-8"',
-    'src="/system-trading-crypto.js?v=20261230-r17-sdt-8"', 'src="/asset-chart-model.js?v=20270101-acm-2"', 'src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"',
-    'src="/asset-chart.js?v=20270101-ac-2"', 'src="/asset-chart-picker.js?v=20270101-acp-1"', 'src="/chart-symbols.js?v=20270101-cs-1"', 'src="/chart-page.js?v=20270101-cp-1"', 'src="/app-navigation.js?v=20270101-nav-57"'];
-  t("body scripts in order: indicators → model8-rules → engine → crypto (r17-sdt-8) → acm-2 → LW 5.4.0 (vendored) → ac-2 → picker → cs-1 → cp-1 → nav-57",
+  var order = ['src="/technical-indicators.js?v=20260617-action-priority"', 'src="/model8-rules.js?v=20270101-r18-sdt-8"', 'src="/system-trading-engine.js?v=20270101-r18-sdt-8"',
+    'src="/system-trading-crypto.js?v=20270101-r18-sdt-8"', 'src="/asset-chart-model.js?v=20270101-acm-3"', 'src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"',
+    'src="/asset-chart.js?v=20270101-ac-3"', 'src="/asset-chart-picker.js?v=20270101-acp-1"', 'src="/chart-symbols.js?v=20270101-cs-1"', 'src="/chart-page.js?v=20270101-cp-1"', 'src="/app-navigation.js?v=20270101-nav-58"'];
+  t("body scripts in order: indicators → model8-rules → engine → crypto (r18-sdt-8) → acm-3 → LW 5.4.0 (vendored) → ac-3 → picker → cs-1 → cp-1 → nav-58",
     order.every(function (s, i) { return at(s) > at("<body") && (i === 0 || at(s) > at(order[i - 1])); }) && !/<script[^>]+src="https?:/i.test(H), order.filter(function (s) { return at(s) < 0; }));
   var vj = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8")), rw = (vj.rewrites || []), src = rw.map(function (r) { return r.source; });
   t("vercel.json: /chart and /chart/(.*) → /chart.html, before the catch-all (which stays last)",
@@ -414,7 +414,7 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
   var mc = NAV.slice(NAV.indexOf('{ label: "Mission Control"'), NAV.indexOf('{ label: "Portfolio"'));
   t("menu: Mission Control ends with 🕯️ Price Chart right after Macro Dashboard", /\{ p: "\/market-risk", i: "🌐", t: "Macro Dashboard" \},\s*\n(?:\s*\/\/[^\n]*\n)*\s*\{ p: "\/chart", i: "🕯️", t: "Price Chart" \}\s*\n\s*\] \},/.test(mc) && (NAV.match(/\{ p: "\/chart"/g) || []).length === 1, mc);
   t("PAGE_META[\"/chart\"]: Mission Control · 🕯️ Price Chart · its subtitle",
-    NAV.indexOf('"/chart": { category: "Mission Control", title: "🕯️ Price Chart", subtitle: "กราฟราคา · พิมพ์ชื่อหุ้นตัวไหนก็ได้ · ลูกศรสัญญาณ Model 8 / 7C" }') > 0);
+    NAV.indexOf('"/chart": { category: "Mission Control", title: "🕯️ Price Chart", subtitle: "กราฟราคา · พิมพ์ชื่อหุ้นตัวไหนก็ได้ · ลูกศรสัญญาณ Model 8 / 9" }') > 0);
   var np = /function normalizePath\(pathname\) \{[\s\S]*?\n {2}\}/.exec(NAV), normalizePath = null;
   try { normalizePath = vm.runInNewContext("(" + np[0] + ")"); } catch (e) { normalizePath = null; }
   t("normalizePath: /chart/DDOG → /chart · /chart/ → /chart · /chart → /chart · /charts and /asset/DDOG unchanged · / stays /",

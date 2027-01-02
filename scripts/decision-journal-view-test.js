@@ -701,11 +701,11 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     var re = /<script src="([^"]+)"/g, m, out = [];
     while ((m = re.exec(body)) !== null) out.push(m[1]);
     return out.join("|") === ["/technical-indicators.js?v=20260617-action-priority",
-      "/model8-rules.js?v=20261230-r17-sdt-8",
-      "/system-trading-engine.js?v=20261230-r17-sdt-8", "/system-trading-store.js?v=20261230-r17-sdt-8",
+      "/model8-rules.js?v=20270101-r18-sdt-8",
+      "/system-trading-engine.js?v=20270101-r18-sdt-8", "/system-trading-store.js?v=20270101-r18-sdt-8",
       "/decision-journal-engine.js?v=20261230-dj-16",
       "/decision-journal-page.js?v=20261230-dj-16", "/big-cache.js?v=20261110-bc-2",
-      "/app-navigation.js?v=20270101-nav-57"].join("|");
+      "/app-navigation.js?v=20270101-nav-58"].join("|");
   })(), dj.slice(dj.indexOf("<body")).match(/<script src="[^"]+"/g));
   t("lang th + viewport", /<html lang="th">/.test(dj) && /name="viewport"[^>]*width=device-width/.test(dj));
 
@@ -869,9 +869,10 @@ section("files: HTML · CSS · nav · rewrite · privacy · versions (Task 8)", 
     // nav-55 (2026-12-29): SDT_SCRIPTS แท็ก 20261229-r16-sdt-8 — Close ≤ SMA 225 = SELL ก่อนครึ่งไม้ · ป้าย "SELL · ครึ่งไม้"
     // nav-56 (2026-12-30): SDT_SCRIPTS แท็ก 20261230-r17-sdt-8 — ราคาปิดหุ้นสหรัฐนับตั้งแต่ 05:00 ไทย (22:00 UTC) · คริปโตคง 07:00
     // nav-57 (2027-01-01): เมนู 🕯️ Price Chart (/chart) ท้ายกลุ่ม Mission Control · /chart/<SYM> นับเป็น /chart — html ที่โหลดเมนู 16 ไฟล์
-    t("every HTML that references app-navigation.js uses 20270101-nav-57",
-      navRefs.length >= 16 && navRefs.every(function (f) { return /app-navigation\.js\?v=20270101-nav-57"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20270101-nav-57")/.test(readPub(f)); }),
-      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20270101-nav-57"/.test(readPub(f)); }));
+    // nav-58 (2027-01-01): Model 9 ของ BTC / ETH — SDT_SCRIPTS แท็ก 20270101-r18-sdt-8 · ป้ายเมนูนับเฉพาะ alert คริปโตที่มี model "9" · คำอธิบาย /chart "Model 8 / 9"
+    t("every HTML that references app-navigation.js uses 20270101-nav-58",
+      navRefs.length >= 16 && navRefs.every(function (f) { return /app-navigation\.js\?v=20270101-nav-58"/.test(readPub(f)) && !/app-navigation\.js\?v=(?!20270101-nav-58")/.test(readPub(f)); }),
+      navRefs.filter(function (f) { return !/app-navigation\.js\?v=20270101-nav-58"/.test(readPub(f)); }));
     t("every HTML that references privacy.js uses 20261025-pv-2",
       pvRefs.length >= 15 && pvRefs.every(function (f) { return /privacy\.js\?v=20261025-pv-2"/.test(readPub(f)) && !/privacy\.js\?v=(?!20261025-pv-2")/.test(readPub(f)); }),
       pvRefs.filter(function (f) { return !/privacy\.js\?v=20261025-pv-2"/.test(readPub(f)); }));

@@ -3,8 +3,8 @@
 //                     → tools/serial-shot.ps1 makes it a PNG · the screen holds still while it is read (~30 s)
 //   px <x> <y> [n]    n samples (default 8) of one pixel, 125 ms apart: "PX <r> <g> <b>" — shows the dial's blink
 //   page <1-2>        go to a page: 1 the dial · 2 Bitcoin today (the usual 30 s rotation goes on from there)
-//   demo              a sample block on the dial: NVDA BUY day 1 (Model 8) · BTC REDUCE day 2 (7C)
-//   demo5             5 rows: NVDA BUY 1 · AMD HALF 1 · META REDUCE 2 · DDOG SELL 3 · BTC REDUCE 2 (7C) → "+3"
+//   demo              a sample block on the dial: NVDA BUY day 1 (Model 8) · BTC SELL day 2 (Model 9 → "M9")
+//   demo5             5 rows: NVDA BUY 1 · AMD HALF 1 · META REDUCE 2 · DDOG SELL 3 · BTC SELL 2 (Model 9) → "+3"
 //   demo0             no signals, fresh: 22 of 24 judged · CBRS SPCX short · crypto closed
 //   demox             never got a block → "ยังไม่รู้สัญญาณล่าสุด"
 //   unseen            forget the acknowledged signals (the same demo comes up again)
@@ -127,13 +127,13 @@ static void devDemo(const char *which) {
   }
   if (!strcmp(which, "demo")) {
     demoRow(g, "8", "NVDA", "BUY", "2026-12-30", 1);
-    demoRow(g, "7c", "BTC", "REDUCE", "2026-12-29", 2);
+    demoRow(g, "9", "BTC", "SELL", "2026-12-29", 2);
   } else if (!strcmp(which, "demo5")) {
     demoRow(g, "8", "NVDA", "BUY", "2026-12-30", 1);
     demoRow(g, "8", "AMD", "HALF", "2026-12-30", 1);
     demoRow(g, "8", "META", "REDUCE", "2026-12-29", 2);
     demoRow(g, "8", "DDOG", "SELL", "2026-12-28", 3);
-    demoRow(g, "7c", "BTC", "REDUCE", "2026-12-29", 2);
+    demoRow(g, "9", "BTC", "SELL", "2026-12-29", 2);
   } else if (!strcmp(which, "demo0")) {
     g.ns = 2; g.nShort = 2;
     strlcpy(g.shortTk[0], "CBRS", sizeof g.shortTk[0]);

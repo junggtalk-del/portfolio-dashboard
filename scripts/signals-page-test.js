@@ -498,7 +498,12 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   var nc = load().P.html({ list: [{ kind: "HALF", ticker: "AMZN", grade: "B", day: 1, total: 3, since: LAST, close: 10, date: LAST, cur: 0, target: 0, noCash: true }], scannedAt: NOW, asOf: LAST, watchedN: 1, heldN: 0, notes: [] });
   t("…a HALF with no cash left (weight 0) still shows and says so — the user decides (never ซื้อครึ่งไม้ 0%)",
     /ยังไม่ถือ → ซื้อครึ่งไม้ — ระบบไม่มีเงินเหลือสำหรับครึ่งไม้นี้ ซื้อได้ถ้าคุณเติมเงิน/.test(text(nc)) && !/ซื้อครึ่งไม้ 0%/.test(nc), text(nc));
-  t("the coins keep Model 7C: the crypto section is still named so", /aria-label="สัญญาณ Model 7C ของคริปโต"/.test(read("signals-page.js")));
+  t("the coins use Model 9 (2027-01-01): the crypto section is named so · no REDUCE / ลด among the coins' labels", /aria-label="สัญญาณ Model 9 ของคริปโต"/.test(read("signals-page.js")) && !/aria-label="สัญญาณ Model 7C/.test(read("signals-page.js")));
+  var C9 = load({ crypto: true, remote: COPY, series: function (tk) { return tk === "BTC-USD" ? bars(chain(1000, [[258, 10], [30, -20]])) : tk === "ETH-USD" ? bars(chain(1000, [[288, 10]])) : world(tk); } });
+  await C9.P.open(C9.root);
+  var c9s = cxSec(C9.root.innerHTML), c9b = coinOf(c9s, "BTC-USD"), c9e = coinOf(c9s, "ETH-USD");
+  t("Model 9 on the phone: BTC with EMA 12 ≤ EMA 26 above SMA 200 → SELL (held: ขายทั้งหมด) · ETH BUY: no ถ้าเคยลดไว้ · no REDUCE anywhere in the section",
+    /<span class="sg-kind">SELL<\/span>/.test(c9b) && /ถ้าถืออยู่: ขายทั้งหมด/.test(text(c9b)) && /<span class="sg-kind">BUY<\/span>/.test(c9e) && !/ถ้าเคยลดไว้/.test(c9e) && !/REDUCE|ลด 50%|ลดให้เหลือ/.test(c9s), [text(c9b), text(c9e)]);
   t("no copy on the server: the yellow note names Model 8's defaults", /ใช้ค่าตั้งมาตรฐาน \(Model 8 19 ตัว/.test(eh) && !/Model 7C/.test(eh), eh.slice(0, 400));
   t("the footer says the rules are Model 8's", /ตามกฎ Model 8 ที่คุณตั้งไว้/.test(h8) && !/ตามกฎ Model 7C/.test(h8));
 
@@ -512,7 +517,7 @@ var AT_FRESH = Date.parse("2026-12-15T00:10:00Z");
   var html = read("signals.html");
   var order = ["/api-auth.js?v=", "/big-cache.js?v=", "/technical-indicators.js?v=", "/model8-rules.js?v=", "/system-trading-engine.js?v=", "/system-trading-crypto.js?v=", "/foreign-sleeve.js?v=", "/system-trading-pm.js?v=", "/system-trading-store.js?v=", "/signals-page.js?v="].map(function (s) { return html.indexOf(s); });
   t("signals.html loads api-auth (the password) → big-cache → indicators → model8-rules (2026-12-29) → engine → system-trading-crypto (2026-12-18) → foreign-sleeve → pm → store → page", order.every(function (v, i, a) { return v > 0 && (i === 0 || v > a[i - 1]); }), order);
-  t("…signals-page.js and signals.css carry the new tags (sg-9 / sg-3, 2026-12-30: a US close from 05:00 Thai)", /\/signals-page\.js\?v=20261230-sg-9"/.test(html) && /\/signals\.css\?v=20261229-sg-3"/.test(html));
+  t("…signals-page.js and signals.css carry the new tags (sg-10 / sg-3, 2027-01-01: the crypto part on Model 9)", /\/signals-page\.js\?v=20270101-sg-10"/.test(html) && /\/signals\.css\?v=20261229-sg-3"/.test(html));
   t("…the page's title says Model 8", /<title>สัญญาณ Model 8 · /.test(html) && html.indexOf("Model 7C") < 0, (/<title>[^<]*/.exec(html) || [])[0]);
   // final review M1 (re-graded: the name under the phone's home-screen icon) — Model 8, not 7C
   t("…the home-screen name (apple-mobile-web-app-title) says M8, not 7C", /name="apple-mobile-web-app-title" content="สัญญาณ M8"/.test(html) && !/content="[^"]*7C[^"]*"/.test(html), (/apple-mobile-web-app-title" content="[^"]*"/.exec(html) || [])[0]);

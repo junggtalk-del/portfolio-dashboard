@@ -607,12 +607,12 @@
   //    and refuses to run without it).
   const SDT_SCRIPTS = [
     ["AITechnicalIndicators", "/technical-indicators.js?v=20260617-action-priority"],
-    ["Model8Rules", "/model8-rules.js?v=20261230-r17-sdt-8"],
-    ["SystemTrading", "/system-trading-engine.js?v=20261230-r17-sdt-8"],
-    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20261230-r17-sdt-8"],
+    ["Model8Rules", "/model8-rules.js?v=20270101-r18-sdt-8"],
+    ["SystemTrading", "/system-trading-engine.js?v=20270101-r18-sdt-8"],
+    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20270101-r18-sdt-8"],
     ["ForeignSleeve", "/foreign-sleeve.js?v=20261109-fs-4"],
-    ["SystemTradingPM", "/system-trading-pm.js?v=20261230-r17-sdt-8"],
-    ["SystemTradingStore", "/system-trading-store.js?v=20261230-r17-sdt-8"]
+    ["SystemTradingPM", "/system-trading-pm.js?v=20270101-r18-sdt-8"],
+    ["SystemTradingStore", "/system-trading-store.js?v=20270101-r18-sdt-8"]
   ];
   //  · 2026-12-18 · บันทึกว่าไม่ทำ: a signal the user chose not to act on (sdtSkips_v1 — the same stock · kind · run as
   //    the alert) is not counted. The alert itself is kept as found. The same run = the same first day, or a first day no
@@ -634,9 +634,10 @@
     const covers = (s, a) => a.cal !== "7d" && s.ticker === a.ticker && s.kind === a.kind &&
       (s.since === a.since || (ymd(s.date) && ymd(a.last) && ymd(a.since) && a.last >= s.date && a.since <= s.date));
     // an alert whose `last` is not a date is not an alert (2026-12-23 — the same rule as the store's isAlert)
-    // 2026-12-29 (Model 8 · final review I1): a stock alert without model "8" is 7C's — not counted (the store's shownAlert)
+    // 2026-12-29 (Model 8 · final review I1): a stock alert without model "8" is 7C's — not counted (the store's shownAlert) ·
+    // 2027-01-01 (Model 9): the same for a coin's alert without model "9"
     return items.filter((a) => !!a && typeof a === "object" && SDT_ALERT_KINDS.indexOf(a.kind) >= 0 && typeof a.expiresAt === "number" && a.expiresAt > now &&
-      ymd(a.last) && (a.cal === "7d" || a.model === "8") && !skips.some((s) => covers(s, a)));
+      ymd(a.last) && (a.cal === "7d" ? a.model === "9" : a.model === "8") && !skips.some((s) => covers(s, a)));
   }
   let sdtBadgeTimer = null;
   function renderSdtBadge() {
@@ -748,7 +749,7 @@
     "/market-risk": { category: "Risk Monitor", title: "Market Risk", subtitle: "VIX / VVIX / VIXEQ และระดับความเสี่ยงของตลาด" },
     "/wave3": { category: "Opportunity Radar", title: "🌊 Wave 3 Setup", subtitle: "สินทรัพย์ที่ใกล้เข้าสู่ Major Wave 3 — Portfolio · AI Boom · ไทย · Crypto (Readiness / Quality / Confidence)" },
     "/smart-dca": { category: "Bitcoin", title: "🪙 Smart DCA", subtitle: "DCA บิทคอยน์ตามโซน MVRV — ซื้อมากตอนถูก ซื้อน้อยตอนแพง พร้อม backtest เทียบ DCA ปกติ" },
-    "/chart": { category: "Mission Control", title: "🕯️ Price Chart", subtitle: "กราฟราคา · พิมพ์ชื่อหุ้นตัวไหนก็ได้ · ลูกศรสัญญาณ Model 8 / 7C" },
+    "/chart": { category: "Mission Control", title: "🕯️ Price Chart", subtitle: "กราฟราคา · พิมพ์ชื่อหุ้นตัวไหนก็ได้ · ลูกศรสัญญาณ Model 8 / 9" },
     "/nasdaq-trend": { category: "Mission Control", title: "📈 Nasdaq Trend", subtitle: "NDX กับเส้น 50 / 200 วัน และตัววัดความกลัว เป็นเส้นย้อนหลัง · กดกราฟความกลัวเพื่อเทียบกับ NDX · ข้อมูลอย่างเดียว ไม่มีคำแนะนำ" },
     "/system-daily-trading": { category: "Portfolio", title: "🚦 System Daily Trading", subtitle: "Model 8 · สแกนสัญญาณรายวันจากราคาปิด (EOD) ของหุ้นที่ติดตาม — EMA 12/26 · SMA 225 · ROC · ครึ่งไม้ · Scale Out 50% · จัดน้ำหนักตามเกรด A → B → C" },
     "/thai-dr-monitor": { category: "Thai Market", title: "🌏 Thai DR Monitor", subtitle: "DR ที่จดทะเบียนในไทยมีอะไรบ้าง — ยุบรวมตามสินทรัพย์อ้างอิง · แยกตลาด/ประเภท · ตัวไหนเพิ่งจดทะเบียน · ข้อมูลไหนยังต้องตรวจ" },

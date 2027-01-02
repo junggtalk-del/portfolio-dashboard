@@ -1,5 +1,5 @@
 // Page 1 — the watch dial (2026-12-30; page 8 until the other pages were taken out the same day): clock + the chart
-// signals of Model 8 (stocks) and crypto 7C (BTC / ETH).
+// signals of Model 8 (stocks) and crypto Model 9 (BTC / ETH · 7C until 2027-01-01).
 // This part: the `sig` block ?lt=desk carries, which rows are new, the jump to the dial and the acknowledgement.
 //   a row's identity = "m|t|k|d" (model · ticker · kind · first day) · the acknowledged ones live in NVS "desk" key "seen"
 //   a fresh block (≤ 6 h old) with a row not seen yet + the dial switched on → the board goes to the dial and stays there
@@ -71,7 +71,8 @@ static bool parseSig(JsonObjectConst o) {
     JsonObjectConst r = rv.as<JsonObjectConst>();
     const char *m = r["m"] | "", *t = r["t"] | "", *k = r["k"] | "", *d = r["d"] | "";
     int n = r["n"].is<int>() ? r["n"].as<int>() : 0;
-    if ((strcmp(m, "8") && strcmp(m, "7c")) || !*t || !knownKind(k) || !isIsoDate(d) || n < 1 || n > 3) continue;   // the site checks too
+    // m "8" stocks · "9" crypto (Model 9, 2027-01-01) · "7c" crypto from a site older than that (still read)
+    if ((strcmp(m, "8") && strcmp(m, "9") && strcmp(m, "7c")) || !*t || !knownKind(k) || !isIsoDate(d) || n < 1 || n > 3) continue;   // the site checks too
     if (g.count >= 8) { g.more++; continue; }
     SigRow &x = g.list[g.count++];
     strlcpy(x.m, m, sizeof x.m);
@@ -289,12 +290,12 @@ static void dlBuildSlot(int k) {
   lv_obj_set_style_arc_rounded(s.arc, true, LV_PART_INDICATOR);
   lv_obj_set_style_bg_opa(s.arc, LV_OPA_TRANSP, LV_PART_KNOB);
   lv_obj_set_style_pad_all(s.arc, 0, LV_PART_KNOB);
-  s.col = box(s.circ);                                              // 7C · ticker · kind (· ครึ่งไม้)
+  s.col = box(s.circ);                                              // M9 · ticker · kind (· ครึ่งไม้)
   lv_obj_set_size(s.col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(s.col, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_flex_align(s.col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_center(s.col);
-  s.sys = label(s.col, &lv_font_montserrat_10, D_CHAMP, "7C");
+  s.sys = label(s.col, &lv_font_montserrat_10, D_CHAMP, "M9");   // a coin row's model — set per row in dlShowRow
   s.tk = label(s.col, &lv_font_montserrat_14, D_IVORY, "");
   s.k1 = timg(s.col, &tx_k_buy, D_BUY);
   s.k2 = timg(s.col, &tx_k_half, D_BUY);
@@ -369,7 +370,9 @@ static void dlShowRow(int k, int i) {   // subdial k ← SIG.list[i]
   show(s.dot, s.blink);
   lv_obj_set_style_border_color(s.circ, hex(D_RING), 0);
   lv_arc_set_value(s.arc, r.n);
-  show(s.sys, !strcmp(r.m, "7c"));
+  bool coin = !strcmp(r.m, "9") || !strcmp(r.m, "7c");   // a stock row (Model 8) shows no model tag
+  show(s.sys, coin);
+  if (coin) lv_label_set_text_static(s.sys, r.m[0] == '9' ? "M9" : "7C");
   size_t len = strlen(r.t);   // keep a long ticker inside the circle
   lv_obj_set_style_text_font(s.tk, len <= 4 ? &lv_font_montserrat_14 : len == 5 ? &lv_font_montserrat_12 : &lv_font_montserrat_10, 0);
   lv_label_set_text(s.tk, r.t);

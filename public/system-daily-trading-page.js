@@ -6,7 +6,7 @@
   //   of SMA 200 everywhere, plus the half lot (ครึ่งไม้): EMA 12 crosses above EMA 26 while QQQ is not below its SMA 150 →
   //   a stock not meeting all three entry conditions may be bought at half its grade's target, in the first 3 days of the
   //   cross (HALF) · held, it is sold whole when EMA 12 turns back down (HALFSELL). The engine decides (system-trading-
-  //   engine.js scan with model "8" + the scan's QQQ closes); this page draws it. BTC + ETH keep Model 7C (SMA 200).
+  //   engine.js scan with model "8" + the scan's QQQ closes); this page draws it. BTC + ETH: Model 9 (SMA 200 · 2027-01-01, was 7C).
   // spec: docs/superpowers/specs/2026-12-16-system-daily-trading-design.md
   //   alert       round six: the signals that ask for a trade, in the first 3 trading days of their signal — at the very
   //               top, large (the user: "ให้มีการ alert เมื่อครบทุกเงื่อนไข โดยให้เน้นแสดงทันที และค้างไว้ 3 วันแรก") · the
@@ -110,7 +110,7 @@
   var NO_MONEY = { manual: "กรอกเงินทุนทั้งพอร์ต (บาท) ที่ Current Holdings เพื่อดูจำนวนเงินและจำนวนหุ้น — ตอนนี้แสดงเฉพาะน้ำหนัก (%)", pm: PM_NAME + " ยังไม่มีมูลค่าของหุ้นต่างประเทศ — ตอนนี้แสดงเฉพาะน้ำหนัก (%)" };
   var PM_READING = "กำลังอ่านหุ้นที่ถือจาก " + PM_NAME + "…";
   var CHECKS = [["ema", "EMA"], ["sma", "SMA 225"], ["roc", "ROC"]];
-  var CX_CHECKS = [["ema", "EMA"], ["sma", "SMA 200"], ["roc", "ROC"]];   // the coins keep Model 7C
+  var CX_CHECKS = [["ema", "EMA"], ["sma", "SMA 200"], ["roc", "ROC"]];   // the coins: Model 9 (SMA 200)
   var NAME_HINT = "ชื่อเกรดต้องไม่ว่าง ไม่ซ้ำกับเกรดอื่น และยาวไม่เกิน " + NAME_MAX + " ตัวอักษร";
   var CAP_HINT = TARGET + "ต้องเป็นตัวเลขมากกว่า 0 และไม่เกิน 100";
   var MIN_HINT = "ค่าต่ำสุดของ" + BAND + "ต้องมากกว่า 0 และไม่เกิน" + TARGET;
@@ -463,7 +463,7 @@
 
   // ---------------------------------------------------------------- board: where every stock stands
   // the three entry conditions of one stock: ✓ met · ✗ not met · — cannot be computed yet
-  // list = the three names (CHECKS · the coins: CX_CHECKS, Model 7C's SMA 200)
+  // list = the three names (CHECKS · the coins: CX_CHECKS, Model 9's SMA 200)
   function checksHtml(r, list) {
     return '<span class="sdt-checks">' + (list || CHECKS).map(function (c) {
       var v = r.checks[c[0]];
@@ -822,22 +822,29 @@
   // The user: "ต้องการให้มีสัญาณ model7C กับ BTCUSD กับ ETHUSD ด้วย แต่เนื่อยงจากไม่ใช่หุ้น" — picked: signal only (no %, no
   // money, nothing taken from the stocks' cash) · the coin's own daily bars, every day. A card of its own right under the
   // signals block: one tile per coin with its zone, what that zone means held and not held, why, and the three checks.
+  // 2027-01-01 — Model 9 (system-trading-crypto.js): EMA 12 <= EMA 26 or Close <= SMA 200 = SELL (it all) · no REDUCE, so
+  // no "cut before" line under BUY · SELL's why names the test(s) that failed
   // It needs no holdings, so it shows while AI Portfolio Manager is still being read, and under the error card.
   // Nothing in it is the user's money: Privacy Lock has nothing to hide here.
   var CX = window.SystemTradingCrypto || null;
   var CX_DO = {
     SELL: [["ถ้าถืออยู่", "ขายทั้งหมด"], ["ถ้ายังไม่ถือ", "รอ"]],
-    REDUCE: [["ถ้าถืออยู่", "ลดให้เหลือครึ่งหนึ่ง"], ["ถ้ายังไม่ถือ", "รอ"]],
-    BUY: [["ถ้ายังไม่ถือ", "ซื้อ"], ["ถ้าเคยลดไว้", "เติมกลับ"], ["ถ้าถือเต็มแล้ว", "ถือต่อ"]],
+    BUY: [["ถ้ายังไม่ถือ", "ซื้อ"], ["ถ้าถืออยู่", "ถือต่อ"]],
     HOLD: [["ถ้าถืออยู่", "ถือต่อ"], ["ถ้ายังไม่ถือ", "ยังไม่เข้าใหม่"]]
   };
   var CX_WHY = {
-    SELL: "Close ≤ SMA 200",
-    REDUCE: "EMA 12 ≤ EMA 26 · Close ยังเหนือ SMA 200",
     BUY: "EMA 12 &gt; EMA 26 · Close &gt; SMA 200 · ROC 63 วัน &gt; 0",
     HOLD: "EMA 12 &gt; EMA 26 · Close &gt; SMA 200 · แต่ ROC 63 วัน ≤ 0"
   };
-  var CX_BADGE = { SELL: "sell", REDUCE: "reduce", BUY: "buy", HOLD: "hold" };
+  var CX_BADGE = { SELL: "sell", BUY: "buy", HOLD: "hold" };
+  // SELL's why = the test(s) that failed (either one sells) · the others' are fixed
+  function cxWhy(r) {
+    if (r.zone !== "SELL") return CX_WHY[r.zone];
+    var c = r.conds || {}, out = [];
+    if (c.ema === false) out.push("EMA 12 ≤ EMA 26");
+    if (c.sma === false) out.push("Close ≤ SMA 200");
+    return out.length ? out.join(" · ") : "Close ≤ SMA 200 หรือ EMA 12 ≤ EMA 26";
+  }
   function cryptoAt() { return state.crypto && typeof state.crypto.scannedAt === "number" ? state.crypto.scannedAt : 0; }
   // the coins' scan of the part on screen → { asOf, rows } · null: none (no module, or no part yet)
   function cryptoRes() { return CX && state.crypto ? S.cryptoResult({ crypto: state.crypto }) : null; }
@@ -847,10 +854,10 @@
     var zone = r.zone, cls = zone ? zone.toLowerCase() : "none", head, body = "";
     head = '<b class="sdt-cx-tk">' + esc(r.label) + "</b>" + (r.close != null ? '<span class="sdt-cx-px">' + price(r.close) + "</span>" : "");
     if (zone) {
-      head += '<span class="sdt-badge sdt-b-' + CX_BADGE[zone] + '">' + (zone === "REDUCE" ? LABEL.REDUCE : zone) + "</span>" +
+      head += '<span class="sdt-badge sdt-b-' + CX_BADGE[zone] + '">' + zone + "</span>" +
         (alert ? '<span class="sdt-cx-new">ใหม่ · วันที่ ' + alert.day + " จาก " + ST.ALERT_DAYS + "</span>" : "");
       body = '<span class="sdt-cx-do">' + CX_DO[zone].map(function (d) { return "<span>" + d[0] + ": <b>" + d[1] + "</b></span>"; }).join("") + "</span>" +
-        '<span class="sdt-cx-why">' + CX_WHY[zone] + " · ตั้งแต่ราคาปิด " + cxDay(r.since, r.date) + "</span>" +
+        '<span class="sdt-cx-why">' + cxWhy(r) + " · ตั้งแต่ราคาปิด " + cxDay(r.since, r.date) + "</span>" +
         checksHtml({ checks: r.conds }, CX_CHECKS) +
         '<span class="sdt-cx-num">SMA 200 ' + price(r.sma200) + " (" + signed(r.vsSma200Pct) + ") · ROC 63 วัน " + signed(r.roc63) + "</span>";
     } else if (r.note === "no-sma200") {
@@ -863,7 +870,7 @@
     if (r.stale && r.date) body += '<span class="sdt-cx-stale">ยังไม่มีราคาปิด ' + thShort(r.expected) + " จากแหล่งข้อมูล — ใช้ราคาปิด " + thShort(r.date) + "</span>";
     return '<div class="sdt-cx sdt-cx-' + cls + '" id="sdtCx-' + esc(r.ticker) + '" data-coin="' + esc(r.ticker) + '"><span class="sdt-cx-head">' + head + "</span>" + body + "</div>";
   }
-  var CX_OPEN = '<section id="sdtCrypto" class="gc-card gc-neutral sdt-card sdt-crypto" aria-label="สัญญาณ Model 7C ของคริปโต">';
+  var CX_OPEN = '<section id="sdtCrypto" class="gc-card gc-neutral sdt-card sdt-crypto" aria-label="สัญญาณ Model 9 ของคริปโต">';
   var CX_SUB = "สัญญาณอย่างเดียว ไม่คิดเงิน · นับแท่งทุกวัน (รวมเสาร์–อาทิตย์)";
   // res = cryptoRes() · live = the coins' alerts running now (with their day) · null res = a scan kept from before the
   // coins: the card says so and how to get them (opening the page fetches nothing)
@@ -872,7 +879,7 @@
     if (!res) {
       // a part with no prices = the coins were tried and none came (nothing kept from before) · no part = a scan kept from before the coins
       var tried = !!(state.crypto && Array.isArray(state.crypto.failed) && state.crypto.failed.length);
-      return CX_OPEN.replace('sdt-crypto"', 'sdt-crypto sdt-cx-empty"') + '<h2 class="sdt-cx-h">คริปโต · Model 7C</h2><p class="sdt-cx-sub">' + CX_SUB + "</p>" +
+      return CX_OPEN.replace('sdt-crypto"', 'sdt-crypto sdt-cx-empty"') + '<h2 class="sdt-cx-h">คริปโต · Model 9</h2><p class="sdt-cx-sub">' + CX_SUB + "</p>" +
         (tried ? "<p>ดึงราคา BTC / ETH รอบนี้ไม่ได้ — กด " + SCAN_LABEL + " เพื่อลองใหม่</p>" : "<p>ผลสแกนที่จำไว้ยังไม่มี BTC / ETH — กด " + SCAN_LABEL + " เพื่อดึงราคา</p>") +
         '<button type="button" class="gc-btn sdt-retry">' + SCAN_LABEL + "</button></section>";
     }
@@ -885,7 +892,7 @@
       (stamp(c.scannedAt) ? " · ดึงราคาเมื่อ " + esc(stamp(c.scannedAt)) : "");
     var warn = (failed.length ? '<p class="sdt-warn">ดึงราคา ' + esc(failed.join(", ")) + " รอบนี้ไม่ได้ — ใช้ราคาที่จำไว้ (ถ้ามี) · กด " + SCAN_LABEL + " เพื่อลองใหม่</p>" : "") +
       (c.cached ? '<p class="sdt-warn">บางตัวใช้ข้อมูลสำรองของเซิร์ฟเวอร์ — วันที่ของราคาอาจเก่ากว่าปกติ</p>' : "");
-    return CX_OPEN + '<h2 class="sdt-cx-h">คริปโต · Model 7C</h2><p class="sdt-cx-sub">' + CX_SUB + (res.asOf ? " · จากราคาปิด " + thLong(res.asOf) + " (UTC)" : "") + "</p>" +
+    return CX_OPEN + '<h2 class="sdt-cx-h">คริปโต · Model 9</h2><p class="sdt-cx-sub">' + CX_SUB + (res.asOf ? " · จากราคาปิด " + thLong(res.asOf) + " (UTC)" : "") + "</p>" +
       '<div class="sdt-cx-list">' + res.rows.map(function (r) { return coinTileHtml(r, by[r.ticker] || null); }).join("") + "</div>" +
       warn + '<p class="sdt-legend sdt-cx-foot">' + foot + "</p></section>";
   }
@@ -900,7 +907,7 @@
     return { html: cryptoCardHtml(res, live), live: live };
   }
   var RULES_HTML = '<details class="gc-card gc-neutral sdt-card sdt-rules"><summary>กติกาของ Model 8 (Daily EOD + Scale Out 50% + ครึ่งไม้)</summary>' +
-    "<ul><li><b>Model 8:</b> กติกาชุดเดียวกับ Model 7C แต่ใช้ SMA 225 แทน SMA เดิมทุกข้อ และเพิ่มครึ่งไม้ — ใช้กับหุ้น · คริปโตยังใช้ Model 7C</li>" +
+    "<ul><li><b>Model 8:</b> กติกาชุดเดียวกับ Model 7C แต่ใช้ SMA 225 แทน SMA เดิมทุกข้อ และเพิ่มครึ่งไม้ — ใช้กับหุ้น · คริปโตใช้ Model 9</li>" +
     "<li><b>หุ้นที่ถืออยู่:</b> SELL เมื่อ Close ≤ SMA 225 — ขายออกทั้งหมด (เช็กข้อนี้ก่อนทุกข้อ รวมถึงครึ่งไม้) · REDUCE 50% เมื่อ EMA 12 ≤ EMA 26 แต่ Close ยังเหนือ SMA 225 — ลดให้เหลือครึ่งหนึ่งของ" + TARGET + " (เช่นเป้า 15% เหลือ 7.5%) ส่วนที่เหลือถือต่อ ถ้าถืออยู่ไม่เกินครึ่งแล้วไม่ต้องลดเพิ่ม · HOLD เมื่อ EMA 12 &gt; EMA 26 และ Close &gt; SMA 225 (ไม่ขายเพราะ ROC ติดลบ หรือเพราะตัวอื่นคะแนนสูงกว่า)</li>" +
     "<li><b>ครึ่งไม้:</b> วันที่ EMA 12 ตัดขึ้นเหนือ EMA 26 และราคาปิด QQQ วันนั้นไม่ต่ำกว่า SMA 150 ของ QQQ — หุ้นที่ยังไม่ถือและยังไม่ผ่านครบ 3 ข้อ ซื้อได้ครึ่งหนึ่งของ" + TARGET + " (เช่นเกรด B 8% → 4%) ภายใน " + HALF_DAYS + " วันแรกของการตัดขึ้น · ได้เงินหลัง" + TOPUP + "และ BUY ทุกตัว (ถ้าไม่มีเงินเหลือก็ยังแจ้ง — ตัดสินใจเอง) · ถือครึ่งไม้อยู่: ถือต่อตราบที่ EMA 12 ยังเหนือ EMA 26 แม้ Close ยังต่ำกว่า SMA 225 · EMA 12 ลงมาใต้ EMA 26 ก่อนครบ 3 ข้อ = “" + LABEL.HALFSELL + "” ขายออกทั้งหมด (ถ้า Close ≤ SMA 225 ด้วย ขึ้นเป็น SELL ธรรมดา) · ถ้าผ่านครบ 3 ข้อเมื่อไร ครึ่งไม้ได้เติมจนถึง" + TARGET + " · ถือไม่เกิน 75% ของ" + TARGET + " (หรือไม่รู้น้ำหนัก) นับเป็นครึ่งไม้ · ไม่มีราคา QQQ = ไม่ขึ้นครึ่งไม้</li>" +
     "<li><b>" + BAND + ":</b> ค่าเริ่มต้น Grade A 10–15% · Grade B 7–10% · Grade C 3–6% ของพอร์ต ใช้กับหุ้นที่ HOLD · ถืออยู่ในช่วง = HOLD ไม่ต้องทำอะไร · ต่ำกว่าช่วงและผ่านครบ 3 ข้อ = " + TOPUP + "จนถึง" + TARGET + " · สูงกว่าช่วง = แค่แจ้งว่าเกินช่วง ไม่มีสัญญาณขาย (ระบบไม่สั่งตัดส่วนที่เกิน)</li>" +
@@ -911,7 +918,7 @@
     "<li><b>การ์ดลงทุน · เงินสด:</b> ตัวเลขใหญ่ = ตอนนี้ — เมื่อดึงจากหน้า " + PM_NAME + " เป็นตัวเลขเดียวกับหน้านั้น (ลงทุน ฿ · เงินสดพร้อมวาง ฿ · หุ้นนอก watchlist และ SGOV นับเป็นเงินลงทุนแบบหน้านั้น) · บรรทัด “หลังทำตามสัญญาณวันนี้” = ตอนนี้ + ที่สัญญาณให้ซื้อ − ที่สัญญาณให้ขาย</li>" +
     "<li><b>จำค่าไว้:</b> เปิดหน้านี้จะแสดงผลสแกนล่าสุดที่จำไว้ในเครื่องนี้ทันที โดยไม่ดึงราคาใหม่ และอ่านหุ้นที่ถือจาก " + PM_NAME + " ใหม่เงียบ ๆ (ไม่ดึงราคา) · ราคาจะถูกดึงใหม่เมื่อกด " + SCAN_LABEL + " หรือ Load Latest Data เท่านั้น — กด Load Latest Data จากหน้าไหนก็ได้ ระบบสแกนให้เบื้องหลังแล้วจำผลไว้</li>" +
     "<li><b>แจ้งเตือน:</b> สัญญาณที่ต้องลงมือ — SELL · REDUCE 50% ที่ยังต้องลด · BUY · " + TOPUP + " · " + LABEL.HALF + " · " + LABEL.HALFSELL + " — ขึ้นเป็นกรอบเด่นบนสุดของหน้า และเป็นตัวเลขที่เมนู System Daily Trading ค้างไว้ " + ST.ALERT_DAYS + " วันทำการแรกของสัญญาณ นับจากราคาปิดวันแรกที่เงื่อนไขครบ (สัญญาณจากราคาปิดวันศุกร์ ขึ้นถึงราคาปิดวันอังคาร) · วันทำการนับจันทร์–ศุกร์ วันหยุดตลาดทำให้หายเร็วขึ้นหนึ่งวัน · “" + LABEL.WAIT + "” ไม่แจ้ง และถ้าเงินว่างทีหลัง ตัวที่เงื่อนไขครบมาเกิน " + ST.ALERT_DAYS + " วันแล้วจะไม่แจ้งอีก (ยังอยู่ในกรอบสัญญาณซื้อขายตามปกติ) · ถือต่ำกว่า" + BAND + "เฉย ๆ โดยเงื่อนไขไม่ได้เพิ่งครบ ก็ไม่แจ้ง</li>" +
-    "<li><b>คริปโต (BTC · ETH):</b> ยังใช้ Model 7C (SMA 200 · ไม่มีครึ่งไม้) บนราคาปิดรายวันของเหรียญ ซึ่งมีแท่งทุกวันรวมเสาร์–อาทิตย์ (ปิด 07:00 น. ตามเวลาไทย) — SMA 200 จึงเท่ากับราว 200 วัน และ ROC 63 วันราว 9 สัปดาห์ · สัญญาณอย่างเดียว ไม่คิดน้ำหนัก ไม่คิดเงิน และไม่ใช้เงินของหุ้น — ขนาดตัดสินเอง · SELL เมื่อ Close ≤ SMA 200 · REDUCE 50% เมื่อ EMA 12 ≤ EMA 26 แต่ Close ยังเหนือ SMA 200 · BUY เมื่อผ่านครบ 3 ข้อ · HOLD เมื่อ EMA 12 &gt; EMA 26 และ Close &gt; SMA 200 แต่ ROC 63 วัน ≤ 0 (ถือต่อได้ ยังไม่เข้าใหม่) · การ์ดบอกว่าแต่ละโซนแปลว่าอะไรทั้งกรณีถืออยู่และยังไม่ถือ · SELL · REDUCE 50% · BUY ขึ้นแจ้งเตือน " + ST.ALERT_DAYS + " วันแรกของสัญญาณ นับเป็นวันปฏิทิน (สัญญาณจากราคาปิดวันศุกร์ ขึ้นถึงราคาปิดวันอาทิตย์) · ไม่มีบันทึกว่าทำแล้ว / ไม่ทำ สำหรับคริปโต · พิมพ์ BTC หรือ ETH ในรายชื่อหุ้นไม่ได้</li>" +
+    "<li><b>คริปโต (BTC · ETH) — Model 9:</b> ใช้กับราคาปิดรายวันของเหรียญ ซึ่งมีแท่งทุกวันรวมเสาร์–อาทิตย์ (ปิด 07:00 น. ตามเวลาไทย) — SMA 200 จึงเท่ากับราว 200 วัน และ ROC 63 วันราว 9 สัปดาห์ · สัญญาณอย่างเดียว ไม่คิดน้ำหนัก ไม่คิดเงิน และไม่ใช้เงินของหุ้น — ขนาดตัดสินเอง · SELL เมื่อ Close ≤ SMA 200 หรือ EMA 12 ≤ EMA 26 — ถืออยู่ขายทั้งหมด ไม่มีลด 50% · BUY เมื่อผ่านครบ 3 ข้อ (EMA 12 &gt; EMA 26 · Close &gt; SMA 200 · ROC 63 วัน &gt; 0) — ใต้ SMA 200 ไม่ซื้อแม้ EMA 12 ตัดขึ้น รอจนครบ 3 ข้อ · HOLD เมื่อ EMA 12 &gt; EMA 26 และ Close &gt; SMA 200 แต่ ROC 63 วัน ≤ 0 (ถือต่อได้ ยังไม่เข้าใหม่) · การ์ดบอกว่าแต่ละโซนแปลว่าอะไรทั้งกรณีถืออยู่และยังไม่ถือ · SELL · BUY ขึ้นแจ้งเตือน " + ST.ALERT_DAYS + " วันแรกของสัญญาณ นับเป็นวันปฏิทิน (สัญญาณจากราคาปิดวันศุกร์ ขึ้นถึงราคาปิดวันอาทิตย์) · ไม่มีบันทึกว่าทำแล้ว / ไม่ทำ สำหรับคริปโต · พิมพ์ BTC หรือ ETH ในรายชื่อหุ้นไม่ได้</li>" +
     "<li><b>หุ้นที่ติดตาม:</b> ค่าเริ่มต้น 19 ตัว — เพิ่ม (ticker หุ้นสหรัฐ สูงสุด " + S.MAX_TICKERS + " ตัว) หรือเลิกติดตามได้ที่ “" + EDITOR_NAME + "” · ตัวที่เพิ่มใหม่ยังไม่มีราคาจนกว่าจะกด " + SCAN_LABEL + " · หุ้นที่ถืออยู่ใน " + PM_NAME + " แต่เลิกติดตามแล้ว นับเป็นหุ้นนอก watchlist</li>" +
     "<li><b>จำนวนเงิน:</b> ทุกจำนวนเป็นเงินบาท — เมื่อดึงหุ้นที่ถือจากหน้านั้น จำนวนเงิน = มูลค่าพอร์ตหุ้นต่างประเทศในหน้า " + PM_NAME + " (ฐานเดียวกับที่ใช้คิดน้ำหนัก การ์ดหุ้นที่ถือแสดงยอดไว้) × น้ำหนัก · เมื่อกรอกเอง = เงินทุนทั้งพอร์ตที่กรอกเป็นบาท × น้ำหนัก · ราคาปิดเป็นดอลลาร์ จำนวนหุ้นจึงคิดด้วยอัตรา USD/THB ของธนาคารกลางยุโรป (ECB) ดึงวันละครั้ง — ถ้าดึงอัตราของวันนี้ไม่ได้ หน้าจะใช้อัตราล่าสุดที่เคยดึงได้และบอกวันที่ของอัตรานั้นไว้ · ถ้ายังไม่เคยดึงได้เลย จะแสดงจำนวนเงินโดยยังไม่มีจำนวนหุ้น</li>" +
     "<li><b>เกรดและ" + TARGET + ":</b> ค่าเริ่มต้น Grade A 15% · Grade B 8% · Grade C 5% ต่อตัว — ย้ายหุ้นข้ามเกรด เปลี่ยน" + TARGET + "หรือ" + BAND + " เพิ่มเกรด หรือเรียงลำดับใหม่ได้ที่ “" + EDITOR_NAME + "” · เงินที่เหลือทั้งหมดอยู่ใน Cash / SGOV</li>" +
@@ -1497,7 +1504,7 @@
       if (!state.restoring) return;   // a scan was started meanwhile: what it fetches is newer than what was kept
       state.restoring = false;
       // 2026-12-29: a scan kept by the Model 7C page (no QQQ part, 420 days) is never drawn or alerted from — the coins in it
-      // stand (they keep Model 7C), the stocks are scanned again below
+      // stand (judged again by Model 9 from their closes · 2027-01-01), the stocks are scanned again below
       var old = !!rec && S.isOldScan(rec);
       if (old) state.crypto = rec.crypto || null;
       else if (rec) {

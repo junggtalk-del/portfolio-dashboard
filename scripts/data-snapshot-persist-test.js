@@ -371,7 +371,7 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   t("…a skip made on a close the alert has not reached (12-16 > its last 12-14) → only the same first day would do: counted, 2", badge.textContent === "2", badge.textContent);
   // 2026-12-18 · BTC + ETH: a coin's alert (cal "7d", no grade) counts like a stock's — and is never set aside by a skip
   // (the full page has no บันทึกว่าไม่ทำ for a coin: a skip naming one can only be stray)
-  var CB = { ticker: "BTC-USD", kind: "SELL", label: "BTC", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 864e5, cal: "7d" };
+  var CB = { ticker: "BTC-USD", kind: "SELL", label: "BTC", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 864e5, cal: "7d", model: "9" };
   n10.ls.setItem("sdtAlerts_v1", JSON.stringify({ v: 1, items: [A2, CB], from: 1, cryptoFrom: 2 }));
   n10.ls.setItem("sdtSkips_v1", JSON.stringify({ v: 1, items: [{ id: "e_c", ticker: "BTC-USD", kind: "SELL", since: "2026-12-14", date: "2026-12-14", close: 1, at: "2026-12-15", why: "", pending: false }] }));
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
@@ -383,6 +383,11 @@ function evTypes(ev) { return ev.list.map(function (e) { return e.type; }).filte
   n10.ls.setItem("sdtAlerts_v1", JSON.stringify({ v: 1, items: [A2, OLD7C, CB], from: 1, cryptoFrom: 2 }));
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
   t("Model 8: a 7C stock alert (GOOG SELL, no model) is not counted — the Model 8 one and the coin's are: 2", badge.textContent === "2", badge.textContent);
+  // 2027-01-01 (Model 9): a coin's alert without model "9" is 7C's (a tab opened before the switch wrote it) — not counted
+  var OLDCOIN = { ticker: "ETH-USD", kind: "REDUCE", label: "ETH", since: "2026-12-14", last: "2026-12-14", bars: 1, expiresAt: NOWMS + 864e5, cal: "7d" };
+  n10.ls.setItem("sdtAlerts_v1", JSON.stringify({ v: 1, items: [A2, OLDCOIN, CB], from: 1, cryptoFrom: 2 }));
+  n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));
+  t("Model 9: a 7C coin alert (ETH REDUCE, no model) is not counted — the stock's and the Model 9 coin's are: 2", badge.textContent === "2", badge.textContent);
   n10.ls.setItem("sdtAlerts_v1", alertsJson([A1, A2]));
   n10.ls.setItem("sdtSkips_v1", "{oops");
   n10.win.dispatchEvent(new CustomEventShim("sdt-alerts-changed"));

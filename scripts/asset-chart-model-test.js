@@ -1,10 +1,10 @@
-// public/asset-chart-model.js — the asset chart's Model 8 / 7C label (2027-01-01, the user: "หน้ากราฟ อยากให้ขึ้นข้อมูลตาม
+// public/asset-chart-model.js — the asset chart's Model 8 / 9 label (2027-01-01 · BTC / ETH on Model 9 since 2027-01-01, was 7C · the user: "หน้ากราฟ อยากให้ขึ้นข้อมูลตาม
 // model8 ของฉันด้วย ให้เห็นว่าตอนนี้อยู่ในเกณฑ์ไหน ไม่ต้องละเอียด เห็นเป็นสัญลักษณ์ก็ได้นะ … BTC ETH จะเป็น model7c")
 //   node scripts/asset-chart-model-test.js
 // What must stay true: the label says what the site's own rules say —
 //   · Model 8: the kind /model8 shows (lib/public-8-signals.js rowOf: a half event on day 1–3 not older than the walk's
 //     newest event → HALF / HALFSELL, else the zone) — swept over generated prices with QQQ above / below SMA 150 / missing
-//   · BTC / ETH: the zone, since and day of SystemTradingCrypto.scan (the crypto card of /system-daily-trading)
+//   · BTC / ETH: the zone, since and day of SystemTradingCrypto.scan (the crypto card of /system-daily-trading · Model 9)
 //   · closes not final at the payload's fetchedAt never count · too few closes → "สัญญาณไม่ครบ" · odd input never throws
 "use strict";
 var path = require("path");
@@ -52,7 +52,7 @@ function qqqOf(kind) {
 }
 
 console.log("== modelFor ==");
-t("BTC-USD / BTCUSD / ETH-USD / BTC → 7C · PLTR / PTT.BK / K-USXNDQ-A(A) → 8", M.modelFor("BTCUSD", "BTC-USD") === "7C" && M.modelFor("BTCUSD", "") === "7C" && M.modelFor("ETH-USD", "ETH-USD") === "7C" && M.modelFor("BTC") === "7C" &&
+t("BTC-USD / BTCUSD / ETH-USD / BTC → 9 · PLTR / PTT.BK / K-USXNDQ-A(A) → 8", M.modelFor("BTCUSD", "BTC-USD") === "9" && M.modelFor("BTCUSD", "") === "9" && M.modelFor("ETH-USD", "ETH-USD") === "9" && M.modelFor("BTC") === "9" &&
   M.modelFor("PLTR", "PLTR") === "8" && M.modelFor("PTT.BK", "PTT.BK") === "8" && M.modelFor("K-USXNDQ-A(A)") === "8" && M.modelFor(null, null) === "8");
 
 console.log("== walk = /model7c's ==");
@@ -155,7 +155,7 @@ t("null / {} / bars null or junk / a close of \"\" → null (no data) — never 
 var xss = M.badgeOf({ symbol: "<img src=x>", bars: bars(D400, climb), asOf: ASOF, qqq: Q });
 t("the symbol never reaches the hover text (no markup from a URL)", xss && xss.title.indexOf("<img") < 0, xss && xss.title);
 
-console.log("== 7C for BTC / ETH = the crypto card ==");
+console.log("== Model 9 for BTC / ETH = the crypto card ==");
 var DC = datesBack(400, LAST, true), cOk = true, cSeen = {};
 for (var s4 = 1; s4 <= 120; s4++) {
   var cb = bars(DC, path_(s4, 400));
@@ -165,12 +165,21 @@ for (var s4 = 1; s4 <= 120; s4++) {
     var row = C.scan({ series: series, ats: ats, now: ASOF }).rows.filter(function (r) { return r.ticker === tk; })[0];
     var got = M.badgeOf({ symbol: tk === "BTC-USD" ? "BTCUSD" : "ETH-USD", provider: tk, bars: cb, asOf: ASOF, qqq: null });
     cSeen[row.zone] = true;
-    if (!got || got.model !== "7C" || got.kind !== row.zone || got.since !== row.since || got.day !== row.day || got.qqq !== "na" || got.smaN !== 200) cOk = false;
+    if (!got || got.model !== "9" || got.kind !== row.zone || got.since !== row.since || got.day !== row.day || got.qqq !== "na" || got.smaN !== 200) cOk = false;
   });
 }
-t("240 generated coin series → kind / since / day = SystemTradingCrypto.scan's row · tag 7C · SMA200 · never QQQ", cOk && cSeen.BUY && cSeen.SELL && cSeen.REDUCE, cSeen);
+t("240 generated coin series → kind / since / day = SystemTradingCrypto.scan's row · tag 9 · SMA200 · never QQQ · BUY and SELL seen, never REDUCE", cOk && cSeen.BUY && cSeen.SELL && !cSeen.REDUCE, cSeen);
 var c7 = M.badgeOf({ symbol: "BTCUSD", provider: "BTC-USD", bars: bars(DC, climb), asOf: ASOF, qqq: Q });
-t("…a coin never shows a half kind, its hover names SMA200 and has no QQQ line", c7 && c7.kind === "BUY" && /SMA200/.test(c7.title) && !/QQQ/.test(c7.title), c7);
+t("…a coin never shows a half kind, its hover opens with Model 9 · ซื้อ, names SMA200 and has no QQQ line", c7 && c7.kind === "BUY" && /^Model 9 · ซื้อ\n/.test(c7.title) && /SMA200/.test(c7.title) && !/QQQ/.test(c7.title), c7);
+// Model 9 (2027-01-01): EMA 12 ≤ EMA 26 while still above SMA 200 is SELL for a coin (7C said REDUCE) — a long climb, then a
+// short slide that turns the EMAs down but stays well above SMA 200
+var bearCl = DC.map(function (_, i) { return i < 385 ? 50 + i * 0.4 : 50 + 384 * 0.4 - (i - 384) * 1.5; });
+var bearSer = { "BTC-USD": bars(DC, bearCl) }, bearRow = C.scan({ series: bearSer, ats: { "BTC-USD": ASOF }, now: ASOF }).rows.filter(function (r) { return r.ticker === "BTC-USD"; })[0];
+var c9 = M.badgeOf({ symbol: "BTCUSD", provider: "BTC-USD", bars: bars(DC, bearCl), asOf: ASOF, qqq: null });
+t("EMA 12 below EMA 26 above SMA 200 (the card: SELL · ema ✗ · sma ✓) → ▼ ขาย · model 9 · the hover opens with Model 9 · ขาย and marks ✗ EMA12 > EMA26 · ✓ above SMA200",
+  bearRow && bearRow.zone === "SELL" && bearRow.conds.ema === false && bearRow.conds.sma === true &&
+  c9 && c9.model === "9" && c9.kind === "SELL" && c9.icon === "▼" && c9.tone === "sell" && /^Model 9 · ขาย\n/.test(c9.title) && /✗ EMA12 > EMA26/.test(c9.title) && /✓ ราคาปิดเหนือ SMA200/.test(c9.title) && c9.since === bearRow.since,
+  { row: bearRow && { zone: bearRow.zone, conds: bearRow.conds, since: bearRow.since }, badge: c9 });
 
 console.log("== markersOf: the arrows (2027-01-01 · /chart) = a day-by-day replay of the site's rules ==");
 // the oracle: what /model8 shows as day 1 on each close — lib/public-8-signals.js rowOf on the closes up to that day
@@ -182,13 +191,13 @@ function oracle8(s, q) {   // s, q = cleaned [[date, close]]
   }
   return out;
 }
-// …and what the System Daily Trading crypto card shows as day 1 (SystemTradingCrypto.scan on the closes up to that day)
-function oracle7C(s, coin) {
+// …and what the System Daily Trading crypto card shows as day 1 (SystemTradingCrypto.scan on the closes up to that day · Model 9)
+function oracle9(s, coin) {
   var out = [];
   for (var i = 0; i < s.length; i++) {
     var ser = {}, ats = {}; ser[coin] = s.slice(0, i + 1); ats[coin] = ASOF;
     var row = C.scan({ series: ser, ats: ats, now: ASOF }).rows.filter(function (r) { return r.ticker === coin; })[0];
-    if (row && row.since === s[i][0] && ["BUY", "REDUCE", "SELL"].indexOf(row.zone) >= 0) out.push({ date: s[i][0], kind: row.zone, model: "7C" });
+    if (row && row.since === s[i][0] && ["BUY", "SELL"].indexOf(row.zone) >= 0) out.push({ date: s[i][0], kind: row.zone, model: "9" });
   }
   return out;
 }
@@ -214,17 +223,21 @@ var newWant = oracle8(E.cleanSeries(newC.b, ASOF), E.cleanSeries(newC.q.bars, AS
 // the zone is REDUCE and it shows that day's event as HALFSELL — the arrow keeps what it showed ON the day
 t("built cases: arrows = the replay — the tie day is the SELL /model8 showed that day · a HALFSELL then the walk's SELL the next day", hasMarkers && JSON.stringify(tieGot) === JSON.stringify(tieWant) && JSON.stringify(newGot) === JSON.stringify(newWant) &&
   tieWant.some(function (m) { return m.kind === "SELL" && m.date === tieC.row.half.since; }) && newWant.some(function (m) { return m.kind === "HALFSELL" && m.date === newC.row.half.since; }) && newWant.some(function (m) { return m.kind === "SELL" && m.date > newC.row.half.since; }), { tieWant: tieWant.slice(-3), tieGot: tieGot && tieGot.slice(-3), newWant: newWant.slice(-3), newGot: newGot && newGot.slice(-3) });
-var cMis = [], cCount = 0;
+var cMis = [], cCount = 0, cKinds = {};
 for (var s5 = 1; s5 <= 12; s5++) {
   var cb5 = bars(DC, path_(s5 + 50, 400));
   ["BTC-USD", "ETH-USD"].forEach(function (tk) {
-    var want = oracle7C(E.cleanSeries(cb5, ASOF, { allDay: true }), tk);
+    var want = oracle9(E.cleanSeries(cb5, ASOF, { allDay: true }), tk);
     var got = mk({ symbol: tk === "BTC-USD" ? "BTC" : "ETH", provider: tk, bars: cb5, asOf: ASOF, qqq: null });
     cCount += want.length;
+    (got || []).forEach(function (m) { cKinds[m.kind + "/" + m.model] = (cKinds[m.kind + "/" + m.model] || 0) + 1; });
     if (JSON.stringify(got) !== JSON.stringify(want)) cMis.push({ seed: s5, tk: tk, want: want.length, got: got && got.length, firstWant: want[0], firstGot: got && got[0] });
   });
 }
 t("BTC / ETH arrows = day-by-day crypto-card replay (scan on each prefix) — 12 seeds each · ≥ 20 arrows", hasMarkers && cMis.length === 0 && cCount >= 20, { mis: cMis.slice(0, 3), count: cCount });
+t("…coin arrows are only BUY / SELL, all tagged model 9 — never REDUCE (Model 9 has no half step)", Object.keys(cKinds).length > 0 && Object.keys(cKinds).every(function (k) { return k === "BUY/9" || k === "SELL/9"; }) && cKinds["BUY/9"] > 0 && cKinds["SELL/9"] > 0, cKinds);
+var bearM = mk({ symbol: "BTC", provider: "BTC-USD", bars: bars(DC, bearCl), asOf: ASOF, qqq: null }), bearLast = bearM && bearM[bearM.length - 1];
+t("the climb-then-slide coin: its last arrow is ▼ SELL on the day the EMAs turned (the card's since) — no REDUCE arrow", bearLast && bearLast.kind === "SELL" && bearLast.model === "9" && bearLast.date === bearRow.since && bearM.every(function (m) { return m.kind !== "REDUCE"; }), bearM && bearM.slice(-3));
 var early = mk({ symbol: "PLTR", bars: today, asOf: ASOF, qqq: Q }), late = mk({ symbol: "PLTR", bars: today, asOf: Date.parse("2026-12-31T22:30:00Z"), qqq: Q });
 t("a 31 Dec bar not final at asOf (12:00Z) never gets an arrow · after 22:00Z it does (SELL)", hasMarkers && early.every(function (m) { return m.date !== "2026-12-31"; }) &&
   late.some(function (m) { return m.date === "2026-12-31" && m.kind === "SELL"; }), { early: early && early.slice(-2), late: late && late.slice(-2) });
@@ -243,13 +256,13 @@ t("ARROW: the six kinds with exact icon / label / tone / pos / shape", JSON.stri
   HALFSELL: { icon: "▼", label: "ขาย · ครึ่งไม้", tone: "sell", pos: "above", shape: "arrowDown" }
 }), M.ARROW);
 // final review 2027-01-01: a 24-hour Yahoo pair that is not BTC / ETH has no model on this site — Model 8 is for
-// stocks (judged at the stock close, so an arrow could land on a day still open) and 7C only covers BTC / ETH
+// stocks (judged at the stock close, so an arrow could land on a day still open) and Model 9 only covers BTC / ETH
 var solB = bars(DC, path_(51, 400));
-t("SOL-USD / DOGE-USD (24-hour pairs, not BTC / ETH) → modelFor null · badgeOf null · markersOf [] — BTC-USD stays 7C, DDOG / K-USXNDQ-A(A) stay 8",
+t("SOL-USD / DOGE-USD (24-hour pairs, not BTC / ETH) → modelFor null · badgeOf null · markersOf [] — BTC-USD stays 9, DDOG / K-USXNDQ-A(A) stay 8",
   M.modelFor("SOL-USD", "SOL-USD") === null && M.modelFor("DOGE-USD") === null && M.modelFor("X", "SOL-USD") === null &&
   M.badgeOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: solB, asOf: ASOF, qqq: Q }) === null &&
   hasMarkers && JSON.stringify(mk({ symbol: "SOL-USD", provider: "SOL-USD", bars: solB, asOf: ASOF, qqq: Q })) === "[]" &&
-  M.modelFor("BTC-USD", "BTC-USD") === "7C" && M.modelFor("DDOG", "DDOG") === "8" && M.modelFor("K-USXNDQ-A(A)") === "8",
+  M.modelFor("BTC-USD", "BTC-USD") === "9" && M.modelFor("DDOG", "DDOG") === "8" && M.modelFor("K-USXNDQ-A(A)") === "8",
   [M.modelFor("SOL-USD", "SOL-USD"), M.badgeOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: solB, asOf: ASOF, qqq: Q })]);
 var D1500 = datesBack(1500, LAST, false);
 var q1500 = { bars: bars(D1500, D1500.map(function (_, i) { return Math.round((200 + i * 0.3) * 100) / 100; })), asOf: ASOF };

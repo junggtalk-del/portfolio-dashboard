@@ -771,17 +771,22 @@
     if (a.model === "8") o.model = "8";
     return o;
   }
-  // a coin's alert (2026-12-18): no grade, no weight — its calendar (cal "7d") and its name to show
+  // a coin's alert (2026-12-18): no grade, no weight — its calendar (cal "7d") and its name to show · 2027-01-01: its
+  // model "9" kept (a 10th key) — one without it is 7C's (kept from before the switch, or written by a tab opened before it)
   function isCoinAlert(a) { return isObj(a) && a.cal === "7d"; }
-  function slimCoin(a) { return { ticker: a.ticker, kind: a.kind, label: typeof a.label === "string" ? a.label : a.ticker, since: a.since, last: a.last, bars: a.bars, expiresAt: a.expiresAt, cal: "7d" }; }
+  function slimCoin(a) {
+    var o = { ticker: a.ticker, kind: a.kind, label: typeof a.label === "string" ? a.label : a.ticker, since: a.since, last: a.last, bars: a.bars, expiresAt: a.expiresAt, cal: "7d" };
+    if (a.model === "9") o.model = "9";
+    return o;
+  }
   function storedAlerts() {
     var raw = readStore(KEYS.alerts);
     return isObj(raw) && Array.isArray(raw.items) ? raw.items.filter(isAlert) : [];
   }
-  // 2026-12-29 (Model 8 · final review I1): what the readers show — a coin's alert (7C by design) or a stock's from Model 8.
-  // A stock alert without model "8" is 7C's (kept from before the switch, or written by a tab opened before it): it stays
-  // stored as found, but is never shown under a Model 8 label (the page's banner · /home · the menu: sdtAlertsAt)
-  function shownAlert(a) { return isCoinAlert(a) || a.model === "8"; }
+  // 2026-12-29 (Model 8 · final review I1): what the readers show — a stock's alert from Model 8, a coin's from Model 9
+  // (2027-01-01). One without its model is 7C's (kept from before the switch, or written by a tab opened before it): it
+  // stays stored as found, but is never shown under a Model 8 / 9 label (the page's banner · /home · the menu: sdtAlertsAt)
+  function shownAlert(a) { return isCoinAlert(a) ? a.model === "9" : a.model === "8"; }
   // the alerts still running at `now` (ms · default: this computer's clock) — but for the signals the user chose not to
   // act on (2026-12-18: kept whole, left out here, so an undo brings them back)
   function readAlerts(now) {
