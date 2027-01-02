@@ -17,11 +17,13 @@
   //   uses for it (AssetChartModel.modelFor — BTC / ETH 9 · others 8 · an other …-USD pair none → 8); the same symbol
   //   re-opened keeps the pick; a failed open changes nothing. A press → AssetChart.setModel (no new fetch). The system's
   //   own model carries a dot. No AssetChartModel / no AssetChart.setModel → no picker, the chart's automatic answer.
+  // 2027-01-02 cp-3 — QQQ's SMA 150 (spec 2027-01-02-chart-qqq-gate-design.md · the user: "ทำไมฉันไม่เห็น sma150 ใน qqq"):
+  //   an SMA150 line button, hidden until AssetChart shows it (QQQ on Model 8 only) · the QQQ pill is AssetChart's (ac-5).
   // ============================================================
-  var VERSION = "cp-2";
+  var VERSION = "cp-3";
   var IDS = { tf: "cpTf", readout: "cpReadout", lines: "cpLines", note: "cpNote", fs: "cpFs", card: "cpChartCard" };
   var TF = ["15m", "1h", "4h", "12h", "D", "W", "M"];
-  var LINES = [["ema12", "EMA12", "#f59e0b"], ["ema26", "EMA26", "#a855f7"], ["sma200", "SMA200", "#64748b"], ["sma225", "SMA225", "#0ea5e9"]];
+  var LINES = [["ema12", "EMA12", "#f59e0b"], ["ema26", "EMA26", "#a855f7"], ["sma200", "SMA200", "#64748b"], ["sma225", "SMA225", "#0ea5e9"], ["sma150", "SMA150", "#f472b6"]];
   var FS_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   var CS = window.ChartSymbols;
@@ -84,8 +86,14 @@
       h("span", { class: "a360-candle-key" }, [h("i", { style: "background:#10b981" }), h("span", {}, "ขึ้น"), h("i", { style: "background:#f43f5e" }), h("span", {}, "ลง")])
     ].concat(LINES.map(function (l) {
       var off = pref.hidden.indexOf(l[0]) >= 0;
-      return h("button", { type: "button", class: "a360-line" + (off ? " is-off" : ""), "data-line": l[0], "aria-pressed": String(!off) },
+      var b = h("button", { type: "button", class: "a360-line" + (off ? " is-off" : ""), "data-line": l[0], "aria-pressed": String(!off) },
         [h("i", { style: "background:" + l[2] }), h("span", {}, l[1]), h("span", { class: "a360-lv" })]);
+      // SMA150 = QQQ's half-lot line: hidden until AssetChart shows it (QQQ with Model 8 picked · cp-3)
+      if (l[0] === "sma150") {
+        b.hidden = true;
+        b.setAttribute("title", "SMA150 ของ QQQ — ครึ่งไม้ Model 8 นับเมื่อ EMA12 ตัดขึ้นในวันที่ QQQ ปิดไม่ต่ำกว่าเส้นนี้");
+      }
+      return b;
     })).concat([(function () {
       var off = pref.hidden.indexOf("arrows") >= 0;
       return h("button", { type: "button", class: "a360-line a360-arrow-btn" + (off ? " is-off" : ""), "data-line": "arrows", "aria-pressed": String(!off) },

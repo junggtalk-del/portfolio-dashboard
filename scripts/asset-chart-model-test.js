@@ -277,7 +277,7 @@ console.log("== zones7C = /model7c's zonesOf (lib/public-7c-signals.js) ==");
 var hasZ7 = typeof M.zones7C === "function";
 var z7Sets = [1, 2, 3, 4, 5].map(function (sd) { return path_(sd, 400); }).concat([climb.slice(-150), (function () { var c = path_(9, 300); c[240] = null; c[250] = ""; c[260] = NaN; return c; })()]);
 t("zones7C(closes) = P7.zonesOf(closes) on 5 generated paths · 150 closes · closes with null / \"\" / NaN", hasZ7 && z7Sets.every(function (c) { return JSON.stringify(M.zones7C(c)) === JSON.stringify(P7.zonesOf(c)); }));
-t("MODELS = [\"7C\", \"8\", \"9\"] · VERSION acm-4", JSON.stringify(M.MODELS) === JSON.stringify(["7C", "8", "9"]) && M.VERSION === "acm-4", [M.MODELS, M.VERSION]);
+t("MODELS = [\"7C\", \"8\", \"9\"] · VERSION acm-5", JSON.stringify(M.MODELS) === JSON.stringify(["7C", "8", "9"]) && M.VERSION === "acm-5", [M.MODELS, M.VERSION]);
 
 console.log("== explicit model on a stock (NVDA) ==");
 function lastOf(a) { for (var i = a.length - 1; i >= 0; i--) if (a[i] != null) return a[i]; return null; }
@@ -430,6 +430,72 @@ var oddX = [];
   });
 });
 t("7C / 9 with odd input → null / [] — never a throw", oddX.every(function (x) { return x === "null/[]"; }), oddX);
+
+// 2027-01-02 acm-5 — the /chart QQQ pill (spec 2027-01-02-chart-qqq-gate-design.md): where QQQ stands against its SMA 150
+// on its latest final close, the verdict from Model8Rules.qqqOkOn on the chip's own QQQ closes (cleanSeries at fetchedAt)
+console.log("== qqqGate — the /chart QQQ pill (acm-5) ==");
+var hasGate = typeof M.qqqGate === "function";
+function gate(q) { try { return hasGate ? M.qqqGate(q) : null; } catch (e) { return { threw: e.message }; } }
+function mean(a) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s / a.length; }
+var RULE_LINE = "ครึ่งไม้ Model 8: หุ้นที่ยังไม่ครบ 3 ข้อ และ EMA12 ตัดขึ้น EMA26 ในวันที่ QQQ ปิดไม่ต่ำกว่า SMA150 ของ QQQ";
+var gDn = gate(qqqOf("down")), gUp = gate(qqqOf("up"));
+t("QQQ falling → below · 30 ธ.ค. close 360.60 vs SMA150 405.30 (mean of the last 150) · pct −11.03",
+  hasGate && gDn && gDn.state === "below" && gDn.date === LAST && gDn.close === 360.6 && Math.abs(gDn.sma - 405.3) < 1e-9 && Math.abs(gDn.pct - (360.6 / 405.3 - 1) * 100) < 1e-9, gDn);
+t("…text: QQQ ใต้ SMA150 11.0% · EMA ตัดขึ้นใหม่ไม่นับครึ่งไม้ · hover: the rule + QQQ ปิด 30 ธ.ค. 2026: 360.60 · SMA150 405.30",
+  gDn && gDn.text === "QQQ ใต้ SMA150 11.0% · EMA ตัดขึ้นใหม่ไม่นับครึ่งไม้" && gDn.title === RULE_LINE + "\nQQQ ปิด 30 ธ.ค. 2026: 360.60 · SMA150 405.30", gDn && [gDn.text, gDn.title]);
+t("QQQ rising → above · text: QQQ เหนือ SMA150 8.1% · EMA ตัดขึ้นใหม่นับครึ่งไม้ได้",
+  gUp && gUp.state === "above" && gUp.pct > 0 && gUp.text === "QQQ เหนือ SMA150 8.1% · EMA ตัดขึ้นใหม่นับครึ่งไม้ได้", gUp && [gUp.state, gUp.text]);
+var flat = bars(D400, D400.map(function () { return 100; })), gEq = gate({ bars: flat, asOf: ASOF });
+t("close exactly on SMA150 → above (the rule is \"not below\") · text says เท่ากับ SMA150 · นับครึ่งไม้ได้",
+  gEq && gEq.state === "above" && gEq.text === "QQQ เท่ากับ SMA150 · EMA ตัดขึ้นใหม่นับครึ่งไม้ได้", gEq && [gEq.state, gEq.text]);
+var near = D400.map(function (_, i) { return i === 399 ? 99.6 : 100; }), gNear = gate({ bars: bars(D400, near), asOf: ASOF });
+t("under 1% away → 2 decimals (ใต้ SMA150 0.40%) — never a lying 0.0%", gNear && gNear.state === "below" && /^QQQ ใต้ SMA150 0\.40% · /.test(gNear.text), gNear && gNear.text);
+var oddG = [null, undefined, {}, { bars: [] }, { bars: "x" }, { bars: [null, 5, { date: "x", close: "y" }] }, 7].map(function (q) { var g = gate(q); return g && g.state + "|" + g.text; });
+t("no QQQ / odd input → unknown · QQQ: ยังไม่รู้ราคา · ยังบอกครึ่งไม้ไม่ได้ · never a throw",
+  hasGate && oddG.every(function (x) { return x === "unknown|QQQ: ยังไม่รู้ราคา · ยังบอกครึ่งไม้ไม่ได้"; }), oddG);
+var gShort = gate({ bars: qqqOf("down").bars.slice(-120), asOf: ASOF });
+t("120 closes → short · QQQ: แท่งไม่พอคิด SMA150 · hover names 120 of the 150 days needed",
+  gShort && gShort.state === "short" && gShort.text === "QQQ: แท่งไม่พอคิด SMA150" && gShort.title.indexOf("120") > 0 && gShort.title.indexOf("150") > 0, gShort);
+var gOpen = gate({ bars: qqqOf("down").bars, asOf: Date.parse("2026-12-30T20:00:00Z") });
+t("before 22:00 UTC the 30 Dec bar is not final → the pill reads 29 Dec (the chip's cleanSeries)", gOpen && gOpen.date === "2026-12-29" && gOpen.close === Math.round((600 - 398 * 0.6) * 100) / 100, gOpen && [gOpen.date, gOpen.close]);
+var junkB = qqqOf("down").bars.slice(), cleanB = junkB.slice();
+junkB.splice(300, 0, { date: "2026-08-15", close: null }, { date: "2026-08-16", close: "" }, { date: "2026-08-17", close: NaN });
+var gJ = gate({ bars: junkB, asOf: ASOF }), gC = gate({ bars: cleanB, asOf: ASOF });
+t("null / \"\" / NaN closes are skipped — never a 0 in the SMA", gJ && gC && gJ.state === gC.state && gJ.sma === gC.sma && gJ.close === gC.close, gJ && gC && [gJ.sma, gC.sma]);
+var agree = 0, disagree = [];
+for (var gs = 1; gs <= 40; gs++) {
+  var gn = 150 + gs * 6, gcl = path_(900 + gs, 400).slice(-gn), gd = D400.slice(-gn), gg = gate({ bars: bars(gd, gcl), asOf: ASOF });
+  var want = R8.qqqOkOn(gd.map(function (d, i) { return [d, gcl[i]]; }), gd[gd.length - 1]);
+  var smaOk = gg && Math.abs(gg.sma - mean(gcl.slice(-150))) < 1e-9, signOk = gg && (gg.state === "above" ? gg.pct >= 0 : gg.pct < 0);
+  if (gg && gg.state === (want ? "above" : "below") && smaOk && signOk) agree++; else disagree.push([gs, gg && gg.state, want]);
+}
+t("40 generated QQQ paths → state = Model8Rules.qqqOkOn (the half-lot rule's own test) · sma = mean of the last 150 · pct sign agrees", hasGate && agree === 40, disagree.slice(0, 3));
+// final review (2027-01-02): the pill takes the asset's latest closed day — QQQ without a close on that day must never give
+// a verdict from an older day (the chip says QQQ unknown / a weekend cross does not count at that moment)
+function gateOn(q, d) { try { return hasGate ? M.qqqGate(q, d) : null; } catch (e) { return { threw: e.message }; } }
+var gStale = gateOn(qqqOf("up"), "2026-12-31");
+t("QQQ's copy ends 30 Dec, the asset's latest day is Thu 31 Dec → stale · QQQ: ยังไม่มีราคาปิด 31 ธ.ค. 2026 · ยังบอกครึ่งไม้ไม่ได้ (no verdict)",
+  gStale && gStale.state === "stale" && gStale.text === "QQQ: ยังไม่มีราคาปิด 31 ธ.ค. 2026 · ยังบอกครึ่งไม้ไม่ได้" && gStale.title.indexOf("QQQ ปิดล่าสุด 30 ธ.ค. 2026") > 0, gStale);
+var gSat = gateOn(qqqOf("up"), "2027-01-02");
+t("a 24-hour asset's latest day is Sat 2 Jan (QQQ ends 30 Dec) → closed · QQQ ไม่มีราคาปิดวันเสาร์-อาทิตย์ · EMA ตัดขึ้นวันนี้ไม่นับครึ่งไม้",
+  gSat && gSat.state === "closed" && gSat.text === "QQQ ไม่มีราคาปิดวันเสาร์-อาทิตย์ · EMA ตัดขึ้นวันนี้ไม่นับครึ่งไม้" && gSat.title.indexOf("2 ม.ค. 2027") > 0, gSat);
+var gSame = gateOn(qqqOf("up"), LAST), gOlder = gateOn(qqqOf("up"), "2026-12-01");
+t("the asset's day = QQQ's last day, or older → the verdict on QQQ's latest close as before", gSame && gOlder && gSame.state === "above" && gSame.text === gUp.text && gOlder.text === gUp.text, [gSame && gSame.text, gOlder && gOlder.text]);
+var gOddD = [null, "", "x", 5, "2026-13-99x"].map(function (d) { var g = gateOn(qqqOf("up"), d); return g && g.text; });
+t("an odd asset day is ignored (QQQ's own latest)", gOddD.every(function (x) { return x === gUp.text; }), gOddD);
+// the invariant: "นับครึ่งไม้ได้" only when the rule itself can say yes for a cross on the asset's latest day or later
+var invBad = [], qUp = qqqOf("up"), qDn = qqqOf("down");
+for (var iv = 0; iv < 120; iv++) {
+  var ivQ = iv % 2 ? qUp : qDn, ivCut = 150 + (iv * 7) % 250, ivBars = ivQ.bars.slice(0, ivCut), ivQd = D400[ivCut - 1];
+  var ivDay = new Date(Date.parse(ivQd + "T00:00:00Z") + ((iv % 5) - 2) * DAY).toISOString().slice(0, 10);
+  var ivG = gateOn({ bars: ivBars, asOf: ASOF }, ivDay), ivClean = ivBars.map(function (b) { return [b.date, b.close]; });
+  var ivRule = R8.qqqOkOn(ivClean, ivDay > ivQd ? ivDay : ivQd);
+  var says = ivG && /นับครึ่งไม้ได้$/.test(ivG.text), saysNot = ivG && /ไม่นับครึ่งไม้$/.test(ivG.text);
+  if (ivDay > ivQd ? (says || (saysNot && ivG.state !== "closed")) : (says !== (ivRule === true) || saysNot !== (ivRule === false))) invBad.push([ivQd, ivDay, ivG && ivG.state, ivRule]);
+}
+t("120 asset days around QQQ's last close → a verdict only when QQQ has that day or later, and then the rule's (qqqOkOn)", hasGate && invBad.length === 0, invBad.slice(0, 3));
+t("no ฿ in the pill's text or hover", [gDn, gUp, gEq, gShort, gate(null), gStale, gSat].every(function (g) { return g && (g.text + g.title).indexOf("฿") < 0; }));
+t("VERSION acm-5", M.VERSION === "acm-5", M.VERSION);
 
 console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);

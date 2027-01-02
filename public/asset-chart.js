@@ -15,6 +15,10 @@
   // AssetChart.setModel(m) — only that model's lines are drawn (MODEL_LINES · the user's hidden lines still apply), the
   // chip / arrows / notes are that model's, "ลองดู" when it is not the asset's own model · no request · no opts.model =
   // the /asset chart, unchanged (all four lines, the asset's own model).
+  // 2027-01-02 ac-5 (spec 2027-01-02-chart-qqq-gate-design.md · the user: "ทำไมฉันไม่เห็น sma150 ใน qqq"): on /chart under
+  // Model 8 — QQQ's SMA 150 (the half lot counts an EMA 12 cross-up only on a day QQQ closed not below it) drawn on the QQQ
+  // chart (line "sma150", made only when opts.model is given) · a pill next to the chip on every asset says where QQQ stands
+  // (AssetChartModel.qqqGate on the chip's own QQQ copy · none while QQQ is being asked) · /asset: neither.
   // ============================================================
   var root = typeof window !== "undefined" ? window : null;
 
@@ -30,7 +34,7 @@
   var TIMEFRAMES = ["15m", "1h", "4h", "12h", "D", "W", "M"];
   var API_INTERVAL = { "15m": "15m", "1h": "1h", "4h": "4h", "12h": "12h", W: "1wk", M: "1mo" };
   var INTRADAY = { "15m": true, "1h": true, "4h": true, "12h": true };
-  var LINE_KEYS = ["ema12", "ema26", "sma200", "sma225"];
+  var LINE_KEYS = ["ema12", "ema26", "sma200", "sma225", "sma150"];   // sma150: QQQ on Model 8, /chart only (ac-5)
   var PREF_KEYS = LINE_KEYS.concat(["arrows"]);   // what the prefs' hidden list may hold
   var MODELS = ["7C", "8", "9"];
   var MODEL_LINES = { "7C": ["ema12", "ema26", "sma200"], "8": ["ema12", "ema26", "sma225"], "9": ["ema12", "ema26", "sma200"] };
@@ -164,7 +168,8 @@
       ema12: TI.calculateEMA(closes, 12),
       ema26: TI.calculateEMA(closes, 26),
       sma200: TI.calculateSMA(closes, 200),
-      sma225: TI.calculateSMA(closes, 225)
+      sma225: TI.calculateSMA(closes, 225),
+      sma150: TI.calculateSMA(closes, 150)
     };
   }
 
@@ -187,7 +192,7 @@
       o: b.open, h: b.high, l: b.low, c: b.close,
       chgPct: prev && price(prev.close) ? (b.close / prev.close - 1) * 100 : null,
       vol: b.volume,
-      ema12: at("ema12"), ema26: at("ema26"), sma200: at("sma200"), sma225: at("sma225"),
+      ema12: at("ema12"), ema26: at("ema26"), sma200: at("sma200"), sma225: at("sma225"), sma150: at("sma150"),
       partial: b.partial === true
     };
   }
@@ -248,9 +253,9 @@
   // The page re-renders often (snapshot · watchlist · privacy lock): the same symbol re-attaches the same chart node
   // (same timeframe, same zoom, no request); another symbol, or daily OHLC arriving after a closes-only mount, rebuilds.
   // ============================================================
-  var COLORS = { up: "#10b981", down: "#f43f5e", ema12: "#f59e0b", ema26: "#a855f7", sma200: "#64748b", sma225: "#0ea5e9" };
+  var COLORS = { up: "#10b981", down: "#f43f5e", ema12: "#f59e0b", ema26: "#a855f7", sma200: "#64748b", sma225: "#0ea5e9", sma150: "#f472b6" };
   var VOL_UP = "rgba(16, 185, 129, 0.45)", VOL_DOWN = "rgba(244, 63, 94, 0.45)", GRID = "rgba(148, 163, 184, 0.10)";
-  var LINE_NAMES = { ema12: "EMA12", ema26: "EMA26", sma200: "SMA200", sma225: "SMA225" };
+  var LINE_NAMES = { ema12: "EMA12", ema26: "EMA26", sma200: "SMA200", sma225: "SMA225", sma150: "SMA150" };
   var TF_LABEL = { "15m": "15 นาที", "1h": "1 ชม.", "4h": "4 ชม.", "12h": "12 ชม.", D: "วัน", W: "สัปดาห์", M: "เดือน" };
   var TH_MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
   var MEM_MS = 60000;
@@ -262,11 +267,16 @@
   function fresh() {
     return { symbol: null, opts: null, dataKey: null, node: null, msg: null, chart: null, series: {}, tf: "D", hidden: [],
       hasOhlc: false, closesMode: false, allDay: false, daily: null, dailyAsked: null, dayFinal: [], forming: [], bars: [], L: null, cursor: null, fsFallback: false,
-      badge: null, marks: [], marksKey: null, markerApi: null, shown: [], marksPending: false, model: null };
+      badge: null, marks: [], marksKey: null, markerApi: null, shown: [], marksPending: false, model: null, gate: null, gateKey: null };
   }
   function modelOf(v) { return MODELS.indexOf(v) >= 0 ? v : null; }
   // a line is part of the model on screen (no model picked = all four, the /asset chart) · drawn = that and not hidden
-  function inModel(k) { return !S.model || MODEL_LINES[S.model].indexOf(k) >= 0; }
+  // SMA150 (ac-5): QQQ's own half-lot line — only when Model 8 is picked and the asset on screen is QQQ (never on /asset)
+  function inModel(k) {
+    if (k === "sma150") return S.model === "8" && qqqAsset();
+    return !S.model || MODEL_LINES[S.model].indexOf(k) >= 0;
+  }
+  function qqqAsset() { return !!S.opts && String(S.opts.providerSymbol || S.opts.symbol || "").replace(/^\s+|\s+$/g, "").toUpperCase() === "QQQ"; }
   function lineOn(k) { return inModel(k) && S.hidden.indexOf(k) < 0; }
   function doc() { return root && root.document; }
   function el(id) { return id && doc() ? doc().getElementById(id) : null; }
@@ -482,6 +492,23 @@
     return '<span class="a360-mz is-' + esc(b.tone) + '" title="' + esc(b.title).replace(/\n/g, "&#10;") + '"><b>' + tag + "</b> " + esc(b.icon + " " + b.label) +
       (b.trial ? '<i class="a360-mz-try">ลองดู</i>' : "") + "</span>";
   }
+  // the QQQ pill (ac-5 · /chart, Model 8 picked): AssetChartModel.qqqGate on the chip's QQQ copy and the chip's latest day
+  // (QQQ without a close on that day → no verdict · final review), worked out once per copy + day ·
+  // nothing while QQQ is being asked · a failed ask → its "ยังไม่รู้ราคา" answer · 7C / 9 / the /asset chart: none
+  function gateHtml() {
+    var M = model();
+    if (S.model !== "8" || !M || typeof M.qqqGate !== "function") return "";
+    if (!QQQ.data && QQQ.promise) return "";
+    var day = S.badge && typeof S.badge.date === "string" ? S.badge.date : null;
+    var k = (QQQ.data ? QQQ.data.asOf + ":" + QQQ.data.bars.length : "none") + "|" + day;
+    if (k !== S.gateKey) {
+      S.gateKey = k;
+      try { S.gate = M.qqqGate(QQQ.data, day); } catch (e) { S.gate = null; }
+    }
+    var g = S.gate;
+    if (!g || typeof g.text !== "string") return "";
+    return '<span class="a360-qqq is-' + esc(g.state) + '" title="' + esc(g.title).replace(/\n/g, "&#10;") + '">' + esc(g.text) + "</span>";
+  }
 
   // ---------- message box over the chart (loading · no bars · no data)
   function showMessage(text, withBack) {
@@ -538,6 +565,7 @@
     }
     LINE_KEYS.forEach(function (k) {
       var arr = S.L[k];
+      if (!S.series[k]) return;   // sma150 has no series on /asset (ac-5)
       S.series[k].setData(bars.map(function (b, i) { return finite(arr[i]) ? { time: b.time, value: arr[i] } : { time: b.time }; }));
       S.series[k].applyOptions({ visible: lineOn(k) });
     });
@@ -606,7 +634,7 @@
   function renderReadout() {
     var box = el(ids().readout);
     var r = S.bars.length ? readout(S.bars, S.L, S.cursor == null ? S.bars.length - 1 : S.cursor) : null;
-    var head = '<b class="a360-rd-sym">' + esc(S.opts ? S.opts.symbol : "") + " · " + esc(S.tf) + "</b>" + chipHtml();
+    var head = '<b class="a360-rd-sym">' + esc(S.opts ? S.opts.symbol : "") + " · " + esc(S.tf) + "</b>" + chipHtml() + gateHtml();
     if (box) {
       if (!r) box.innerHTML = head;
       else {
@@ -858,10 +886,11 @@
     try {
       S.markerApi = typeof lw.createSeriesMarkers === "function" ? lw.createSeriesMarkers(S.closesMode ? S.series.price : S.series.candle, []) : null;
     } catch (e) { S.markerApi = null; }
-    var dashed = lw.LineStyle ? lw.LineStyle.Dashed : 2, solid = lw.LineStyle ? lw.LineStyle.Solid : 0;
+    var dashed = lw.LineStyle ? lw.LineStyle.Dashed : 2, solid = lw.LineStyle ? lw.LineStyle.Solid : 0, longDash = lw.LineStyle ? lw.LineStyle.LargeDashed : 3;
     LINE_KEYS.forEach(function (k) {
+      if (k === "sma150" && !S.model) return;   // the /asset chart: no SMA150 series at all (ac-5)
       S.series[k] = S.chart.addSeries(lw.LineSeries, {
-        color: COLORS[k], lineWidth: k.indexOf("ema") === 0 ? 2 : 1, lineStyle: k === "sma200" ? dashed : solid,
+        color: COLORS[k], lineWidth: k.indexOf("ema") === 0 ? 2 : 1, lineStyle: k === "sma200" ? dashed : k === "sma150" ? longDash : solid,
         priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, title: "",
         visible: lineOn(k)
       }, 0);

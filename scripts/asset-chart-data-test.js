@@ -99,7 +99,8 @@ t("EMA12 / EMA26 / SMA200 / SMA225 equal technical-indicators.js on the same clo
 t("aligned to the bars (same length)", L.ema12.length === 260 && L.sma225.length === 260);
 var few = D.lines(many.slice(0, 210));
 t("fewer than 225 bars → sma225 all null · sma200 starts at bar 200", few.sma225.every(function (v) { return v === null; }) && few.sma200[198] === null && typeof few.sma200[199] === "number");
-t("no bars → four empty arrays", JSON.stringify(D.lines([])) === JSON.stringify({ ema12: [], ema26: [], sma200: [], sma225: [] }));
+t("SMA150 (QQQ's half-lot line on /chart · ac-5) equals technical-indicators.js SMA 150 on the same closes", JSON.stringify(L.sma150) === JSON.stringify(TI.calculateSMA(closes, 150)) && L.sma150.length === 260);
+t("no bars → five empty arrays (EMA12 · EMA26 · SMA200 · SMA225 · SMA150)", JSON.stringify(D.lines([])) === JSON.stringify({ ema12: [], ema26: [], sma200: [], sma225: [], sma150: [] }));
 
 console.log("== availability ==");
 var a0 = D.availability(false), a1 = D.availability(true);
@@ -108,10 +109,11 @@ t("availability(true) → all seven", D.TIMEFRAMES.every(function (k) { return a
 
 console.log("== readout ==");
 var RB = [{ time: "a", open: 10, high: 12, low: 9, close: 10, volume: 5 }, { time: "b", open: 10, high: 13, low: 10, close: 11, volume: 6, partial: true }];
-var RL = { ema12: [null, 10.5], ema26: [null, null], sma200: [null, null], sma225: [null, null] };
+var RL = { ema12: [null, 10.5], ema26: [null, null], sma200: [null, null], sma225: [null, null], sma150: [null, 10.8] };
 var r1 = D.readout(RB, RL, 1), r0 = D.readout(RB, RL, 0);
 t("chgPct = c / prevC − 1 (in %) · lines at that bar · partial passed through", Math.abs(r1.chgPct - 10) < 1e-9 && r1.o === 10 && r1.h === 13 && r1.l === 10 && r1.c === 11 && r1.vol === 6 && r1.ema12 === 10.5 && r1.ema26 === null && r1.partial === true, r1);
 t("i = 0 → chgPct null · partial false", r0.chgPct === null && r0.partial === false, r0);
+t("the readout carries SMA150 at that bar (null before it has one)", r1.sma150 === 10.8 && r0.sma150 === null, [r1.sma150, r0.sma150]);
 t("i out of range / no bars → null", D.readout(RB, RL, 5) === null && D.readout([], RL, 0) === null && D.readout(RB, RL, -1) === null);
 
 console.log("== prefs ==");
@@ -119,7 +121,7 @@ function store(init) { var m = {}; if (init != null) m.assetChart_v1 = init; ret
 t("garbage / unknown tf / no storage → { tf: \"D\", hidden: [] }", JSON.stringify(D.loadPrefs(store("{not json"))) === JSON.stringify({ tf: "D", hidden: [] }) && D.loadPrefs(store(JSON.stringify({ tf: "2h" }))).tf === "D" && JSON.stringify(D.loadPrefs(null)) === JSON.stringify({ tf: "D", hidden: [] }));
 var st = store(); D.savePrefs(st, { tf: "4h", hidden: ["sma200"] });
 t("round trip keeps tf \"4h\" and hidden [\"sma200\"] under assetChart_v1", JSON.stringify(D.loadPrefs(st)) === JSON.stringify({ tf: "4h", hidden: ["sma200"] }) && "assetChart_v1" in st._m, st._m);
-t("hidden keeps only the four line keys", JSON.stringify(D.loadPrefs(store(JSON.stringify({ tf: "W", hidden: ["sma225", "rsi", 3, null] }))).hidden) === JSON.stringify(["sma225"]));
+t("hidden keeps only known line keys (junk and unknown names dropped)", JSON.stringify(D.loadPrefs(store(JSON.stringify({ tf: "W", hidden: ["sma225", "rsi", 3, null] }))).hidden) === JSON.stringify(["sma225"]));
 var thrower = { getItem: function () { throw new Error("blocked"); }, setItem: function () { throw new Error("blocked"); } };
 var ok = true; try { D.savePrefs(thrower, { tf: "1h", hidden: [] }); } catch (e) { ok = false; }
 t("storage that throws (private mode) → defaults, save does not throw", ok && D.loadPrefs(thrower).tf === "D");
@@ -152,7 +154,8 @@ var junk = [];
   try { var r = mf("D", a[0], a[1], ARW); junk.push(Array.isArray(r) && r.length === 0 ? "[]" : JSON.stringify(r)); } catch (e) { junk.push("threw " + e.message); }
 });
 t("junk bars / marks / unknown kind → skipped, never a throw", hasMF && junk.every(function (x) { return x === "[]"; }), junk);
-t("PREF_KEYS = the four lines + arrows", JSON.stringify(D.PREF_KEYS) === JSON.stringify(["ema12", "ema26", "sma200", "sma225", "arrows"]));
+t("PREF_KEYS = the five lines (SMA150 since ac-5) + arrows", JSON.stringify(D.PREF_KEYS) === JSON.stringify(["ema12", "ema26", "sma200", "sma225", "sma150", "arrows"]));
+t("a hidden SMA150 is remembered like the other lines", JSON.stringify(D.loadPrefs(store(JSON.stringify({ tf: "D", hidden: ["sma150", "sma151"] }))).hidden) === JSON.stringify(["sma150"]));
 t("prefs keep arrows next to the lines, drop unknown / junk / repeats", JSON.stringify(D.loadPrefs(store(JSON.stringify({ tf: "W", hidden: ["arrows", "ema12", "bogus", "arrows", 7] })))) === JSON.stringify({ tf: "W", hidden: ["arrows", "ema12"] }));
 
 console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");

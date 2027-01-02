@@ -158,7 +158,7 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
 (async function () {
   console.log("== start symbol + mount ==");
   var P = boot({ path: "/chart/DDOG" });
-  t("the page scripts run (ChartPage VERSION cp-2)", P.ok && P.win.ChartPage && P.win.ChartPage.VERSION === "cp-2", P.ok);
+  t("the page scripts run (ChartPage VERSION cp-3)", P.ok && P.win.ChartPage && P.win.ChartPage.VERSION === "cp-3", P.ok);
   if (!P.ok || !P.win.ChartPage) { console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed"); process.exit(1); }
   var askD = P.ohlc("DDOG");
   t("/chart/DDOG asks the daily OHLC of DDOG once, not cached (cache: no-store)", askD.length === 1 && P.log.fetches.filter(function (f) { return /\/api\/ohlc/.test(f.url); }).length === 1 &&
@@ -173,9 +173,12 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
   t("…the symbol box shows DDOG · the tab title says DDOG · Price Chart · DDOG heads \"เปิดล่าสุด\"",
     P.$("cpSym").value === "DDOG" && P.doc.title === "DDOG · Price Chart" && JSON.parse(P.store.chartRecent_v1)[0] === "DDOG", [P.$("cpSym").value, P.doc.title, P.store.chartRecent_v1]);
   t("every chart id exists in the card (tf · readout · lines · note · full screen · host)", ["cpTf", "cpReadout", "cpLines", "cpNote", "cpFs", "cpChart"].every(function (id) { return P.$(id) && P.$("cpChartCard").contains(P.$(id)); }));
-  t("the lines bar has the four lines + the arrows toggle (data-line) · seven timeframe buttons (data-tf)",
-    JSON.stringify(P.$("cpLines").querySelectorAll("[data-line]").map(function (b) { return b.getAttribute("data-line"); })) === JSON.stringify(["ema12", "ema26", "sma200", "sma225", "arrows"]) &&
+  t("the lines bar has the five lines (SMA150 since cp-3) + the arrows toggle (data-line) · seven timeframe buttons (data-tf)",
+    JSON.stringify(P.$("cpLines").querySelectorAll("[data-line]").map(function (b) { return b.getAttribute("data-line"); })) === JSON.stringify(["ema12", "ema26", "sma200", "sma225", "sma150", "arrows"]) &&
     P.$("cpTf").querySelectorAll("[data-tf]").length === 7);
+  var q150 = P.$("cpLines").querySelector('[data-line="sma150"]'), q150t = q150 ? q150.getAttribute("title") || "" : "";
+  t("the SMA150 button (cp-3 · QQQ on Model 8 only) starts hidden · its hover names QQQ and ครึ่งไม้ · no ฿",
+    !!q150 && q150.hidden === true && /QQQ/.test(q150t) && /ครึ่งไม้/.test(q150t) && q150t.indexOf("฿") < 0, q150 && [q150.hidden, q150t]);
 
   var PR = boot({ path: "/chart", recent: ["TSLA"] });
   t("/chart with recent [TSLA] opens TSLA", PR.ohlc("TSLA").length === 1 && PR.log.fetches.length === 1, PR.log.fetches.map(function (f) { return f.url; }));
@@ -251,7 +254,7 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
   t("…the message + ลองใหม่ sit over the chart (cp-fail is-over, role alert)",
     over && over.classList.contains("is-over") && over.getAttribute("role") === "alert" && over.textContent.indexOf(FAILTXT) >= 0 && PK.$("cpRetry") && over.contains(PK.$("cpRetry")), over && over.className);
   var lvKept = PK.$("cpLines").querySelectorAll(".a360-lv").map(function (s) { return s.textContent; });
-  t("…the legend keeps DDOG's numbers (DDOG is what the chart still shows)", lvKept.length === 4 && lvKept.every(function (v) { return v === "48,690"; }), lvKept);
+  t("…the legend keeps DDOG's numbers (DDOG is what the chart still shows · five line buttons incl. the hidden SMA150)", lvKept.length === 5 && lvKept.every(function (v) { return v === "48,690"; }), lvKept);
   PK.blurBox();
   t("…leaving the box shows DDOG again · the path, the title and \"เปิดล่าสุด\" stay DDOG",
     PK.$("cpSym").value === "DDOG" && PK.location.pathname === "/chart/DDOG" && PK.doc.title === "DDOG · Price Chart" && JSON.parse(PK.store.chartRecent_v1).join(",") === "DDOG",
@@ -501,20 +504,20 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
   function at(s) { return H.indexOf(s); }
   t("chart.html exists · lang th · UTF-8 · title Price Chart", /<html lang="th">/.test(H) && /<meta charset="UTF-8" \/>/.test(H) && /<title>Price Chart · AI Investment Mission Control<\/title>/.test(H));
   t("the root: <main id=\"chartPage\" class=\"asset-360 chart-page\"> (the chart card's .asset-360 rules apply)", H.indexOf('<main id="chartPage" class="asset-360 chart-page">') > 0);
-  t("api-auth.js (the app password) in head, before the page script", at('src="/api-auth.js?v=20260620-auth-1"') > 0 && at('src="/api-auth.js?v=20260620-auth-1"') < at("</head>") && at('src="/api-auth.js?v=20260620-auth-1"') < at('src="/chart-page.js?v=20270102-cp-2"'));
-  t("head: mission-control.css → glass-cards.css → asset.css (asset-6) → chart.css (cp-2) · big-cache + data-snapshot + foreign-sleeve",
+  t("api-auth.js (the app password) in head, before the page script", at('src="/api-auth.js?v=20260620-auth-1"') > 0 && at('src="/api-auth.js?v=20260620-auth-1"') < at("</head>") && at('src="/api-auth.js?v=20260620-auth-1"') < at('src="/chart-page.js?v=20270102-cp-3"'));
+  t("head: mission-control.css → glass-cards.css → asset.css (asset-6) → chart.css (cp-3) · big-cache + data-snapshot + foreign-sleeve",
     at("/mission-control.css?v=") > 0 && at("/mission-control.css?v=") < at("/glass-cards.css?v=") && at("/glass-cards.css?v=") < at("/asset.css?v=20270101-asset-6") &&
-    at("/asset.css?v=20270101-asset-6") < at("/chart.css?v=20270102-cp-2") && at('src="/big-cache.js?v=') > 0 && at('src="/data-snapshot.js?v=') > 0 && at('src="/foreign-sleeve.js?v=') > 0);
+    at("/asset.css?v=20270101-asset-6") < at("/chart.css?v=20270102-cp-3") && at('src="/big-cache.js?v=') > 0 && at('src="/data-snapshot.js?v=') > 0 && at('src="/foreign-sleeve.js?v=') > 0);
   var order = ['src="/technical-indicators.js?v=20260617-action-priority"', 'src="/model8-rules.js?v=20270102-r19-sdt-8"', 'src="/system-trading-engine.js?v=20270102-r19-sdt-8"',
-    'src="/system-trading-crypto.js?v=20270102-r19-sdt-8"', 'src="/asset-chart-model.js?v=20270102-acm-4"', 'src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"',
-    'src="/asset-chart.js?v=20270102-ac-4"', 'src="/asset-chart-picker.js?v=20270101-acp-1"', 'src="/chart-symbols.js?v=20270101-cs-1"', 'src="/chart-page.js?v=20270102-cp-2"', 'src="/app-navigation.js?v=20270102-nav-59"'];
-  t("body scripts in order: indicators → model8-rules → engine → crypto (r19-sdt-8) → acm-4 → LW 5.4.0 (vendored) → ac-4 → picker → cs-1 → cp-2 → nav-59",
+    'src="/system-trading-crypto.js?v=20270102-r19-sdt-8"', 'src="/asset-chart-model.js?v=20270102-acm-5"', 'src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"',
+    'src="/asset-chart.js?v=20270102-ac-5"', 'src="/asset-chart-picker.js?v=20270101-acp-1"', 'src="/chart-symbols.js?v=20270101-cs-1"', 'src="/chart-page.js?v=20270102-cp-3"', 'src="/app-navigation.js?v=20270102-nav-59"'];
+  t("body scripts in order: indicators → model8-rules → engine → crypto (r19-sdt-8) → acm-5 → LW 5.4.0 (vendored) → ac-5 → picker → cs-1 → cp-3 → nav-59",
     order.every(function (s, i) { return at(s) > at("<body") && (i === 0 || at(s) > at(order[i - 1])); }) && !/<script[^>]+src="https?:/i.test(H), order.filter(function (s) { return at(s) < 0; }));
   // 2027-01-02: the model picker moved acm / ac / cp on together — no page may keep an older copy (a cached old file
   // would not know opts.model / setModel)
-  var OLD_TAGS = ["20270101-acm-3", "20270101-acm-2", "20270101-ac-3", "20270101-ac-2", "20270101-cp-1"];
+  var OLD_TAGS = ["20270101-acm-3", "20270101-acm-2", "20270101-ac-3", "20270101-ac-2", "20270101-cp-1", "20270102-acm-4", "20270102-ac-4", "20270102-cp-2"];
   var oldHits = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); }).filter(function (f) { var s = read(f); return OLD_TAGS.some(function (o) { return s.indexOf("?v=" + o + "\"") >= 0; }); });
-  t("no html still loads acm-3 / acm-2 / ac-3 / ac-2 / cp-1 (asset.html and chart.html moved on together)", oldHits.length === 0, oldHits);
+  t("no html still loads acm-4 / acm-3 / acm-2 / ac-4 / ac-3 / ac-2 / cp-2 / cp-1 (asset.html and chart.html moved on together)", oldHits.length === 0, oldHits);
   var vj = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8")), rw = (vj.rewrites || []), src = rw.map(function (r) { return r.source; });
   t("vercel.json: /chart and /chart/(.*) → /chart.html, before the catch-all (which stays last)",
     rw.some(function (r) { return r.source === "/chart" && r.destination === "/chart.html"; }) && rw.some(function (r) { return r.source === "/chart/(.*)" && r.destination === "/chart.html"; }) &&
@@ -544,6 +547,9 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
   // attribute — the other model's line button stayed on screen (SMA200 under Model 8) though its line was gone
   t("chart.css: a line button of another model is really gone (.a360-line[hidden] → display: none beats asset.css inline-flex)",
     /\.a360-line\[hidden\] \{[^}]*display: none/.test(CSS));
+  t("chart.css (cp-3): the QQQ pill next to the chip (.a360-qqq) · above green · below / closed amber (wait) · unknown / stale / short muted and dashed",
+    /\.a360-qqq \{/.test(CSS) && /\.a360-qqq\.is-above \{[^}]*var\(--mc-emerald\)/.test(CSS) && /\.a360-qqq\.is-below, \.a360-qqq\.is-closed \{[^}]*var\(--mc-amber\)/.test(CSS) &&
+    /\.a360-qqq\.is-unknown, \.a360-qqq\.is-stale, \.a360-qqq\.is-short \{[^}]*border-style: dashed/.test(CSS));
   t("chart.css: an open list stays above the chart (z-index) · the full-screen card keeps its own height (no calc override)",
     /\.cp-suggest \{[^}]*z-index:/.test(CSS) && /\.chart-page \.a360-chart-card:fullscreen \.a360-chart-wrap,\s*\.chart-page \.a360-chart-card\.a360-fs-on \.a360-chart-wrap \{[^}]*height: auto/.test(CSS));
 

@@ -39,6 +39,14 @@
 .a360-line[hidden] { display: none; }
 .a360-mz-try { margin-left: 2px; padding: 0 6px; border-radius: 999px; background: rgba(255, 217, 138, 0.16); color: #ffd98a; font-size: 10.5px; font-style: normal; font-weight: 700; }
 
+/* the QQQ pill (cp-3 · 2027-01-02): next to the chip when Model 8 is picked — where QQQ stands against its SMA 150, the
+   half lot's test · above in the buy ink · below / a US-closed day in amber (the site's "wait" colour: a new EMA cross-up
+   does not count) · unknown / QQQ without the chart's latest day / too few closes muted and dashed · the text may wrap on a phone rather than push the row sideways */
+.a360-qqq { display: inline-flex; align-items: baseline; padding: 0 8px; border: 1px solid color-mix(in srgb, currentColor 45%, transparent); border-radius: 999px; font-size: 11.5px; font-weight: 600; line-height: 1.5; cursor: help; }
+.a360-qqq.is-above { color: var(--mc-emerald); }
+.a360-qqq.is-below, .a360-qqq.is-closed { color: var(--mc-amber); }
+.a360-qqq.is-unknown, .a360-qqq.is-stale, .a360-qqq.is-short { color: var(--mc-muted); border-style: dashed; }
+
 /* no price for the symbol: the message in the chart box + "ลองใหม่" */
 .cp-fail { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100%; padding: 16px; box-sizing: border-box; text-align: center; font-size: 13.5px; color: var(--mc-text); }
 .cp-fail p { margin: 0; max-width: 32rem; }

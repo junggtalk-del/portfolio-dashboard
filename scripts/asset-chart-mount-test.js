@@ -854,6 +854,87 @@ function bootPage(o) {
   t("setModel before any mount → no throw · a mount without opts.model (/asset) draws all four lines, hides no button, chip M8 without ลองดู",
     !e6b && LK.every(function (k) { return mpVis(ch5, k) && pp5.line(k).hidden === false; }) && (mpChip(pp5.readout.innerHTML) || {}).tag === "M8" && !(mpChip(pp5.readout.innerHTML) || {}).trial, { e: String(e6b), vis: LK.map(function (k) { return mpVis(ch5, k); }) });
 
+  // 2027-01-02 ac-5 — QQQ's SMA 150 on /chart (spec 2027-01-02-chart-qqq-gate-design.md · the user: "ทำไมฉันไม่เห็น sma150
+  // ใน qqq"): the line only on QQQ under Model 8 · the pill next to the chip on every asset under Model 8
+  // (AssetChartModel.qqqGate on the chip's own QQQ copy) · /asset (no opts.model): neither
+  console.log("== QQQ SMA150 line + pill (2027-01-02 · /chart) ==");
+  var Q_COL = "#f472b6";
+  function qLine(ch) { return seriesOf(ch, "Line").filter(function (x) { return x.opts.color === Q_COL; })[0]; }
+  function qVis(ch) { var x = qLine(ch); return !!x && x.opts.visible !== false; }
+  function pillOf(h) { var m = /<span class="a360-qqq is-([a-z]+)" title="([^"]*)">([^<]+)<\/span>/.exec(h || ""); return m ? { state: m[1], title: m[2], text: m[3] } : null; }
+  function pageQ(P) { var pg = page(P, true), b = new El("button", { "data-line": "sma150", "aria-pressed": "true" }); b.appendChild(new El("span", { class: "a360-lv" })); pg.lines.appendChild(b); return pg; }
+  function qqqPending(P) { return P.log.pending.filter(function (x) { return /symbol=QQQ&days=1500/.test(x.url); }).pop() || null; }
+  var QDN = { bars: barsT(WD.map(function (_, i) { return Math.round((600 - i * 0.6) * 100) / 100; })), fetchedAt: FRESH };
+
+  var QA = boot({ model: true }), pqa = pageQ(QA);
+  QA.AC.mount(pqa.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  await flush();
+  (qqqPending(QA) || { answer: function () {} }).answer(QQQP);
+  await flush();
+  var cqa = QA.log.charts[0];
+  t("/asset (no opts.model) → no SMA150 series, no QQQ pill, its button hidden — the four lines and chip as before",
+    !qLine(cqa) && seriesOf(cqa, "Line").length === 4 && !pillOf(pqa.readout.innerHTML) && pqa.line("sma150").hidden === true && (mpChip(pqa.readout.innerHTML) || {}).tag === "M8",
+    { lines: seriesOf(cqa, "Line").length, rd: pqa.readout.innerHTML.slice(0, 240) });
+
+  var QB = boot({ model: true }), pqb = pageQ(QB);
+  QB.AC.mount(pqb.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH, model: "8" }));
+  await flush();
+  var pillWait = pillOf(pqb.readout.innerHTML), askB = qqqPending(QB);
+  if (askB) askB.answer(QQQP);
+  await flush();
+  var cqb = QB.log.charts[0], pb = pillOf(pqb.readout.innerHTML);
+  var wantB = QB.window.AssetChartModel.qqqGate ? QB.window.AssetChartModel.qqqGate({ bars: QQQP.bars, asOf: QB.AC.data.dailyAsOf(FRESH, Date.now()) }) : null;
+  t("/chart NVDA on 8 → no pill while QQQ is being asked", !!askB && pillWait === null, pqb.readout.innerHTML.slice(0, 240));
+  t("…QQQ answers → the pill = AssetChartModel.qqqGate on that copy (QQQ เหนือ SMA150 8.1% · EMA ตัดขึ้นใหม่นับครึ่งไม้ได้) · hover = its title",
+    !!wantB && !!pb && pb.state === "above" && pb.text === wantB.text && pb.text === "QQQ เหนือ SMA150 8.1% · EMA ตัดขึ้นใหม่นับครึ่งไม้ได้" && pb.title === wantB.title.replace(/\n/g, "&#10;"), { pb: pb, want: wantB && wantB.text });
+  t("…NVDA is not QQQ: the SMA150 series exists on /chart but is not drawn · its button hidden", !!qLine(cqb) && !qVis(cqb) && pqb.line("sma150").hidden === true, { has: !!qLine(cqb), vis: qVis(cqb), btn: pqb.line("sma150").hidden });
+  var askN = qqqAsks(QB.log);
+  QB.AC.setModel("9"); await flush();
+  var p9 = pillOf(pqb.readout.innerHTML);
+  QB.AC.setModel("7C"); await flush();
+  var p7 = pillOf(pqb.readout.innerHTML);
+  QB.AC.setModel("8"); await flush();
+  t("…Model 9 / 7C → no pill (no QQQ in their rules) · back on 8 → the pill again, no new QQQ request", p9 === null && p7 === null && (pillOf(pqb.readout.innerHTML) || {}).text === (pb || {}).text && qqqAsks(QB.log) === askN,
+    { p9: p9, p7: p7, asks: qqqAsks(QB.log) - askN });
+
+  var QC = boot({ model: true }), pqc = pageQ(QC);
+  QC.AC.mount(pqc.host, opts({ symbol: "QQQ", providerSymbol: "QQQ", dailyBars: QDN.bars, dailyFetchedAt: FRESH, model: "8" }));
+  await flush();
+  (qqqPending(QC) || { answer: function () {} }).answer(QDN);
+  await flush();
+  var cqc = QC.log.charts[0], lq = qLine(cqc), pc = pillOf(pqc.readout.innerHTML);
+  var clq = seriesOf(cqc, "Candlestick")[0].data.map(function (d) { return d.close; }), smaW = QC.window.AITechnicalIndicators.calculateSMA(clq, 150);
+  var lqLast = lq ? lq.data.filter(function (d) { return typeof d.value === "number"; }).pop() : null;
+  t("/chart QQQ on 8 → the SMA150 line drawn (pink, long dashes) = SMA 150 of the chart's closes · its button shown with a value",
+    !!lq && qVis(cqc) && lq.opts.lineStyle === 3 && !!lqLast && Math.abs(lqLast.value - smaW[smaW.length - 1]) < 1e-9 && pqc.line("sma150").hidden === false && /\d/.test(pqc.line("sma150").querySelector(".a360-lv").textContent),
+    { vis: qVis(cqc), last: lqLast, want: smaW[smaW.length - 1], btn: pqc.line("sma150").hidden });
+  t("…the pill says QQQ is below its SMA150 (QQQ ใต้ SMA150 … · EMA ตัดขึ้นใหม่ไม่นับครึ่งไม้)", !!pc && pc.state === "below" && /^QQQ ใต้ SMA150 [\d.]+% · EMA ตัดขึ้นใหม่ไม่นับครึ่งไม้$/.test(pc.text), pc);
+  QC.AC.setModel("9"); await flush();
+  t("…QQQ on 9 → SMA150 not drawn, its button hidden, no pill", !qVis(cqc) && pqc.line("sma150").hidden === true && !pillOf(pqc.readout.innerHTML), { vis: qVis(cqc), btn: pqc.line("sma150").hidden });
+  QC.AC.setModel("8"); await flush();
+  click(pqc.line("sma150"));
+  var hidQ = JSON.parse(QC.store.assetChart_v1 || "{}").hidden || [];
+  QC.AC.setModel("9"); await flush(); QC.AC.setModel("8"); await flush();
+  t("…the user hides SMA150 → not drawn, remembered (prefs hold sma150) and still hidden after 9 → 8 (button shown, is-off)",
+    hidQ.indexOf("sma150") >= 0 && !qVis(cqc) && pqc.line("sma150").hidden === false && pqc.line("sma150").classList.contains("is-off"), { hidden: hidQ, vis: qVis(cqc) });
+
+  var QD = boot({ model: true }), pqd = pageQ(QD);
+  QD.AC.mount(pqd.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH, model: "8" }));
+  await flush();
+  (qqqPending(QD) || { fail: function () {} }).fail();
+  await flush();
+  var pd = pillOf(pqd.readout.innerHTML);
+  t("QQQ's request fails → the pill says QQQ: ยังไม่รู้ราคา · ยังบอกครึ่งไม้ไม่ได้ (never a guessed verdict)", !!pd && pd.state === "unknown" && pd.text === "QQQ: ยังไม่รู้ราคา · ยังบอกครึ่งไม้ไม่ได้", pd);
+  var QE = boot({ model: true }), pqe = pageQ(QE);
+  QE.AC.mount(pqe.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH, model: "8" }));
+  await flush();
+  (qqqPending(QE) || { answer: function () {} }).answer({ bars: QQQP.bars.slice(0, -1), fetchedAt: FRESH });
+  await flush();
+  var pe = pillOf(pqe.readout.innerHTML);
+  t("QQQ's copy ends a day before NVDA's latest close (29 Dec) → stale · QQQ: ยังไม่มีราคาปิด 29 ธ.ค. 2026 · ยังบอกครึ่งไม้ไม่ได้ (final review: never an older day's verdict)",
+    !!pe && pe.state === "stale" && pe.text === "QQQ: ยังไม่มีราคาปิด 29 ธ.ค. 2026 · ยังบอกครึ่งไม้ไม่ได้", pe);
+  t("no ฿ in the pill's text or hover (the SMA150 button's title: chart-page-test)", [pb, pc, pd, pe].every(function (p) { return !p || (p.text + p.title).indexOf("฿") < 0; }));
+
   console.log("== the asset page (asset-page.js + asset-chart.js together) ==");
   var PG = bootPage();
   await flush();

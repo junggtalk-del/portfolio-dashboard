@@ -26,7 +26,7 @@
   // Needs: technical-indicators.js · model8-rules.js · system-trading-engine.js · system-trading-crypto.js
   // ============================================================
 
-  var VERSION = "acm-4";   // 2027-01-02 acm-4: input.model 7C / 8 / 9 (the /chart picker) · acm-3: BTC / ETH on Model 9 (was 7C) · acm-2: markersOf — the arrows of /chart (and the asset chart)
+  var VERSION = "acm-5";   // 2027-01-02 acm-5: qqqGate — QQQ vs its SMA 150 for the /chart pill · acm-4: input.model 7C / 8 / 9 (the /chart picker) · acm-3: BTC / ETH on Model 9 (was 7C) · acm-2: markersOf — the arrows of /chart (and the asset chart)
   var MODELS = ["7C", "8", "9"];
   var DAY_MS = 86400000;
   var HALF_DAYS = 3;
@@ -359,7 +359,49 @@
     } catch (e) { return []; }
   }
 
-  var api = { VERSION: VERSION, MODELS: MODELS, LOOK: LOOK, ARROW: ARROW, modelFor: modelFor, badgeOf: badgeOf, markersOf: markersOf, walk: walk, zones7C: zones7C };
+  // ---------- QQQ against its SMA 150 (2027-01-02 acm-5 · the /chart pill, spec 2027-01-02-chart-qqq-gate-design.md · the
+  // user: "ทำไมฉันไม่เห็น sma150 ใน qqq"): the Model 8 half lot counts an EMA 12 cross-up only on a day QQQ closed not below
+  // its SMA 150 — this says where QQQ stands on its latest final close. The verdict is Model8Rules.qqqOkOn (the half-lot
+  // rule's own test) on the closes the chip uses (SystemTrading.cleanSeries at the payload's fetchedAt); the SMA shown is the
+  // same sum of the last 150 closes. "ใหม่": a half lot already open keeps its day-1 answer when QQQ falls later.
+  // onDate (final review 2027-01-02) = the asset's latest closed day (the chip's b.date): when QQQ has no close on it yet there
+  // is no verdict — a Saturday / Sunday → "closed" (a cross that day does not count, as the chip's weekend line says) · a
+  // weekday → "stale" (the rule's qqq-unknown: QQQ's older close is never read as that day's) · no / odd onDate → QQQ's own
+  // latest close.
+  // (qqq ({ bars, asOf } or null), onDate?) → { state "above" | "below" | "closed" | "stale" | "unknown" | "short", date,
+  //   close, sma, pct, text, title }
+  var GATE_RULE = "ครึ่งไม้ Model 8: หุ้นที่ยังไม่ครบ 3 ข้อ และ EMA12 ตัดขึ้น EMA26 ในวันที่ QQQ ปิดไม่ต่ำกว่า SMA150 ของ QQQ";
+  var GATE_UNKNOWN = { state: "unknown", text: "QQQ: ยังไม่รู้ราคา · ยังบอกครึ่งไม้ไม่ได้", title: GATE_RULE + "\nยังไม่มีราคาปิดของ QQQ" };
+  function pctText(p) { var a = Math.abs(p); return (a < 1 ? a.toFixed(2) : a.toFixed(1)) + "%"; }
+  function px2(v) { var p = v.toFixed(2).split("."); return p[0].replace(/\B(?=(\d{3})+$)/g, ",") + "." + p[1]; }
+  function isDay(d) { return typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d + "T00:00:00Z")); }
+  function qqqGate(qqq, onDate) {
+    try {
+      var R8 = rules8(), N = R8.QQQ_SMA_N;
+      var qIn = isObj(qqq) && Array.isArray(qqq.bars) && qqq.bars.length ? qqq : null;
+      var q = qIn ? engine().cleanSeries(qIn.bars, time(qIn.asOf) != null ? qIn.asOf : Date.now()) : [];
+      if (!Array.isArray(q) || !q.length) return GATE_UNKNOWN;
+      var n = q.length, date = q[n - 1][0], close = q[n - 1][1];
+      var ok = n >= N ? R8.qqqOkOn(q, date) : null, day = isDay(onDate) ? onDate : null;
+      if (day && date < day) {
+        var last = "QQQ ปิดล่าสุด " + thaiDate(date) + ": " + px2(close);
+        if (weekendDay(day)) return { state: "closed", date: date, close: close, text: "QQQ ไม่มีราคาปิดวันเสาร์-อาทิตย์ · EMA ตัดขึ้นวันนี้ไม่นับครึ่งไม้",
+          title: GATE_RULE + "\nวันล่าสุดของกราฟ " + thaiDate(day) + " เป็นวันเสาร์-อาทิตย์ — QQQ ไม่มีราคาปิดวันนั้น\n" + last };
+        return { state: "stale", date: date, close: close, text: "QQQ: ยังไม่มีราคาปิด " + thaiDate(day) + " · ยังบอกครึ่งไม้ไม่ได้",
+          title: GATE_RULE + "\nวันล่าสุดของกราฟ " + thaiDate(day) + " — QQQ ยังไม่มีราคาปิดวันนั้น\n" + last };
+      }
+      if (ok == null) return { state: "short", date: date, close: close, text: "QQQ: แท่งไม่พอคิด SMA150", title: GATE_RULE + "\nQQQ มีราคาปิด " + n + " วัน — ต้องมีอย่างน้อย " + N + " วัน" };
+      var sum = 0;
+      for (var i = n - N; i < n; i++) sum += q[i][1];
+      var sma = sum / N, pct = (close / sma - 1) * 100;
+      var where = close === sma ? "เท่ากับ SMA150" : (ok ? "เหนือ" : "ใต้") + " SMA150 " + pctText(pct);
+      return { state: ok ? "above" : "below", date: date, close: close, sma: sma, pct: pct,
+        text: "QQQ " + where + " · EMA ตัดขึ้นใหม่" + (ok ? "นับครึ่งไม้ได้" : "ไม่นับครึ่งไม้"),
+        title: GATE_RULE + "\nQQQ ปิด " + thaiDate(date) + ": " + px2(close) + " · SMA150 " + px2(sma) };
+    } catch (e) { return GATE_UNKNOWN; }
+  }
+
+  var api = { VERSION: VERSION, MODELS: MODELS, LOOK: LOOK, ARROW: ARROW, modelFor: modelFor, badgeOf: badgeOf, markersOf: markersOf, walk: walk, zones7C: zones7C, qqqGate: qqqGate };
   if (root) root.AssetChartModel = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : this);
