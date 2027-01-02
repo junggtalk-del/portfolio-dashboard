@@ -19,6 +19,10 @@
   // Model 8 — QQQ's SMA 150 (the half lot counts an EMA 12 cross-up only on a day QQQ closed not below it) drawn on the QQQ
   // chart (line "sma150", made only when opts.model is given) · a pill next to the chip on every asset says where QQQ stands
   // (AssetChartModel.qqqGate on the chip's own QQQ copy · none while QQQ is being asked) · /asset: neither.
+  // 2027-01-02 ac-6 (spec 2027-01-02-chart-measure-design.md · the user: "วัดจากจุดนึงไปจุดนึง แล้วเห็น % บวกหรือลบ"): the
+  // measure tool (ChartMeasure, chart-measure.js) — made only when the page gives ids.measure (its button) AND loads
+  // chart-measure.js (/chart does · /asset neither) · the readout repeats its text (a360-measure) · Esc / a timeframe change /
+  // another symbol clears it · a data refresh on the same timeframe keeps it.
   // ============================================================
   var root = typeof window !== "undefined" ? window : null;
 
@@ -267,7 +271,7 @@
   function fresh() {
     return { symbol: null, opts: null, dataKey: null, node: null, msg: null, chart: null, series: {}, tf: "D", hidden: [],
       hasOhlc: false, closesMode: false, allDay: false, daily: null, dailyAsked: null, dayFinal: [], forming: [], bars: [], L: null, cursor: null, fsFallback: false,
-      badge: null, marks: [], marksKey: null, markerApi: null, shown: [], marksPending: false, model: null, gate: null, gateKey: null };
+      badge: null, marks: [], marksKey: null, markerApi: null, shown: [], marksPending: false, model: null, gate: null, gateKey: null, measure: null };
   }
   function modelOf(v) { return MODELS.indexOf(v) >= 0 ? v : null; }
   // a line is part of the model on screen (no model picked = all four, the /asset chart) · drawn = that and not hidden
@@ -510,6 +514,33 @@
     return '<span class="a360-qqq is-' + esc(g.state) + '" title="' + esc(g.title).replace(/\n/g, "&#10;") + '">' + esc(g.text) + "</span>";
   }
 
+  // ---------- the measure tool (ac-6 · /chart only: ids.measure + chart-measure.js)
+  function measureApi() { return root && root.ChartMeasure && typeof root.ChartMeasure.attach === "function" ? root.ChartMeasure : null; }
+  function fontOf(host) {
+    try { var f = root.getComputedStyle(host).fontFamily; return typeof f === "string" && f ? f : "system-ui, sans-serif"; } catch (e) { return "system-ui, sans-serif"; }
+  }
+  // the tool's text in the readout: a hint while waiting for a point (is-hint) · the result in its colour (is-up / is-down)
+  // lead = the cursor bar's arrow chip (markHtml): it shares the row, else it wraps to a line of its own as the pointer crosses
+  // an arrow bar — with the tool off it is returned as it was
+  function measureHtml(lead) {
+    lead = lead || "";
+    if (!S.measure) return lead;
+    var txt = S.measure.text();
+    if (!txt) return lead;
+    var r = S.measure.result();
+    // a row of its own, one line high (chart.css): the text grows as the pointer moves — the chart must not move with it
+    return '<span class="a360-measure-row">' + lead + '<span class="a360-measure ' + (r ? (r.up ? "is-up" : "is-down") : "is-hint") + '">' + esc(txt) + "</span></span>";
+  }
+  function refreshMeasureBtn() {
+    var b = el(ids().measure);
+    if (!b) return;
+    var on = !!(S.measure && S.measure.isActive());
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    b.classList.toggle("is-active", on);
+    b.disabled = !S.measure || !S.bars.length;
+  }
+  function onMeasure() { renderReadout(); refreshMeasureBtn(); }
+
   // ---------- message box over the chart (loading · no bars · no data)
   function showMessage(text, withBack) {
     var m = S.msg, d = doc();
@@ -534,6 +565,7 @@
     S.msg.hidden = true;
   }
   function clearSeries() {
+    if (S.measure) S.measure.cancel();   // no bars → nothing to measure
     Object.keys(S.series).forEach(function (k) { S.series[k].setData([]); });
     S.bars = [];
     S.L = null;
@@ -541,6 +573,7 @@
     applyMarks();
     renderReadout();
     renderNote();
+    refreshMeasureBtn();
   }
   function showEmpty(tf) {
     clearSeries();
@@ -550,9 +583,14 @@
   // ---------- drawing
   function draw(bars, fit) {
     hideMessage();
+    var firstBefore = S.bars.length ? S.bars[0].time : null;
     S.bars = bars;
     S.L = lines(bars);
     S.cursor = null;
+    // another timeframe / the first draw (fit) → the box's points were bars of the old list: clear it · a refresh on the
+    // same timeframe (fit false: today's bar moved) keeps it — the old bars keep their places · unless the list now starts
+    // on another day (the days=1500 window is counted from now): every place would be another bar → clear it
+    if (S.measure && (fit || (firstBefore != null && bars[0].time !== firstBefore))) S.measure.cancel();
     var lastClose = bars[bars.length - 1].close;
     var precision = lastClose < 1 ? 4 : 2, fmt = { type: "price", precision: precision, minMove: Math.pow(10, -precision) };
     if (S.closesMode) {
@@ -575,6 +613,7 @@
     if (fit) ts.setVisibleLogicalRange({ from: Math.max(0, bars.length - 150), to: bars.length + 5 });
     renderReadout();
     renderNote();
+    refreshMeasureBtn();
   }
   function drawDay(fit) {
     var days = S.closesMode ? closesDays(S.opts.closesOnly) : S.dayFinal.concat(S.forming);
@@ -636,7 +675,7 @@
     var r = S.bars.length ? readout(S.bars, S.L, S.cursor == null ? S.bars.length - 1 : S.cursor) : null;
     var head = '<b class="a360-rd-sym">' + esc(S.opts ? S.opts.symbol : "") + " · " + esc(S.tf) + "</b>" + chipHtml() + gateHtml();
     if (box) {
-      if (!r) box.innerHTML = head;
+      if (!r) box.innerHTML = head + measureHtml();
       else {
         var cell = function (k, v) { return '<span class="a360-rd-k">' + k + '</span><span class="a360-rd-v">' + fmtPrice(v) + "</span>"; };
         var chg = r.chgPct == null ? "" : '<span class="a360-rd-chg ' + (r.chgPct >= 0 ? "is-up" : "is-down") + '">' + (r.chgPct >= 0 ? "+" : "") + r.chgPct.toFixed(2) + "%</span>";
@@ -644,7 +683,7 @@
           (S.closesMode ? cell("C", r.c) : cell("O", r.o) + cell("H", r.h) + cell("L", r.l) + cell("C", r.c)) + chg +
           (S.closesMode ? "" : '<span class="a360-rd-k">Vol</span><span class="a360-rd-v">' + fmtVol(r.vol) + "</span>") +
           (r.partial ? '<span class="a360-rd-partial">ยังไม่ปิด</span>' : "") +
-          markHtml(S.bars[S.cursor == null ? S.bars.length - 1 : S.cursor]);
+          measureHtml(markHtml(S.bars[S.cursor == null ? S.bars.length - 1 : S.cursor]));
       }
     }
     var lnBox = el(ids().lines);
@@ -690,6 +729,7 @@
     if (ck) ck.hidden = !S.hasOhlc;
     refreshArrowBtn();
     refreshFs();
+    refreshMeasureBtn();
     renderReadout();
     renderNote();
   }
@@ -698,7 +738,7 @@
     return null;
   }
   function bindControls() {
-    var tfBox = el(ids().tf), lnBox = el(ids().lines), fsBtn = el(ids().fs);
+    var tfBox = el(ids().tf), lnBox = el(ids().lines), fsBtn = el(ids().fs), msBtn = el(ids().measure);
     if (tfBox && !tfBox.__acBound) {
       tfBox.__acBound = true;
       tfBox.addEventListener("click", function (e) {
@@ -717,10 +757,17 @@
       fsBtn.__acBound = true;
       fsBtn.addEventListener("click", function (e) { if (e && e.preventDefault) e.preventDefault(); toggleFullscreen(); });
     }
+    if (msBtn && !msBtn.__acBound) {
+      msBtn.__acBound = true;
+      msBtn.addEventListener("click", function (e) { if (e && e.preventDefault) e.preventDefault(); if (S.measure && S.bars.length) S.measure.toggle(); });
+    }
     if (!docBound && doc()) {
       docBound = true;
       doc().addEventListener("keydown", function (e) {
-        if (S.fsFallback && e && (e.key === "Escape" || e.key === "Esc")) setFallback(false);
+        var isEsc = e && (e.key === "Escape" || e.key === "Esc");
+        if (!isEsc) return;
+        if (S.measure && S.measure.isActive()) { S.measure.cancel(); return; }   // Esc clears the box first (ac-6)
+        if (S.fsFallback) setFallback(false);
       });
       doc().addEventListener("fullscreenchange", function () { refreshFs(); notifyFs(); });
     }
@@ -901,6 +948,14 @@
       S.cursor = param && param.point && finite(param.logical) ? Math.min(n - 1, Math.max(0, Math.round(param.logical))) : null;
       renderReadout();
     });
+    // the measure tool (ac-6): the page gives its button (ids.measure) and loads chart-measure.js — else no tool at all
+    var CM = ids().measure ? measureApi() : null;
+    if (CM) {
+      try {
+        S.measure = CM.attach(S.chart, S.closesMode ? S.series.price : S.series.candle, {
+          bars: function () { return S.bars; }, tf: function () { return S.tf; }, onChange: onMeasure, font: fontOf(host), pane: 0 });
+      } catch (e) { S.measure = null; }
+    }
     startBadge();
     setTimeframe(S.tf);
     // D asks a stale daily payload again by itself (showDaily) · another saved timeframe must too, or the chip keeps an
@@ -913,6 +968,7 @@
     teardown();
   }
   function teardown() {
+    if (S.measure) { try { S.measure.dispose(); } catch (e) { /* already gone */ } }
     if (S.chart) { try { S.chart.remove(); } catch (e) { /* already gone */ } }
     if (S.node && S.node.parentNode) S.node.parentNode.removeChild(S.node);
     S = fresh();

@@ -74,7 +74,12 @@ function stubLW(log) {
     return { kind: kind, opts: Object.assign({}, opts || {}), pane: pane || 0, data: null, sets: 0, applied: [],
       setData: function (d) { this.data = d; this.sets++; },
       applyOptions: function (o) { this.applied.push(o); Object.assign(this.opts, o); },
-      priceScale: function () { return { applyOptions: function () {} }; } };
+      priceScale: function () { return { applyOptions: function () {} }; },
+      // 2027-01-02 · the measure tool (chart-measure.js): series primitives + price ↔ y (y = 500 − price)
+      prims: [],
+      attachPrimitive: function (p) { this.prims = this.prims.concat([p]); if (p && p.attached) p.attached({ requestUpdate: function () {} }); },
+      detachPrimitive: function (p) { this.prims = this.prims.filter(function (x) { return x !== p; }); if (p && p.detached) p.detached(); },
+      priceToCoordinate: function (p) { return 500 - p; }, coordinateToPrice: function (y) { return 500 - y; } };
   }
   return {
     CandlestickSeries: { type: "Candlestick" }, HistogramSeries: { type: "Histogram" }, LineSeries: { type: "Line" },
@@ -87,7 +92,11 @@ function stubLW(log) {
         removeSeries: function (s) { this.series = this.series.filter(function (x) { return x !== s; }); },
         subscribeCrosshairMove: function (fn) { this.crosshair.push(fn); },
         unsubscribeCrosshairMove: function (fn) { this.crosshair = this.crosshair.filter(function (f) { return f !== fn; }); },
-        timeScale: function () { var self = this; return { setVisibleLogicalRange: function (r) { self.range = r; }, getVisibleLogicalRange: function () { return self.range; }, applyOptions: function (o) { self.tsOpts.push(o); } }; },
+        clicks: [],
+        subscribeClick: function (fn) { this.clicks = this.clicks.concat([fn]); },
+        unsubscribeClick: function (fn) { this.clicks = this.clicks.filter(function (f) { return f !== fn; }); },
+        timeScale: function () { var self = this; return { setVisibleLogicalRange: function (r) { self.range = r; }, getVisibleLogicalRange: function () { return self.range; }, applyOptions: function (o) { self.tsOpts.push(o); },
+          logicalToCoordinate: function (l) { return l * 10; }, coordinateToLogical: function (x) { return x / 10; } }; },
         panes: function () { var self = this; return [0, 1].map(function (i) { return { setStretchFactor: function (f) { self.stretch[i] = f; }, setHeight: function () {} }; }); },
         applyOptions: function () {},
         remove: function () { this.removed = true; }
@@ -139,7 +148,8 @@ function boot(o) {
   var ctx = vm.createContext({ window: window, document: document, console: console, Promise: Promise, setTimeout: setTimeout, clearTimeout: clearTimeout });
   // o.model: the Model 8 / 7C label's modules too (asset.html's order) — off by default, so the request counts above stay
   if (o.noMarkers) delete window.LightweightCharts.createSeriesMarkers;   // an older library build: no markers plugin
-  var files = ["technical-indicators.js"].concat(o.model ? MODEL_FILES : []).concat(["asset-chart.js"]);
+  // o.measure: chart-measure.js too (chart.html loads it before asset-chart.js · asset.html does not)
+  var files = ["technical-indicators.js"].concat(o.model ? MODEL_FILES : []).concat(o.measure ? ["chart-measure.js"] : []).concat(["asset-chart.js"]);
   files.forEach(function (f) { vm.runInContext(fs.readFileSync(path.join(PUB, f), "utf8"), ctx, { filename: f }); });
   // o.now: the page's clock (ms) — Date.now inside the page only; setNow moves it
   if (o.now != null) { ctx.__now = o.now; vm.runInContext("Date.now = function () { return __now; };", ctx); }
@@ -934,6 +944,122 @@ function bootPage(o) {
   t("QQQ's copy ends a day before NVDA's latest close (29 Dec) → stale · QQQ: ยังไม่มีราคาปิด 29 ธ.ค. 2026 · ยังบอกครึ่งไม้ไม่ได้ (final review: never an older day's verdict)",
     !!pe && pe.state === "stale" && pe.text === "QQQ: ยังไม่มีราคาปิด 29 ธ.ค. 2026 · ยังบอกครึ่งไม้ไม่ได้", pe);
   t("no ฿ in the pill's text or hover (the SMA150 button's title: chart-page-test)", [pb, pc, pd, pe].every(function (p) { return !p || (p.text + p.title).indexOf("฿") < 0; }));
+
+  console.log("== measure tool (2027-01-02 · /chart · chart-measure.js) ==");
+  var IDS_M = Object.assign({}, IDS, { measure: "a360Measure" });
+  function pageM(P) { var pg = page(P, true), b = new El("button", { id: "a360Measure", "aria-pressed": "false" }); pg.card.appendChild(b); pg.measure = b; return pg; }
+  function mOf(h) { var m = /<span class="a360-measure is-([a-z]+)">([^<]*)<\/span>/.exec(h || ""); return m ? { state: m[1], text: m[2] } : null; }
+  function prm(l, p, shift) { return { point: { x: l * 10, y: 500 - p }, logical: l, paneIndex: 0, sourceEvent: { shiftKey: !!shift } }; }
+  function cClick(ch, l, p, shift) { ch.clicks.slice().forEach(function (f) { f(prm(l, p, shift)); }); }
+  function cMove(ch, l, p) { ch.crosshair.slice().forEach(function (f) { f(prm(l, p)); }); }
+  function primsOf(ch) { return ch.series.reduce(function (n, s) { return n + (s.prims ? s.prims.length : 0); }, 0); }
+
+  var MA = boot({ measure: true }), pma = page(MA, true);
+  MA.AC.mount(pma.host, opts());
+  await flush();
+  t("/asset-style mount (no ids.measure) even with chart-measure.js loaded → no primitive, no click subscription",
+    primsOf(MA.log.charts[0]) === 0 && MA.log.charts[0].clicks.length === 0, { prims: primsOf(MA.log.charts[0]), clicks: MA.log.charts[0].clicks.length });
+
+  var MB = boot({ measure: true }), pmb = pageM(MB);
+  MB.AC.mount(pmb.host, opts({ ids: IDS_M }));
+  await flush();
+  var cmb = MB.log.charts[0], candB = seriesOf(cmb, "Candlestick")[0];
+  t("/chart mount (ids.measure + module) → one primitive on the candle series · one click subscriber · button enabled, not pressed · no measure text yet",
+    candB.prims.length === 1 && primsOf(cmb) === 1 && cmb.clicks.length === 1 && pmb.measure.disabled === false && pmb.measure.getAttribute("aria-pressed") === "false" && !mOf(pmb.readout.innerHTML),
+    { prims: primsOf(cmb), clicks: cmb.clicks.length, dis: pmb.measure.disabled, rd: mOf(pmb.readout.innerHTML) });
+  click(pmb.measure);
+  t("the button arms the tool → aria-pressed true · is-active · readout 📏 คลิกจุดแรกบนกราฟ (is-hint)",
+    pmb.measure.getAttribute("aria-pressed") === "true" && pmb.measure.classList.contains("is-active") && (mOf(pmb.readout.innerHTML) || {}).text === "📏 คลิกจุดแรกบนกราฟ" && (mOf(pmb.readout.innerHTML) || {}).state === "hint",
+    mOf(pmb.readout.innerHTML));
+  cClick(cmb, 280, 150);
+  cMove(cmb, 285, 140);
+  var liveB = mOf(pmb.readout.innerHTML);
+  cClick(cmb, 290, 120);
+  var wantDn = MB.window.ChartMeasure.measure(candB.data, { logical: 280, price: 150 }, { logical: 290, price: 120 }, "D");
+  var doneB = mOf(pmb.readout.innerHTML);
+  t("moving after click 1 → the live text in the readout (… · คลิกจุดที่สอง)", !!liveB && /· คลิกจุดที่สอง$/.test(liveB.text) && liveB.state === "down", liveB);
+  t("click 2 → readout 📏 -30.00 (-20.00%) · 10 แท่ง · 10 วัน (is-down) = ChartMeasure.measure on the chart's own bars",
+    !!wantDn && !!doneB && doneB.state === "down" && doneB.text === "📏 " + wantDn.text && wantDn.text === "-30.00 (-20.00%) · 10 แท่ง · 10 วัน", { doneB: doneB, want: wantDn && wantDn.text });
+  // final review #8 (seen in headless Edge: the chart's top moved 437 → 457 px after click 1, 739 → 760 → 777 on a phone):
+  // the text gets a row of its own, one line high (chart.css), so the chart stays put while the user aims
+  t("the measure text sits in a row of its own in the readout (a360-measure-row) — its length no longer moves the chart",
+    /<span class="a360-measure-row"><span class="a360-measure is-down">[^<]*<\/span><\/span>$/.test(pmb.readout.innerHTML), pmb.readout.innerHTML.slice(-160));
+  var crossN = cmb.crosshair.length;
+  cMove(cmb, 100, 50);
+  t("the page's own crosshair readout still works while a box is shown (its O/H/L/C cells follow the pointer)", /a360-rd-k/.test(pmb.readout.innerHTML) && !!doneB && (mOf(pmb.readout.innerHTML) || {}).text === doneB.text && crossN === 2, crossN);
+  var p15m = MB.log.pending.filter(function (x) { return /interval=15m/.test(x.url); })[0];
+  if (p15m) p15m.answer(Object.assign({}, P15, { bars: [{ t: S("2026-12-30T14:30:00Z"), open: 100, high: 101, low: 99, close: 100.5, volume: 10 }] }));
+  await flush();
+  t("a data refresh that keeps the timeframe (15m adds today's unfinished bar → drawDay(false)) keeps the box", !!p15m && candB.data.length === 301 && (mOf(pmb.readout.innerHTML) || {}).state === "down" && pmb.measure.getAttribute("aria-pressed") === "true",
+    { pending: !!p15m, rd: mOf(pmb.readout.innerHTML) });
+  MB.fireDoc("keydown", { key: "Escape", type: "keydown" });
+  t("Esc → the box is cleared and the tool is off (aria-pressed false · no measure text)", pmb.measure.getAttribute("aria-pressed") === "false" && !pmb.measure.classList.contains("is-active") && !mOf(pmb.readout.innerHTML),
+    mOf(pmb.readout.innerHTML));
+  click(pmb.measure); cClick(cmb, 280, 100); cClick(cmb, 290, 130);
+  t("an up measure → is-up · +30.00 (+30.00%)", (mOf(pmb.readout.innerHTML) || {}).state === "up" && /^📏 \+30\.00 \(\+30\.00%\) · 10 แท่ง · 10 วัน$/.test((mOf(pmb.readout.innerHTML) || {}).text), mOf(pmb.readout.innerHTML));
+  MB.AC.mount(pmb.host, opts({ ids: IDS_M }));
+  await flush();
+  t("the page re-renders (same symbol remount) → still one chart, one primitive, one click subscriber, the box kept",
+    MB.log.charts.length === 1 && primsOf(cmb) === 1 && cmb.clicks.length === 1 && (mOf(pmb.readout.innerHTML) || {}).state === "up", { charts: MB.log.charts.length, prims: primsOf(cmb), clicks: cmb.clicks.length });
+  var MBh = boot({ measure: true, responder: function (url) { return /interval=1h/.test(url) ? p1h(50, 30) : /interval=15m/.test(url) ? P15 : { bars: [] }; } }), pmh = pageM(MBh);
+  MBh.AC.mount(pmh.host, opts({ ids: IDS_M }));
+  await flush();
+  var cmh = MBh.log.charts[0];
+  click(pmh.measure); cClick(cmh, 280, 100); cClick(cmh, 290, 130);
+  var hadBox = (mOf(pmh.readout.innerHTML) || {}).state === "up";
+  click(pmh.btn("1h"));
+  await flush(); await flush();
+  t("a timeframe change (D → 1h) clears the box and turns the tool off", hadBox && seriesOf(cmh, "Candlestick")[0].data.length === 30 && pmh.measure.getAttribute("aria-pressed") === "false" && !mOf(pmh.readout.innerHTML),
+    { hadBox: hadBox, n: seriesOf(cmh, "Candlestick")[0].data.length, rd: mOf(pmh.readout.innerHTML) });
+  click(pmh.measure); cClick(cmh, 0, 50); cClick(cmh, 26, 60);
+  t("on 1h bars the span is in days and hours (26 แท่ง · 1 วัน 2 ชม.)", /26 แท่ง · 1 วัน 2 ชม\.$/.test((mOf(pmh.readout.innerHTML) || {}).text || ""), mOf(pmh.readout.innerHTML));
+  MBh.AC.mount(pmh.host, opts({ symbol: "DDOG", providerSymbol: "DDOG", ids: IDS_M }));
+  await flush();
+  var cmh2 = MBh.log.charts[1];
+  t("another symbol → the old chart's tool is disposed (no primitive, no click subscriber) · the new chart has its own, off",
+    primsOf(cmh) === 0 && cmh.clicks.length === 0 && !!cmh2 && primsOf(cmh2) === 1 && cmh2.clicks.length === 1 && pmh.measure.getAttribute("aria-pressed") === "false",
+    { old: [primsOf(cmh), cmh.clicks.length], now: cmh2 && [primsOf(cmh2), cmh2.clicks.length] });
+  // the arrow chip of the cursor bar ("◑ ครึ่งไม้ · Model 8") shares the measure row — alone it wrapped to a line of its own and
+  // the chart still moved 457 → 477 px at 1280 while the pointer crossed an arrow bar
+  var MK = boot({ model: true, measure: true }), pmk = pageM(MK);
+  MK.AC.mount(pmk.host, opts({ ids: IDS_M, symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  await flush();
+  MK.log.pending.filter(function (p) { return /symbol=QQQ/.test(p.url); })[0].answer(QQQP);
+  await flush();
+  var cmk = MK.log.charts[0];
+  click(pmk.measure); cClick(cmk, hi - 5, 150); cMove(cmk, hi, 160);
+  var chipMK = '<span class="a360-rd-mark is-' + AH.tone + '">' + AH.icon + " " + AH.label + " · Model 8</span>";
+  t("measuring over an arrow bar: the arrow chip sits in the measure row, before the measure text (one row, not two)",
+    pmk.readout.innerHTML.indexOf('<span class="a360-measure-row">' + chipMK + '<span class="a360-measure is-up">') > 0, pmk.readout.innerHTML.slice(-300));
+  cClick(cmk, hi, 160); click(pmk.measure); cMove(cmk, hi, 160);
+  t("…with the tool off the arrow chip is as before (no measure row)", pmk.readout.innerHTML.indexOf(chipMK) > 0 && pmk.readout.innerHTML.indexOf("a360-measure-row") < 0, pmk.readout.innerHTML.slice(-200));
+  // final review #4: the days=1500 window is counted from "now", so a re-asked daily list can start a day later — the box's
+  // stored bar places would then be other days (Fri → Mon "3 วัน" silently becoming "1 วัน")
+  var MR = boot({ measure: true }), pmr = pageM(MR);
+  MR.AC.mount(pmr.host, opts({ ids: IDS_M, symbol: "BTC-USD", providerSymbol: "BTC-USD", dailyBars: dailyBars(300, "2019-12-31"), dailyFetchedAt: "2019-12-31T12:00:00.000Z" }));
+  await flush();
+  var cmr = MR.log.charts[0], candMR = seriesOf(cmr, "Candlestick")[0], firstMR = candMR.data[0].time;
+  click(pmr.measure); cClick(cmr, 280, 100); cClick(cmr, 290, 130);
+  var hadMR = (mOf(pmr.readout.innerHTML) || {}).state === "up";
+  var askMR = MR.log.pending.filter(function (p) { return /days=1500/.test(p.url) && !/interval=/.test(p.url); });
+  if (askMR[0]) askMR[0].answer({ bars: dailyBars(300, "2020-01-01"), fetchedAt: "2020-01-02T00:05:00.000Z" });
+  await flush();
+  t("a same-timeframe refresh whose list starts a day later → the box's bars are other days now: cleared, tool off",
+    hadMR && askMR.length === 1 && candMR.data[0].time !== firstMR && pmr.measure.getAttribute("aria-pressed") === "false" && !mOf(pmr.readout.innerHTML),
+    { hadMR: hadMR, asks: askMR.length, first: [firstMR, candMR.data[0].time], rd: mOf(pmr.readout.innerHTML) });
+
+  var MF = boot({ measure: true }), pmf = pageM(MF);
+  MF.AC.mount(pmf.host, opts({ symbol: "K-FUND", providerSymbol: "K-FUND", dailyBars: null, closesOnly: { dates: dates, closes: cl }, ids: IDS_M }));
+  await flush();
+  var cmf = MF.log.charts[0], lineF = seriesOf(cmf, "Line").filter(function (s) { return s.prims.length; })[0];
+  click(pmf.measure); cClick(cmf, 280, 100); cClick(cmf, 290, 90);
+  t("closes only (a fund's NAV line) → the tool sits on the price line and measures", !!lineF && primsOf(cmf) === 1 && (mOf(pmf.readout.innerHTML) || {}).state === "down", { prims: primsOf(cmf), rd: mOf(pmf.readout.innerHTML) });
+
+  var MN = boot({}), pmn = pageM(MN), errN = null;
+  try { MN.AC.mount(pmn.host, opts({ ids: IDS_M })); await flush(); click(pmn.measure); } catch (e) { errN = e; }
+  t("ids.measure given but chart-measure.js not loaded → no tool, the button stays disabled, a click does nothing, no throw",
+    !errN && primsOf(MN.log.charts[0]) === 0 && pmn.measure.disabled === true && pmn.measure.getAttribute("aria-pressed") === "false", String(errN));
+  t("no ฿ in the measure text", [liveB, doneB].every(function (m) { return !m || m.text.indexOf("฿") < 0; }));
 
   console.log("== the asset page (asset-page.js + asset-chart.js together) ==");
   var PG = bootPage();

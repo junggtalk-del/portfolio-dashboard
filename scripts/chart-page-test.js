@@ -88,7 +88,7 @@ function bars(n, lastIso) {
   }
   return out;
 }
-var IDS = { tf: "cpTf", readout: "cpReadout", lines: "cpLines", note: "cpNote", fs: "cpFs", card: "cpChartCard" };
+var IDS = { tf: "cpTf", readout: "cpReadout", lines: "cpLines", note: "cpNote", fs: "cpFs", card: "cpChartCard", measure: "cpMeasure" };
 
 // ---------- boot the page
 //   o.path · o.recent (stored list) · o.holdings (snapshot rows; o.noSnapshot → read() null) ·
@@ -158,7 +158,7 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
 (async function () {
   console.log("== start symbol + mount ==");
   var P = boot({ path: "/chart/DDOG" });
-  t("the page scripts run (ChartPage VERSION cp-3)", P.ok && P.win.ChartPage && P.win.ChartPage.VERSION === "cp-3", P.ok);
+  t("the page scripts run (ChartPage VERSION cp-4)", P.ok && P.win.ChartPage && P.win.ChartPage.VERSION === "cp-4", P.ok);
   if (!P.ok || !P.win.ChartPage) { console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed"); process.exit(1); }
   var askD = P.ohlc("DDOG");
   t("/chart/DDOG asks the daily OHLC of DDOG once, not cached (cache: no-store)", askD.length === 1 && P.log.fetches.filter(function (f) { return /\/api\/ohlc/.test(f.url); }).length === 1 &&
@@ -172,7 +172,15 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
     m0.opts.dailyFetchedAt === "2026-12-31T23:00:00.000Z" && JSON.stringify(m0.opts.ids) === JSON.stringify(IDS), m0 && { sym: m0.opts.symbol, n: m0.opts.dailyBars.length, ids: m0.opts.ids });
   t("…the symbol box shows DDOG · the tab title says DDOG · Price Chart · DDOG heads \"เปิดล่าสุด\"",
     P.$("cpSym").value === "DDOG" && P.doc.title === "DDOG · Price Chart" && JSON.parse(P.store.chartRecent_v1)[0] === "DDOG", [P.$("cpSym").value, P.doc.title, P.store.chartRecent_v1]);
-  t("every chart id exists in the card (tf · readout · lines · note · full screen · host)", ["cpTf", "cpReadout", "cpLines", "cpNote", "cpFs", "cpChart"].every(function (id) { return P.$(id) && P.$("cpChartCard").contains(P.$(id)); }));
+  t("every chart id exists in the card (tf · readout · lines · note · full screen · measure · host)", ["cpTf", "cpReadout", "cpLines", "cpNote", "cpFs", "cpMeasure", "cpChart"].every(function (id) { return P.$(id) && P.$("cpChartCard").contains(P.$(id)); }));
+  // 2027-01-02 cp-4 · the measure tool (the user: "วัดจากจุดนึงไปจุดนึง แล้วเห็น % บวกหรือลบ") — its button sits in the head
+  // tools between the model picker and เต็มจอ · AssetChart (ac-6) enables it once bars are drawn and keeps aria-pressed
+  var mbtn = P.$("cpMeasure"), tools = mbtn ? mbtn.parentNode : null, mt = mbtn ? mbtn.getAttribute("title") || "" : "";
+  t("the measure button (#cpMeasure · \"วัด\"): in .a360-head-tools after #cpModel and before #cpFs · aria-pressed false · disabled until AssetChart has bars",
+    !!mbtn && !!tools && tools.classList.contains("a360-head-tools") && tools.children.indexOf(P.$("cpModel")) < tools.children.indexOf(mbtn) &&
+    tools.children.indexOf(mbtn) < tools.children.indexOf(P.$("cpFs")) && mbtn.getAttribute("aria-pressed") === "false" && mbtn.disabled === true && /วัด/.test(mbtn.textContent) && mbtn.getAttribute("type") === "button",
+    mbtn && { pressed: mbtn.getAttribute("aria-pressed"), dis: mbtn.disabled, text: mbtn.textContent });
+  t("…its hover explains the two clicks, Shift + click and Esc · no ฿", /คลิก/.test(mt) && /Shift/.test(mt) && /Esc/.test(mt) && mt.indexOf("฿") < 0, mt);
   t("the lines bar has the five lines (SMA150 since cp-3) + the arrows toggle (data-line) · seven timeframe buttons (data-tf)",
     JSON.stringify(P.$("cpLines").querySelectorAll("[data-line]").map(function (b) { return b.getAttribute("data-line"); })) === JSON.stringify(["ema12", "ema26", "sma200", "sma225", "sma150", "arrows"]) &&
     P.$("cpTf").querySelectorAll("[data-tf]").length === 7);
@@ -504,20 +512,20 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
   function at(s) { return H.indexOf(s); }
   t("chart.html exists · lang th · UTF-8 · title Price Chart", /<html lang="th">/.test(H) && /<meta charset="UTF-8" \/>/.test(H) && /<title>Price Chart · AI Investment Mission Control<\/title>/.test(H));
   t("the root: <main id=\"chartPage\" class=\"asset-360 chart-page\"> (the chart card's .asset-360 rules apply)", H.indexOf('<main id="chartPage" class="asset-360 chart-page">') > 0);
-  t("api-auth.js (the app password) in head, before the page script", at('src="/api-auth.js?v=20260620-auth-1"') > 0 && at('src="/api-auth.js?v=20260620-auth-1"') < at("</head>") && at('src="/api-auth.js?v=20260620-auth-1"') < at('src="/chart-page.js?v=20270102-cp-3"'));
-  t("head: mission-control.css → glass-cards.css → asset.css (asset-6) → chart.css (cp-3) · big-cache + data-snapshot + foreign-sleeve",
+  t("api-auth.js (the app password) in head, before the page script", at('src="/api-auth.js?v=20260620-auth-1"') > 0 && at('src="/api-auth.js?v=20260620-auth-1"') < at("</head>") && at('src="/api-auth.js?v=20260620-auth-1"') < at('src="/chart-page.js?v=20270102-cp-4"'));
+  t("head: mission-control.css → glass-cards.css → asset.css (asset-6) → chart.css (cp-4) · big-cache + data-snapshot + foreign-sleeve",
     at("/mission-control.css?v=") > 0 && at("/mission-control.css?v=") < at("/glass-cards.css?v=") && at("/glass-cards.css?v=") < at("/asset.css?v=20270101-asset-6") &&
-    at("/asset.css?v=20270101-asset-6") < at("/chart.css?v=20270102-cp-3") && at('src="/big-cache.js?v=') > 0 && at('src="/data-snapshot.js?v=') > 0 && at('src="/foreign-sleeve.js?v=') > 0);
+    at("/asset.css?v=20270101-asset-6") < at("/chart.css?v=20270102-cp-4") && at('src="/big-cache.js?v=') > 0 && at('src="/data-snapshot.js?v=') > 0 && at('src="/foreign-sleeve.js?v=') > 0);
   var order = ['src="/technical-indicators.js?v=20260617-action-priority"', 'src="/model8-rules.js?v=20270102-r19-sdt-8"', 'src="/system-trading-engine.js?v=20270102-r19-sdt-8"',
     'src="/system-trading-crypto.js?v=20270102-r19-sdt-8"', 'src="/asset-chart-model.js?v=20270102-acm-5"', 'src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"',
-    'src="/asset-chart.js?v=20270102-ac-5"', 'src="/asset-chart-picker.js?v=20270101-acp-1"', 'src="/chart-symbols.js?v=20270101-cs-1"', 'src="/chart-page.js?v=20270102-cp-3"', 'src="/app-navigation.js?v=20270102-nav-59"'];
-  t("body scripts in order: indicators → model8-rules → engine → crypto (r19-sdt-8) → acm-5 → LW 5.4.0 (vendored) → ac-5 → picker → cs-1 → cp-3 → nav-59",
+    'src="/chart-measure.js?v=20270102-cm-1"', 'src="/asset-chart.js?v=20270102-ac-6"', 'src="/asset-chart-picker.js?v=20270101-acp-1"', 'src="/chart-symbols.js?v=20270101-cs-1"', 'src="/chart-page.js?v=20270102-cp-4"', 'src="/app-navigation.js?v=20270102-nav-59"'];
+  t("body scripts in order: indicators → model8-rules → engine → crypto (r19-sdt-8) → acm-5 → LW 5.4.0 (vendored) → cm-1 (measure) → ac-6 → picker → cs-1 → cp-4 → nav-59",
     order.every(function (s, i) { return at(s) > at("<body") && (i === 0 || at(s) > at(order[i - 1])); }) && !/<script[^>]+src="https?:/i.test(H), order.filter(function (s) { return at(s) < 0; }));
   // 2027-01-02: the model picker moved acm / ac / cp on together — no page may keep an older copy (a cached old file
   // would not know opts.model / setModel)
-  var OLD_TAGS = ["20270101-acm-3", "20270101-acm-2", "20270101-ac-3", "20270101-ac-2", "20270101-cp-1", "20270102-acm-4", "20270102-ac-4", "20270102-cp-2"];
+  var OLD_TAGS = ["20270101-acm-3", "20270101-acm-2", "20270101-ac-3", "20270101-ac-2", "20270101-cp-1", "20270102-acm-4", "20270102-ac-4", "20270102-cp-2", "20270102-ac-5", "20270102-cp-3"];
   var oldHits = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); }).filter(function (f) { var s = read(f); return OLD_TAGS.some(function (o) { return s.indexOf("?v=" + o + "\"") >= 0; }); });
-  t("no html still loads acm-4 / acm-3 / acm-2 / ac-4 / ac-3 / ac-2 / cp-2 / cp-1 (asset.html and chart.html moved on together)", oldHits.length === 0, oldHits);
+  t("no html still loads acm-4 / acm-3 / acm-2 / ac-5 / ac-4 / ac-3 / ac-2 / cp-3 / cp-2 / cp-1 (asset.html and chart.html moved on together)", oldHits.length === 0, oldHits);
   var vj = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8")), rw = (vj.rewrites || []), src = rw.map(function (r) { return r.source; });
   t("vercel.json: /chart and /chart/(.*) → /chart.html, before the catch-all (which stays last)",
     rw.some(function (r) { return r.source === "/chart" && r.destination === "/chart.html"; }) && rw.some(function (r) { return r.source === "/chart/(.*)" && r.destination === "/chart.html"; }) &&
@@ -550,6 +558,13 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
   t("chart.css (cp-3): the QQQ pill next to the chip (.a360-qqq) · above green · below / closed amber (wait) · unknown / stale / short muted and dashed",
     /\.a360-qqq \{/.test(CSS) && /\.a360-qqq\.is-above \{[^}]*var\(--mc-emerald\)/.test(CSS) && /\.a360-qqq\.is-below, \.a360-qqq\.is-closed \{[^}]*var\(--mc-amber\)/.test(CSS) &&
     /\.a360-qqq\.is-unknown, \.a360-qqq\.is-stale, \.a360-qqq\.is-short \{[^}]*border-style: dashed/.test(CSS));
+  t("chart.css (cp-4): the measure text in the readout (.a360-measure) · up blue #3b82f6 · down rose #f43f5e · the hint muted · the armed button (.cp-measure.is-active) takes the white face",
+    /\.a360-measure \{/.test(CSS) && /\.a360-measure\.is-up \{[^}]*#3b82f6/.test(CSS) && /\.a360-measure\.is-down \{[^}]*#f43f5e/.test(CSS) &&
+    /\.a360-measure\.is-hint \{[^}]*var\(--mc-muted\)/.test(CSS) && /\.cp-measure\.is-active \{[^}]*background: #fff/.test(CSS));
+  // final review #8: the chart's top moved under the pointer as the text grew (437 → 457 px · 739 → 760 → 777 on a phone)
+  t("chart.css (cp-4): the measure text has a row of its own (.a360-measure-row takes the full line) and stays one line (nowrap · ellipsis)",
+    /\.a360-measure-row \{[^}]*flex: 0 0 100%/.test(CSS) && /\.a360-measure \{[^}]*white-space: nowrap/.test(CSS) && /\.a360-measure \{[^}]*text-overflow: ellipsis/.test(CSS) &&
+    /\.a360-measure \{[^}]*overflow: hidden/.test(CSS));
   t("chart.css: an open list stays above the chart (z-index) · the full-screen card keeps its own height (no calc override)",
     /\.cp-suggest \{[^}]*z-index:/.test(CSS) && /\.chart-page \.a360-chart-card:fullscreen \.a360-chart-wrap,\s*\.chart-page \.a360-chart-card\.a360-fs-on \.a360-chart-wrap \{[^}]*height: auto/.test(CSS));
 

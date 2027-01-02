@@ -359,8 +359,10 @@ var at = function (s) { return HTML.indexOf(s); };
 t("asset.html: technical-indicators.js → lightweight-charts 5.4.0 (vendored) → asset-chart.js → asset-page.js",
   at('src="/technical-indicators.js?v=20260617-action-priority"') > 0 &&
   at('src="/technical-indicators.js?v=20260617-action-priority"') < at('src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"') &&
-  at('src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"') < at('src="/asset-chart.js?v=20270102-ac-5"') &&
-  at('src="/asset-chart.js?v=20270102-ac-5"') < at('src="/asset-page.js?v=' + V.js + '"') && !/cdn|unpkg|jsdelivr/i.test(HTML.match(/<script[^>]*lightweight[^>]*>/i) ? HTML.match(/<script[^>]*lightweight[^>]*>/i)[0] : "cdn"));
+  at('src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"') < at('src="/asset-chart.js?v=20270102-ac-6"') &&
+  at('src="/asset-chart.js?v=20270102-ac-6"') < at('src="/asset-page.js?v=' + V.js + '"') && !/cdn|unpkg|jsdelivr/i.test(HTML.match(/<script[^>]*lightweight[^>]*>/i) ? HTML.match(/<script[^>]*lightweight[^>]*>/i)[0] : "cdn"));
+// 2027-01-02 ac-6: the measure tool is /chart's (chart-measure.js + ids.measure) — the asset page stays as it was
+t("asset.html: no chart-measure.js (the measure tool is /chart only · asset-chart.js ac-6 makes none without it)", HTML.indexOf("chart-measure.js") < 0);
 var CSS = read("asset.css"), CSSB = CSS.replace(/\/\*[\s\S]*?\*\//g, "");
 // ผิวเก่าใต้การ์ดแก้วปิดที่ไฟล์กลาง mission-control.css แล้ว (2026-11-22 integration) — asset.css ไม่ต้องมีสำเนา
 var MCB = read("mission-control.css").replace(/\/\*[\s\S]*?\*\//g, "");

@@ -19,12 +19,17 @@
   //   own model carries a dot. No AssetChartModel / no AssetChart.setModel → no picker, the chart's automatic answer.
   // 2027-01-02 cp-3 — QQQ's SMA 150 (spec 2027-01-02-chart-qqq-gate-design.md · the user: "ทำไมฉันไม่เห็น sma150 ใน qqq"):
   //   an SMA150 line button, hidden until AssetChart shows it (QQQ on Model 8 only) · the QQQ pill is AssetChart's (ac-5).
+  // 2027-01-02 cp-4 — the measure tool (spec 2027-01-02-chart-measure-design.md · the user: "วัดจากจุดนึงไปจุดนึง แล้วเห็น %
+  //   บวกหรือลบ"): a "วัด" button between the model picker and เต็มจอ (ids.measure) · the tool itself is ChartMeasure
+  //   (chart-measure.js) run by AssetChart (ac-6), which enables the button once bars are drawn.
   // ============================================================
-  var VERSION = "cp-3";
-  var IDS = { tf: "cpTf", readout: "cpReadout", lines: "cpLines", note: "cpNote", fs: "cpFs", card: "cpChartCard" };
+  var VERSION = "cp-4";
+  var IDS = { tf: "cpTf", readout: "cpReadout", lines: "cpLines", note: "cpNote", fs: "cpFs", card: "cpChartCard", measure: "cpMeasure" };
   var TF = ["15m", "1h", "4h", "12h", "D", "W", "M"];
   var LINES = [["ema12", "EMA12", "#f59e0b"], ["ema26", "EMA26", "#a855f7"], ["sma200", "SMA200", "#64748b"], ["sma225", "SMA225", "#0ea5e9"], ["sma150", "SMA150", "#f472b6"]];
   var FS_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  // a ruler laid on the diagonal (the measure button · cp-4)
+  var MEASURE_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false"><path d="M3 17 17 3l4 4L7 21z M7 13l2 2 M10 10l2 2 M13 7l2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   var CS = window.ChartSymbols;
   // model = the pick (null until a chart mounts) · chart = the symbol on screen { key, sys: the system's model or null }
@@ -75,9 +80,17 @@
         return b;
       })));
     el.model.hidden = !ACM;
+    // the measure tool's button (cp-4): AssetChart (ac-6) binds it, enables it once bars are drawn and keeps aria-pressed
+    var ms = h("button", { type: "button", class: "gc-btn gc-btn-ghost cp-measure", id: "cpMeasure", "aria-pressed": "false",
+      title: "วัด % ระหว่างสองจุด — คลิกจุดแรก แล้วคลิกจุดที่สอง · Shift + คลิกบนกราฟ ก็เริ่มวัดได้ · คลิกอีกครั้งหรือกด Esc เพื่อล้าง" });
+    var mic = h("span", { class: "cp-fs-ic", "aria-hidden": "true" });
+    mic.innerHTML = MEASURE_ICON;
+    ms.appendChild(mic);
+    ms.appendChild(h("span", {}, "วัด"));
+    ms.disabled = true;   // waits for the first chart
     var head = h("div", { class: "mc-panel-head cp-head" }, [
       h("div", { class: "cp-sym-box" }, [el.input, el.list, el.hint]),
-      h("div", { class: "a360-head-tools" }, [el.model, fs])
+      h("div", { class: "a360-head-tools" }, [el.model, ms, fs])
     ]);
     var tf = h("div", { class: "a360-tf", id: "cpTf", role: "group", "aria-label": "กรอบเวลา" }, TF.map(function (k) {
       return h("button", { type: "button", class: "gc-btn gc-btn-ghost" + (k === tfOn ? " is-active" : ""), "data-tf": k, "aria-pressed": String(k === tfOn) }, k);
