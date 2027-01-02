@@ -51,7 +51,7 @@ function rowOf(res, tk) { return res.rows.filter(function (r) { return r.ticker 
 function runsOf(b, now) { return ST.indicatorsOf(ST.cleanSeries(b, now || NOW)).runs; }
 
 console.log("== the coins ==");
-t("VERSION sdtc-2 · MODEL \"9\" · two coins, fixed: BTC-USD (BTC) · ETH-USD (ETH)", C.VERSION === "sdtc-2" && C.MODEL === "9" && JSON.stringify(C.COINS) === JSON.stringify([{ ticker: "BTC-USD", label: "BTC" }, { ticker: "ETH-USD", label: "ETH" }]), C.COINS);
+t("MODEL \"9\" · two coins, fixed: BTC-USD (BTC) · ETH-USD (ETH)", C.MODEL === "9" && JSON.stringify(C.COINS) === JSON.stringify([{ ticker: "BTC-USD", label: "BTC" }, { ticker: "ETH-USD", label: "ETH" }]), C.COINS);
 t("isCrypto: BTC-USD · ETH-USD · BTCUSD · ETHUSD · BTC · ETH — any case, spaces trimmed", ["BTC-USD", "eth-usd", " BTCUSD ", "ethusd", "btc", "ETH"].every(C.isCrypto));
 t("isCrypto: a stock / nothing / not text → false", !["AAPL", "BTCX", "ETHE", "", null, undefined, 5, {}, []].some(C.isCrypto));
 
@@ -223,6 +223,35 @@ t("scan(nothing) / scan({ series: null }) → both coins, no data, no throw", (f
   try { var a = C.scan(), b = C.scan({ series: null }); return a.rows.length === 2 && b.rows.length === 2 && a.rows.every(function (x) { return x.zone === null && x.note === "no-data"; }) && a.asOf === null; } catch (e) { return false; }
 })());
 t("ats that are not times → the scan's now (no throw)", (function () { try { return rowOf(only(UP(), undefined, { ats: { "BTC-USD": "x" } }), "BTC-USD").zone === "BUY"; } catch (e) { return false; } })());
+
+// 2027-01-02 sdtc-3 (/chart model picker · docs/superpowers/specs/2027-01-02-chart-model-picker-design.md): Model 9's
+// per-bar zone is exported so the chart reads the card's own rule for any asset — one source, no copy
+console.log("== zonesOf (Model 9 per bar — the card's own rule) ==");
+t("zonesOf is exported", typeof C.zonesOf === "function");
+function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; var x = Math.imul(seed ^ seed >>> 15, 1 | seed); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; }; }
+function walkPath(seed, n) {
+  var r = rng(seed), c = 100, drift = 0, out = [];
+  for (var i = 0; i < n; i++) { if (i % 35 === 0) drift = (r() - 0.5) * 0.014; c = Math.max(1, c * (1 + drift + (r() - 0.5) * 0.035)); out.push(Math.round(c * 100) / 100); }
+  return out;
+}
+var replaySame = typeof C.zonesOf === "function" && [11, 29, 47].every(function (seed) {
+  var b = bars(walkPath(seed, 420)), closes = b.map(function (x) { return x.close; }), z = C.zonesOf(closes);
+  if (!Array.isArray(z) || z.length !== closes.length) return false;
+  for (var i = 0; i < b.length; i++) {
+    var row = rowOf(only(b.slice(0, i + 1)), "BTC-USD");
+    if (z[i] !== row.zone) { console.log("    seed " + seed + " bar " + i + ": zonesOf " + z[i] + " · scan " + row.zone); return false; }
+  }
+  return true;
+});
+t("zonesOf(closes)[i] = the card's zone on the closes up to bar i (3 generated paths × 420 bars · replay)", replaySame);
+t("zonesOf(null) / zonesOf([]) / zonesOf('x') → []", typeof C.zonesOf === "function" && [null, [], "x"].every(function (v) { var z = C.zonesOf(v); return Array.isArray(z) && z.length === 0; }));
+t("150 closes (no SMA 200 yet) → 150 × null", typeof C.zonesOf === "function" && (function () { var z = C.zonesOf(chain(100, [[150, 1]])); return z.length === 150 && z.every(function (v) { return v === null; }); })());
+t("a close that is not a number → null at that bar, length kept (never a zone from 0)", typeof C.zonesOf === "function" && (function () {
+  var c = chain(100, [[288, 1]]); c[250] = NaN; c[260] = null;
+  var z = C.zonesOf(c);
+  return z.length === 288 && z[250] === null && z[260] === null;
+})());
+t("VERSION sdtc-3", C.VERSION === "sdtc-3", C.VERSION);
 
 console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);

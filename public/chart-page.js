@@ -11,18 +11,30 @@
   //              and the symbol is not kept in "เปิดล่าสุด"
   //   switching  only the newest pick draws: an answer for an older pick is dropped
   // Tickers only — no money on this page.
+  // 2027-01-02 cp-2 — the model picker (spec 2027-01-02-chart-model-picker-design.md · the user: "เลือกสินทรัพย์มา แล้วก็จะมี
+  //   model ที่สินทรัพย์นั้นใช้อยู่ … ถ้าไปเลือกสินทรัพย์ที่ยังไม่มี model ก็ให้ default model8 ไป แล้วให้สามารถลองเปลี่ยน model
+  //   เองได้"): 7C · 8 · 9 in the card header (so full screen keeps it). A symbol that mounts starts on the model the system
+  //   uses for it (AssetChartModel.modelFor — BTC / ETH 9 · others 8 · an other …-USD pair none → 8); the same symbol
+  //   re-opened keeps the pick; a failed open changes nothing. A press → AssetChart.setModel (no new fetch). The system's
+  //   own model carries a dot. No AssetChartModel / no AssetChart.setModel → no picker, the chart's automatic answer.
   // ============================================================
-  var VERSION = "cp-1";
+  var VERSION = "cp-2";
   var IDS = { tf: "cpTf", readout: "cpReadout", lines: "cpLines", note: "cpNote", fs: "cpFs", card: "cpChartCard" };
   var TF = ["15m", "1h", "4h", "12h", "D", "W", "M"];
   var LINES = [["ema12", "EMA12", "#f59e0b"], ["ema26", "EMA26", "#a855f7"], ["sma200", "SMA200", "#64748b"], ["sma225", "SMA225", "#0ea5e9"]];
   var FS_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   var CS = window.ChartSymbols;
-  var S = { token: 0, shown: null, mounted: false, watchlist: null, groups: [], open: false, typed: false, active: -1, items: [] };
+  // model = the pick (null until a chart mounts) · chart = the symbol on screen { key, sys: the system's model or null }
+  var S = { token: 0, shown: null, mounted: false, watchlist: null, groups: [], open: false, typed: false, active: -1, items: [], model: null, chart: null };
   var el = {};
 
   function storage() { try { return window.localStorage; } catch (e) { return null; } }
+  // the picker needs both ends: the model module (which model a symbol uses) and a chart that can switch
+  function models() {
+    var M = window.AssetChartModel, A = window.AssetChart;
+    return M && typeof M.modelFor === "function" && Array.isArray(M.MODELS) && A && typeof A.setModel === "function" ? M : null;
+  }
   function failText(key) { return "ดึงราคาของ " + key + " ไม่ได้ — ไม่มีชื่อนี้ หรือแหล่งราคาขัดข้องอยู่"; }
 
   // a small element builder: attrs (class / role / aria-* / data-* …) + children (elements) or one text
@@ -52,9 +64,18 @@
     ic.innerHTML = FS_ICON;
     fs.appendChild(ic);
     fs.appendChild(h("span", {}, "เต็มจอ"));
+    var ACM = models();
+    el.model = h("div", { class: "cp-model", id: "cpModel", role: "group", "aria-label": "เลือก Model" },
+      [h("span", { class: "cp-model-k", "aria-hidden": "true" }, "Model")].concat((ACM ? ACM.MODELS.slice() : []).map(function (m) {
+        var b = h("button", { type: "button", class: "gc-btn gc-btn-ghost", "data-model": m, "aria-pressed": "false", title: "Model " + m }, [h("span", {}, m)]);
+        b.disabled = true;   // waits for the first chart
+        b.addEventListener("click", function () { pickModel(m); });
+        return b;
+      })));
+    el.model.hidden = !ACM;
     var head = h("div", { class: "mc-panel-head cp-head" }, [
       h("div", { class: "cp-sym-box" }, [el.input, el.list, el.hint]),
-      h("div", { class: "a360-head-tools" }, [fs])
+      h("div", { class: "a360-head-tools" }, [el.model, fs])
     ]);
     var tf = h("div", { class: "a360-tf", id: "cpTf", role: "group", "aria-label": "กรอบเวลา" }, TF.map(function (k) {
       return h("button", { type: "button", class: "gc-btn gc-btn-ghost" + (k === tfOn ? " is-active" : ""), "data-tf": k, "aria-pressed": String(k === tfOn) }, k);
@@ -166,6 +187,27 @@
     });
   }
 
+  // ---------- the model picker: the pick pressed · the system's model marked (is-system + dot + title) · waits for a chart
+  function syncPicker() {
+    var c = S.chart;
+    Array.prototype.slice.call(el.model.querySelectorAll("[data-model]")).forEach(function (b) {
+      var m = b.getAttribute("data-model"), isSys = !!c && c.sys === m, dot = b.querySelector(".cp-model-dot");
+      b.disabled = !S.mounted;
+      b.setAttribute("aria-pressed", String(!!S.mounted && m === S.model));
+      b.classList.toggle("is-system", isSys);
+      b.setAttribute("title", isSys ? "Model " + m + " · ระบบใช้ตัวนี้กับ " + c.key : "Model " + m);
+      if (isSys && !dot) b.appendChild(h("i", { class: "cp-model-dot", "aria-hidden": "true" }));
+      else if (!isSys && dot) b.removeChild(dot);
+    });
+  }
+  // a press switches the chart on screen (no new fetch) — also while another symbol loads: that one starts on its own model
+  function pickModel(m) {
+    if (!S.mounted || m === S.model || !models()) return;
+    S.model = m;
+    syncPicker();
+    window.AssetChart.setModel(m);
+  }
+
   // ---------- open a symbol: the newest pick wins · a failure is shown, never kept
   function setLoading(on) { el.card.classList.toggle("a360-chart-loading", !!on); }
   function clearFailures() {
@@ -225,8 +267,20 @@
         return false;
       }
       clearFailures();   // a message from an earlier failure
-      window.AssetChart.mount(el.host, { symbol: n.key, providerSymbol: n.provider, dailyBars: bars, dailyFetchedAt: (d && d.fetchedAt) || null, closesOnly: null, ids: IDS });
+      var opts = { symbol: n.key, providerSymbol: n.provider, dailyBars: bars, dailyFetchedAt: (d && d.fetchedAt) || null, closesOnly: null, ids: IDS };
+      var ACM = models();
+      if (ACM) {
+        // a new symbol on screen starts on the system's model for it (none → 8) · the same symbol keeps the pick
+        if (!S.mounted || !S.chart || S.chart.key !== n.key) {
+          var sys = ACM.modelFor(n.key, n.provider);
+          S.chart = { key: n.key, sys: sys };
+          S.model = sys || "8";
+        }
+        opts.model = S.model;
+      }
+      window.AssetChart.mount(el.host, opts);
       S.mounted = true;
+      syncPicker();
       remember(n);
       return true;
     });
@@ -242,7 +296,7 @@
     open(CS.startSymbol({ path: window.location.pathname, recent: CS.readRecent(storage()), holdings: holdings() }));
   }
 
-  window.ChartPage = { VERSION: VERSION, open: function (key) { return open(key); } };
+  window.ChartPage = { VERSION: VERSION, open: function (key) { return open(key); }, model: function () { return S.model; } };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();
 })();

@@ -745,6 +745,115 @@ function bootPage(o) {
   t("a switch before the frame runs: the dropped chart's work is skipped · only BTC's arrows are worked out, on BTC's chart",
     apiN2 !== apiN && apiN2.markers.length === 0 && JSON.stringify(lastApi(A7.log).markers) === JSON.stringify(wantB) && moc7 === 3, { moc: moc7, n2: apiN2.markers.length });
 
+  // 2027-01-02 ac-4 — the /chart model picker (spec 2027-01-02-chart-model-picker-design.md): opts.model + setModel — the
+  // lines, chip and arrows follow the model picked, no new request · no opts.model = the /asset chart above, unchanged
+  console.log("== model picker (2027-01-02 · /chart) ==");
+  var LCOL = { ema12: "#f59e0b", ema26: "#a855f7", sma200: "#64748b", sma225: "#0ea5e9" };
+  function mpLine(ch, k) { return seriesOf(ch, "Line").filter(function (s) { return s.opts.color === LCOL[k]; })[0]; }
+  function mpVis(ch, k) { var s = mpLine(ch, k); return !!s && s.opts.visible !== false; }
+  function mpChip(h) { var m = /<span class="a360-mz is-([a-z]+)" title="([^"]*)"><b>([^<]+)<\/b> ([^<]+)(<i class="a360-mz-try">ลองดู<\/i>)?<\/span>/.exec(h || ""); return m ? { tone: m[1], title: m[2], tag: m[3], text: m[4], trial: !!m[5] } : null; }
+  var hasSet = function (P) { return typeof P.AC.setModel === "function"; };
+  var P1 = boot({ model: true }), pp1 = page(P1, true), ACMp = P1.window.AssetChartModel, Dp = P1.AC.data;
+  P1.AC.mount(pp1.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH, model: "8" }));
+  await flush();
+  (P1.log.pending.filter(function (p) { return /symbol=QQQ/.test(p.url); })[0] || { answer: function () {} }).answer(QQQP);
+  await flush();
+  var ch1 = P1.log.charts[0], k8 = mpChip(pp1.readout.innerHTML);
+  t("model 8 on NVDA → EMA12 · EMA26 · SMA225 drawn, SMA200 hidden (series + its button) · chip M8 with no ลองดู",
+    mpVis(ch1, "ema12") && mpVis(ch1, "ema26") && mpVis(ch1, "sma225") && !mpVis(ch1, "sma200") && pp1.line("sma200").hidden === true && pp1.line("sma225").hidden === false &&
+    k8 && k8.tag === "M8" && !k8.trial, { vis: LK.map(function (k) { return k + ":" + mpVis(ch1, k); }), chip: k8 });
+  t("MODEL_LINES = 7C / 9 → EMA12 · EMA26 · SMA200 · 8 → EMA12 · EMA26 · SMA225", JSON.stringify(Dp.MODEL_LINES) === JSON.stringify({ "7C": ["ema12", "ema26", "sma200"], "8": ["ema12", "ema26", "sma225"], "9": ["ema12", "ema26", "sma200"] }), Dp.MODEL_LINES);
+  var nF1 = P1.log.fetches.length, atP = Date.parse(FRESH), cbP = Dp.toChartBars("D", Dp.finalDaily(hs.bars, atP, false)), qP = { bars: QQQP.bars, asOf: atP };
+  if (hasSet(P1)) P1.AC.setModel("9");
+  await flush();
+  var k9 = mpChip(pp1.readout.innerHTML), want9 = Dp.marksFor("D", cbP, ACMp.markersOf({ symbol: "NVDA", provider: "NVDA", bars: hs.bars, asOf: atP, qqq: qP, model: "9" }), ACMp.ARROW);
+  t("setModel(\"9\") → no request · SMA200 drawn, SMA225 hidden (series + button) · chip M9 + ลองดู · hover: the system uses Model 8 on NVDA",
+    hasSet(P1) && P1.log.fetches.length === nF1 && mpVis(ch1, "sma200") && !mpVis(ch1, "sma225") && pp1.line("sma200").hidden === false && pp1.line("sma225").hidden === true &&
+    k9 && k9.tag === "M9" && k9.trial && k9.title.indexOf("ระบบใช้ Model 8 กับ NVDA") >= 0, { fetches: P1.log.fetches.slice(nF1), chip: k9 });
+  t("…arrows = Model 9's (marksFor on markersOf model 9) · the button says Model 9 แบบการ์ดคริปโต · the D note says การ์ดคริปโต",
+    jsq(lastApi(P1.log).markers) === jsq(want9) && want9.every(function (m) { return m.model === "9"; }) && /Model 9 แบบการ์ดคริปโต/.test(pp1.line("arrows").title) && /การ์ดคริปโต/.test(pp1.note.textContent),
+    { got: lastApi(P1.log).markers.slice(-2), want: want9.slice(-2), title: pp1.line("arrows").title, note: pp1.note.textContent });
+  if (hasSet(P1)) P1.AC.setModel("7C");
+  await flush();
+  var k7 = mpChip(pp1.readout.innerHTML), want7 = Dp.marksFor("D", cbP, ACMp.markersOf({ symbol: "NVDA", provider: "NVDA", bars: hs.bars, asOf: atP, qqq: qP, model: "7C" }), ACMp.ARROW);
+  t("setModel(\"7C\") → chip 7C + ลองดู · SMA200 drawn · arrows = 7C's · the button says Model 7C แบบหน้า /model7c · the note แบบหน้า /model7c",
+    k7 && k7.tag === "7C" && k7.trial && mpVis(ch1, "sma200") && !mpVis(ch1, "sma225") && jsq(lastApi(P1.log).markers) === jsq(want7) && want7.length > 0 &&
+    /Model 7C แบบหน้า \/model7c/.test(pp1.line("arrows").title) && /แบบหน้า \/model7c/.test(pp1.note.textContent), { chip: k7, title: pp1.line("arrows").title, n: want7.length });
+  var m7 = want7[want7.length - 1], i7 = cbP.map(function (b) { return b.time; }).indexOf(m7 ? m7.time : "");
+  ch1.crosshair.forEach(function (f) { f({ point: { x: 1, y: 1 }, logical: i7 }); });
+  t("…the readout names a 7C arrow under the cursor as · Model 7C", i7 >= 0 && pp1.readout.innerHTML.indexOf(" · Model 7C</span>") > 0, pp1.readout.innerHTML.slice(-200));
+  ch1.crosshair.forEach(function (f) { f({}); });
+  var sets7 = lastApi(P1.log).sets;
+  if (hasSet(P1)) { P1.AC.setModel("7C"); P1.AC.setModel("x"); P1.AC.setModel(9); }
+  await flush();
+  t("setModel with the same model / an unknown one → nothing changes (chip 7C, no redraw of the arrows)", (mpChip(pp1.readout.innerHTML) || {}).tag === "7C" && lastApi(P1.log).sets === sets7, lastApi(P1.log).sets - sets7);
+  P1.AC.mount(page(P1, true).host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH, model: "8" }));
+  await flush();
+  t("a re-mount of the same data with model 8 → re-attached (same chart, no request) and back on Model 8", P1.log.charts.length === 1 && P1.log.fetches.length === nF1 &&
+    (mpChip(P1.document.getElementById("a360Readout").innerHTML) || {}).tag === "M8" && mpVis(ch1, "sma225") && !mpVis(ch1, "sma200"), { charts: P1.log.charts.length, rd: P1.document.getElementById("a360Readout").innerHTML.slice(0, 160) });
+  if (hasSet(P1)) P1.AC.setModel("7C");
+  P1.AC.setTimeframe("1h"); await flush();
+  var p1h7 = P1.log.pending.filter(function (p) { return /interval=1h/.test(p.url); })[0];
+  if (p1h7) p1h7.answer(p1h(200, 30));
+  await flush();
+  t("1h on 7C → the note says (สัญญาณ Model 7C ใช้แท่งรายวัน)", /\(สัญญาณ Model 7C ใช้แท่งรายวัน\)/.test(P1.document.getElementById("a360Note").textContent), P1.document.getElementById("a360Note").textContent);
+
+  var P2 = boot({ model: true }), pp2 = page(P2, true);
+  P2.AC.mount(pp2.host, opts({ symbol: "BTC-USD", providerSymbol: "BTC-USD", dailyBars: dailyBars(300, "2026-12-29"), dailyFetchedAt: FRESH, model: "9" }));
+  await flush();
+  var kb9 = mpChip(pp2.readout.innerHTML);
+  t("BTC on 9 (its own model) → M9 with no ลองดู · no QQQ request", kb9 && kb9.tag === "M9" && !kb9.trial && qqqAsks(P2.log) === 0, { chip: kb9, q: qqqAsks(P2.log) });
+  if (hasSet(P2)) P2.AC.setModel("8");
+  await flush();
+  var kb8 = mpChip(pp2.readout.innerHTML);
+  t("BTC setModel(\"8\") → QQQ asked once · chip M8 + ลองดู (the system uses Model 9) · the arrows button says weekend / US-holiday crosses do not count",
+    qqqAsks(P2.log) === 1 && kb8 && kb8.tag === "M8" && kb8.trial && kb8.title.indexOf("ระบบใช้ Model 9 กับ BTC-USD") >= 0 && /ครึ่งไม้ไม่นับวันที่ EMA ตัดขึ้นวันเสาร์-อาทิตย์หรือวันหยุดตลาดหุ้นสหรัฐ/.test(pp2.line("arrows").title),
+    { q: qqqAsks(P2.log), chip: kb8, title: pp2.line("arrows").title });
+  var P2s = boot({ model: true }), pp2s = page(P2s, true);
+  P2s.AC.mount(pp2s.host, opts({ symbol: "SOL-USD", providerSymbol: "SOL-USD", dailyBars: dailyBars(300, "2026-12-29"), dailyFetchedAt: FRESH, model: "8" }));
+  await flush();
+  var ks = mpChip(pp2s.readout.innerHTML);
+  t("SOL-USD on 8 (no system model) → a chip M8 + ลองดู · the hover says the system has no model for SOL-USD · QQQ asked", ks && ks.tag === "M8" && ks.trial && ks.title.indexOf("ระบบยังไม่ใช้ model กับ SOL-USD") >= 0 && qqqAsks(P2s.log) === 1, { chip: ks, q: qqqAsks(P2s.log) });
+
+  // Review Focus 1: a switch while the arrows still wait for their frame → the last model's arrows, never the earlier one's
+  var P3 = boot({ model: true }), pp3 = page(P3, true), rafs3 = [];
+  P3.window.requestAnimationFrame = function (f) { rafs3.push(f); return rafs3.length; };
+  P3.AC.mount(pp3.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH, model: "8" }));
+  rafs3.splice(0).forEach(function (f) { f(); });
+  await wait(5);
+  if (hasSet(P3)) { P3.AC.setModel("7C"); P3.AC.setModel("9"); }
+  rafs3.splice(0).forEach(function (f) { f(); });
+  await wait(5);
+  var want3 = Dp.marksFor("D", cbP, ACMp.markersOf({ symbol: "NVDA", provider: "NVDA", bars: hs.bars, asOf: atP, qqq: null, model: "9" }), ACMp.ARROW);
+  t("setModel twice before the frame runs (7C then 9) → after the frame the arrows are Model 9's only", hasSet(P3) && want3.length > 0 && jsq(lastApi(P3.log).markers) === jsq(want3) &&
+    lastApi(P3.log).markers.every(function (m) { return m.model === "9" && (m.kind === "BUY" || m.kind === "SELL"); }), { got: lastApi(P3.log).markers.slice(-2), want: want3.slice(-2) });
+
+  // Review Focus 3: the user's hidden lines survive switches, and a switch never writes the prefs
+  var P4 = boot({ model: true }), pp4 = page(P4, true);
+  P4.store.assetChart_v1 = JSON.stringify({ tf: "D", hidden: ["sma225"] });
+  var pref4 = P4.store.assetChart_v1;
+  P4.AC.mount(pp4.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH, model: "9" }));
+  await flush();
+  if (hasSet(P4)) P4.AC.setModel("8");
+  await flush();
+  var ch4 = P4.log.charts[0];
+  t("SMA225 hidden by the user + switch to 8 → SMA225 stays hidden, its button shown and off (aria-pressed false) · SMA200 hidden by the model",
+    hasSet(P4) && !mpVis(ch4, "sma225") && pp4.line("sma225").hidden === false && pp4.line("sma225").classList.contains("is-off") && pp4.line("sma225").getAttribute("aria-pressed") === "false" &&
+    !mpVis(ch4, "sma200") && pp4.line("sma200").hidden === true, { v225: mpVis(ch4, "sma225"), h225: pp4.line("sma225").hidden, v200: mpVis(ch4, "sma200") });
+  if (hasSet(P4)) P4.AC.setModel("9");
+  await flush();
+  t("…switching never writes the prefs (assetChart_v1 unchanged)", P4.store.assetChart_v1 === pref4, P4.store.assetChart_v1);
+  click(pp4.line("sma200"));
+  t("…a line the user hides on 9 is remembered as before (SMA200 hidden · prefs hold sma200 + sma225)", !mpVis(ch4, "sma200") && JSON.parse(P4.store.assetChart_v1).hidden.indexOf("sma200") >= 0 && JSON.parse(P4.store.assetChart_v1).hidden.indexOf("sma225") >= 0, P4.store.assetChart_v1);
+
+  var P5 = boot({ model: true }), pp5 = page(P5, true), e6b = null;
+  try { P5.AC.setModel && P5.AC.setModel("9"); } catch (e) { e6b = e; }
+  P5.AC.mount(pp5.host, opts({ symbol: "NVDA", providerSymbol: "NVDA", dailyBars: hs.bars, dailyFetchedAt: FRESH }));
+  await flush();
+  var ch5 = P5.log.charts[0];
+  t("setModel before any mount → no throw · a mount without opts.model (/asset) draws all four lines, hides no button, chip M8 without ลองดู",
+    !e6b && LK.every(function (k) { return mpVis(ch5, k) && pp5.line(k).hidden === false; }) && (mpChip(pp5.readout.innerHTML) || {}).tag === "M8" && !(mpChip(pp5.readout.innerHTML) || {}).trial, { e: String(e6b), vis: LK.map(function (k) { return mpVis(ch5, k); }) });
+
   console.log("== the asset page (asset-page.js + asset-chart.js together) ==");
   var PG = bootPage();
   await flush();

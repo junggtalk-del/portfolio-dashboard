@@ -269,5 +269,167 @@ var q1500 = { bars: bars(D1500, D1500.map(function (_, i) { return Math.round((2
 var t0 = Date.now(), big = mk({ symbol: "X", bars: bars(D1500, path_(7, 1500)), asOf: ASOF, qqq: q1500 }), took = Date.now() - t0;
 t("1500 weekday closes + QQQ: markersOf in < 1500 ms (Node) — took " + took + " ms", hasMarkers && Array.isArray(big) && big.length > 0 && took < 1500, took);
 
+// ============================================================
+// 2027-01-02 acm-4 — the /chart model picker (docs/superpowers/specs/2027-01-02-chart-model-picker-design.md): input.model
+// "7C" | "8" | "9" answers that model for any asset · no model = the automatic answer above, unchanged
+// ============================================================
+console.log("== zones7C = /model7c's zonesOf (lib/public-7c-signals.js) ==");
+var hasZ7 = typeof M.zones7C === "function";
+var z7Sets = [1, 2, 3, 4, 5].map(function (sd) { return path_(sd, 400); }).concat([climb.slice(-150), (function () { var c = path_(9, 300); c[240] = null; c[250] = ""; c[260] = NaN; return c; })()]);
+t("zones7C(closes) = P7.zonesOf(closes) on 5 generated paths · 150 closes · closes with null / \"\" / NaN", hasZ7 && z7Sets.every(function (c) { return JSON.stringify(M.zones7C(c)) === JSON.stringify(P7.zonesOf(c)); }));
+t("MODELS = [\"7C\", \"8\", \"9\"] · VERSION acm-4", JSON.stringify(M.MODELS) === JSON.stringify(["7C", "8", "9"]) && M.VERSION === "acm-4", [M.MODELS, M.VERSION]);
+
+console.log("== explicit model on a stock (NVDA) ==");
+function lastOf(a) { for (var i = a.length - 1; i >= 0; i--) if (a[i] != null) return a[i]; return null; }
+var e7 = [], e9 = [], k7 = {}, same8 = true, trial7 = true;
+for (var s6 = 1; s6 <= 10; s6++) {
+  var b6 = bars(D400, path_(s6, 400)), s6c = E.cleanSeries(b6, ASOF), c6 = s6c.map(function (p) { return p[1]; });
+  var in6 = { symbol: "NVDA", provider: "NVDA", bars: b6, asOf: ASOF, qqq: Q };
+  // 7C: the zone of /model7c · the arrows = /model7c's walk on its zones
+  var z7 = P7.zonesOf(c6), days7 = [];
+  s6c.forEach(function (p, i) { if (z7[i]) days7.push({ date: p[0], zone: z7[i] }); });
+  var want7 = P7.walk(days7).events.map(function (ev) { return { date: ev.date, kind: ev.kind, model: "7C" }; });
+  var b7 = M.badgeOf(Object.assign({ model: "7C" }, in6)), m7 = M.markersOf(Object.assign({ model: "7C" }, in6));
+  want7.forEach(function (w) { k7[w.kind] = true; });
+  if (!b7 || b7.model !== "7C" || b7.smaN !== 200 || b7.kind !== lastOf(z7) || b7.zone !== lastOf(z7) || JSON.stringify(m7) !== JSON.stringify(want7)) e7.push({ seed: s6, kind: b7 && b7.kind, want: lastOf(z7), m: m7 && m7.length, w: want7.length });
+  if (!b7 || b7.trial !== true || b7.systemModel !== "8") trial7 = false;
+  // 8: the automatic answer (the stock's own model) — the same object, trial false
+  var a8 = M.badgeOf(in6), x8 = M.badgeOf(Object.assign({ model: "8" }, in6));
+  if (JSON.stringify(a8) !== JSON.stringify(x8) || !x8 || x8.trial !== false || JSON.stringify(M.markersOf(in6)) !== JSON.stringify(M.markersOf(Object.assign({ model: "8" }, in6)))) same8 = false;
+  // 9: the card's rule (SystemTradingCrypto.zonesOf) on the stock's closes · arrows on the first day of a BUY / SELL run
+  var z9 = C.zonesOf(c6), want9 = [];
+  s6c.forEach(function (p, i) { if ((z9[i] === "BUY" || z9[i] === "SELL") && (i === 0 || z9[i - 1] !== z9[i])) want9.push({ date: p[0], kind: z9[i], model: "9" }); });
+  var b9 = M.badgeOf(Object.assign({ model: "9" }, in6)), m9 = M.markersOf(Object.assign({ model: "9" }, in6));
+  if (!b9 || b9.model !== "9" || b9.smaN !== 200 || b9.kind !== lastOf(z9) || b9.trial !== true || JSON.stringify(m9) !== JSON.stringify(want9)) e9.push({ seed: s6, kind: b9 && b9.kind, want: lastOf(z9), m: m9 && m9.length, w: want9.length });
+}
+t("7C on 10 stocks: zone = last /model7c zone · SMA200 · arrows = P7.walk events tagged 7C", hasZ7 && e7.length === 0, e7.slice(0, 3));
+t("…the 7C arrows reach BUY · REDUCE · TOPUP · SELL across the seeds", k7.BUY && k7.REDUCE && k7.TOPUP && k7.SELL, k7);
+t("…7C on a stock is a what-if: trial true · systemModel 8", trial7);
+t("8 on a stock = the automatic answer (badge + arrows identical) · trial false", same8);
+t("9 on 10 stocks: zone = last SystemTradingCrypto.zonesOf · SMA200 · arrows = first day of each BUY / SELL run · trial true", e9.length === 0, e9.slice(0, 3));
+var nv7 = M.badgeOf({ symbol: "NVDA", provider: "NVDA", bars: bars(D400, path_(3, 400)), asOf: ASOF, qqq: Q, model: "7C" });
+t("7C hover: opens with Model 7C · names SMA200 · says the system uses Model 8 on NVDA and this is a try, second to last", nv7 && /^Model 7C · /.test(nv7.title) && /SMA200/.test(nv7.title) && !/SMA225/.test(nv7.title) &&
+  nv7.title.split("\n").slice(-2)[0] === "ระบบใช้ Model 8 กับ NVDA — นี่คือการลองดู ไม่ใช่สัญญาณที่ระบบใช้", nv7 && nv7.title);
+var nv8 = M.badgeOf({ symbol: "NVDA", provider: "NVDA", bars: bars(D400, path_(3, 400)), asOf: ASOF, qqq: Q, model: "8" });
+t("…8 on NVDA (its own model) has no try line", nv8 && nv8.title.indexOf("นี่คือการลองดู") < 0);
+var xssTry = M.badgeOf({ symbol: "<img src=x onerror=1>", provider: "NVDA", bars: bars(D400, climb), asOf: ASOF, qqq: Q, model: "7C" });
+t("the try line names the symbol with ticker characters only (no markup from a URL)", xssTry && xssTry.trial === true && xssTry.title.indexOf("<") < 0 && xssTry.title.indexOf("นี่คือการลองดู") >= 0, xssTry && xssTry.title);
+t("an unknown model (\"7\", 9, null) → the automatic answer", ["7", 9, null, "x"].every(function (mv) {
+  var inp = { symbol: "NVDA", provider: "NVDA", bars: bars(D400, path_(3, 400)), asOf: ASOF, qqq: Q };
+  return JSON.stringify(M.badgeOf(Object.assign({ model: mv }, inp))) === JSON.stringify(M.badgeOf(inp));
+}));
+
+console.log("== explicit model on BTC / ETH · a 24-hour pair ==");
+var c9Same = true;
+[61, 62, 63].forEach(function (sd) {
+  var cb6 = bars(DC, path_(sd, 400));
+  ["BTC-USD", "ETH-USD"].forEach(function (tk) {
+    var inp = { symbol: tk, provider: tk, bars: cb6, asOf: ASOF, qqq: null };
+    var x = M.badgeOf(Object.assign({ model: "9" }, inp));
+    if (JSON.stringify(x) !== JSON.stringify(M.badgeOf(inp)) || !x || x.trial !== false || x.systemModel !== "9") c9Same = false;
+    if (JSON.stringify(M.markersOf(Object.assign({ model: "9" }, inp))) !== JSON.stringify(oracle9(E.cleanSeries(cb6, ASOF, { allDay: true }), tk))) c9Same = false;
+  });
+});
+t("9 on BTC / ETH = the automatic answer = the card (badge · arrows = the card replay) · trial false", c9Same);
+// a coin's 31 Dec bar at 23:00Z 31 Dec: final for a stock (22:00Z) but not for a 24-hour market (00:00Z 1 Jan)
+var coin31 = bars(datesBack(401, "2026-12-31", true), climb.concat([1])), at2300 = Date.parse("2026-12-31T23:00:00Z");
+var btc8 = M.badgeOf({ symbol: "BTC-USD", provider: "BTC-USD", bars: coin31, asOf: at2300, qqq: Q, model: "8" });
+var btc7 = M.badgeOf({ symbol: "BTC-USD", provider: "BTC-USD", bars: coin31, asOf: at2300, qqq: Q, model: "7C" });
+t("8 / 7C on BTC read the 24-hour close: at 23:00Z the 31 Dec bar is not final → judged on 30 Dec (BUY) · trial true · systemModel 9",
+  btc8 && btc8.date === "2026-12-30" && btc8.kind === "BUY" && btc8.trial === true && btc8.systemModel === "9" && btc8.model === "8" &&
+  btc7 && btc7.date === "2026-12-30" && btc7.kind === "BUY", [btc8 && btc8.date, btc8 && btc8.kind, btc7 && btc7.date]);
+var m8coin = M.markersOf({ symbol: "BTC-USD", provider: "BTC-USD", bars: coin31, asOf: at2300, qqq: Q, model: "8" });
+t("…and no arrow on that open bar", Array.isArray(m8coin) && m8coin.every(function (m) { return m.date !== "2026-12-31" && m.model === "8"; }), m8coin && m8coin.slice(-2));
+var sol8 = M.badgeOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: solB, asOf: ASOF, qqq: Q, model: "8" });
+t("SOL-USD on 8 (no system model): a label · trial true · systemModel null · the hover says the system has no model for SOL-USD",
+  sol8 && sol8.model === "8" && sol8.trial === true && sol8.systemModel === null && sol8.title.indexOf("ระบบยังไม่ใช้ model กับ SOL-USD — นี่คือการลองดู") >= 0, sol8 && sol8.title);
+t("…SOL-USD with no model stays null / [] (the automatic answer)", M.badgeOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: solB, asOf: ASOF, qqq: Q }) === null &&
+  JSON.stringify(M.markersOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: solB, asOf: ASOF, qqq: Q })) === "[]");
+t("SOL-USD on 7C / 9 → arrows tagged 7C / 9", ["7C", "9"].every(function (mv) { var m = M.markersOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: solB, asOf: ASOF, qqq: null, model: mv }); return Array.isArray(m) && m.length > 0 && m.every(function (x) { return x.model === mv; }); }));
+
+console.log("== Model 8 on a 24-hour asset: a half lot crossed on a Saturday / Sunday does not count ==");
+// a long slide (far under SMA 225 — the zone stays SELL, no all-three), then a bounce: EMA 12 crosses up on bar x · `after`
+// = the closes that follow the cross · the dates are shifted so the cross lands on `crossDate`
+var TI = global.AITechnicalIndicators;
+function crossCase(crossDate, after) {
+  var c = [];
+  for (var i = 0; i < 320; i++) c.push(Math.round(300 * Math.pow(0.997, i) * 100) / 100);
+  for (var k = 0; k < 30; k++) {
+    c.push(Math.round(c[c.length - 1] * 1.02 * 100) / 100);
+    var e12 = TI.calculateEMA(c, 12), e26 = TI.calculateEMA(c, 26), n = c.length;
+    if (e12[n - 1] > e26[n - 1] && e12[n - 2] <= e26[n - 2]) break;
+  }
+  var x = c.length - 1;
+  after.forEach(function (st) { c.push(Math.round(c[c.length - 1] * (1 + st) * 100) / 100); });
+  var t0 = Date.parse(crossDate + "T00:00:00Z") - x * DAY;
+  var dates = c.map(function (_, j) { return new Date(t0 + j * DAY).toISOString().slice(0, 10); });
+  return { b: bars(dates, c), cross: crossDate, dates: dates, x: x };
+}
+function dow(d) { return new Date(Date.parse(d + "T00:00:00Z")).getUTCDay(); }
+var SAT = "2026-12-12", TUE = "2026-12-15";
+var weekOk = dow(SAT) === 6 && dow(TUE) === 2;
+var openSat = crossCase(SAT, [0.01, 0.01]), openTue = crossCase(TUE, [0.01, 0.01]);   // open on day 3 (the close two days after the cross)
+var bSat = M.badgeOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: openSat.b, asOf: ASOF, qqq: Q, model: "8" });
+var bTue = M.badgeOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: openTue.b, asOf: ASOF, qqq: Q, model: "8" });
+t("control: EMA 12 crossed up on a Tuesday (QQQ above SMA 150) → ◑ ครึ่งไม้ day 3", weekOk && bTue && bTue.kind === "HALF" && bTue.since === TUE && bTue.day === 3, bTue && { kind: bTue.kind, since: bTue.since, day: bTue.day });
+t("the same cross on a Saturday → no half lot (the zone) · the hover says the weekend cross does not count",
+  weekOk && bSat && bSat.kind === bSat.zone && bSat.kind !== "HALF" && bSat.title.indexOf("EMA12 ตัดขึ้นวันเสาร์-อาทิตย์ — QQQ ไม่มีราคาปิดวันนั้น ไม่นับครึ่งไม้") >= 0, bSat && { kind: bSat.kind, zone: bSat.zone, title: bSat.title });
+// broken: up two days, then down until EMA 12 turns under EMA 26 — on a weekday
+var brokeDrops = [0.01, 0.01, -0.05, -0.05, -0.05, -0.05];
+var brkSat = crossCase(SAT, brokeDrops), brkTue = crossCase(TUE, brokeDrops);
+var mSat = M.markersOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: brkSat.b, asOf: ASOF, qqq: Q, model: "8" });
+var mTue = M.markersOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: brkTue.b, asOf: ASOF, qqq: Q, model: "8" });
+t("control arrows: a Tuesday cross → ◑ HALF on the cross day and a sell arrow when it broke", mTue.some(function (m) { return m.kind === "HALF" && m.date === TUE; }) &&
+  mTue.some(function (m) { return (m.kind === "SELL" || m.kind === "HALFSELL") && m.date > TUE; }), mTue.slice(-3));
+t("a Saturday cross → no HALF, no HALFSELL, no sell arrow from its break (nothing after the cross)", mSat.every(function (m) { return m.date < SAT; }), mSat.slice(-3));
+var mSatBtc = M.markersOf({ symbol: "BTC-USD", provider: "BTC-USD", bars: brkSat.b, asOf: ASOF, qqq: Q, model: "8" });
+t("…the same on BTC-USD under 8", mSatBtc.every(function (m) { return m.date < SAT; }), mSatBtc.slice(-3));
+var stockSat = M.badgeOf({ symbol: "NVDA", provider: "NVDA", bars: openTue.b, asOf: ASOF, qqq: Q, model: "8" });
+t("a stock is never weekend-filtered (the filter is 24-hour assets only)", stockSat && stockSat.title.indexOf("วันเสาร์-อาทิตย์") < 0);
+// final review 2027-01-02 (Important 1): a US market holiday is the same case — QQQ has no close on a weekday (Thanksgiving
+// 2026-11-26) yet has closes after it → the chip said ครึ่งไม้ while the arrows never did (and a lone sell arrow later)
+var THU = "2026-11-26", QH = { bars: Q.bars.filter(function (b) { return b.date !== THU; }), asOf: Q.asOf };
+var holOk = dow(THU) === 4 && Q.bars.some(function (b) { return b.date === THU; }) && QH.bars.length === Q.bars.length - 1;
+var openThu = crossCase(THU, [0.01, 0.01]), brkThu = crossCase(THU, brokeDrops);
+var bHolCtl = M.badgeOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: openThu.b, asOf: ASOF, qqq: Q, model: "8" });
+t("control: a Thursday cross with a QQQ close that day → ◑ ครึ่งไม้ day 3 (the rule keys on QQQ's missing close, not the weekday)",
+  holOk && bHolCtl && bHolCtl.kind === "HALF" && bHolCtl.since === THU && bHolCtl.day === 3, bHolCtl && { kind: bHolCtl.kind, since: bHolCtl.since });
+var bHol = M.badgeOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: openThu.b, asOf: ASOF, qqq: QH, model: "8" });
+t("the same cross on a US market holiday (QQQ has no close that day, closes after it) → no half lot · the hover names the day the US market was closed",
+  holOk && bHol && bHol.kind === bHol.zone && bHol.kind !== "HALF" &&
+  bHol.title.indexOf("EMA12 ตัดขึ้น 26 พ.ย. 2026 วันที่ตลาดหุ้นสหรัฐปิด — QQQ ไม่มีราคาปิดวันนั้น ไม่นับครึ่งไม้") >= 0 && bHol.title.indexOf("QQQ: ยังไม่รู้ราคา") < 0,
+  bHol && { kind: bHol.kind, zone: bHol.zone, title: bHol.title });
+var mHol = M.markersOf({ symbol: "BTC-USD", provider: "BTC-USD", bars: brkThu.b, asOf: ASOF, qqq: QH, model: "8" });
+var mHolCtl = M.markersOf({ symbol: "BTC-USD", provider: "BTC-USD", bars: brkThu.b, asOf: ASOF, qqq: Q, model: "8" });
+t("…arrows: a holiday cross → no HALF, no HALFSELL, no lone sell arrow from its break · control (QQQ close that day) → ◑ HALF on the cross day",
+  holOk && mHol.every(function (m) { return m.date < THU; }) && mHolCtl.some(function (m) { return m.kind === "HALF" && m.date === THU; }), { hol: mHol.slice(-3), ctl: mHolCtl.slice(-3) });
+var qEnds = { bars: Q.bars.filter(function (b) { return b.date < THU; }), asOf: Q.asOf };
+var bEnds = M.badgeOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: openThu.b, asOf: ASOF, qqq: qEnds, model: "8" });
+t("QQQ that simply ends before the cross (not known yet) stays \"QQQ: ยังไม่รู้ราคา\" — not the market-closed line",
+  bEnds && bEnds.kind !== "HALF" && /QQQ: ยังไม่รู้ราคา/.test(bEnds.title) && bEnds.title.indexOf("ตลาดหุ้นสหรัฐปิด") < 0, bEnds && bEnds.title);
+var stockHol = M.badgeOf({ symbol: "NVDA", provider: "NVDA", bars: openThu.b, asOf: ASOF, qqq: QH, model: "8" });
+t("a stock is never holiday-filtered either (24-hour assets only · /asset unchanged)", stockHol && stockHol.title.indexOf("ตลาดหุ้นสหรัฐปิด") < 0, stockHol && stockHol.title);
+// Review Focus 4: QQQ missing (its fetch failed) on a 24-hour asset under 8 → no half lot, the QQQ line, no throw
+var noQ = null;
+try { noQ = M.badgeOf({ symbol: "SOL-USD", provider: "SOL-USD", bars: openTue.b, asOf: ASOF, qqq: null, model: "8" }); } catch (e) { noQ = { threw: e.message }; }
+t("QQQ missing on SOL-USD under 8 → no half lot · the hover says QQQ is unknown · no throw", noQ && noQ.kind !== "HALF" && /QQQ: ยังไม่รู้ราคา/.test(noQ.title || ""), noQ);
+
+console.log("== too few closes for the model's SMA (Review Focus 5) ==");
+var few = bars(D400.slice(-180), climb.slice(-180)), fewOk = true, fewInfo = [];
+["7C", "8", "9"].forEach(function (mv) {
+  var b = M.badgeOf({ symbol: "NEW", provider: "NEW", bars: few, asOf: ASOF, qqq: Q, model: mv }), m = M.markersOf({ symbol: "NEW", provider: "NEW", bars: few, asOf: ASOF, qqq: Q, model: mv });
+  var need = mv === "8" ? "อย่างน้อย 225 วัน" : "อย่างน้อย 200 วัน";
+  fewInfo.push([mv, b && b.kind, b && b.smaN, m && m.length]);
+  if (!b || b.kind !== null || b.label !== "สัญญาณไม่ครบ" || b.title.indexOf(need) < 0 || !Array.isArray(m) || m.length !== 0) fewOk = false;
+});
+t("180 closes → สัญญาณไม่ครบ naming 200 days (7C / 9) and 225 (8) · no arrows", fewOk, fewInfo);
+var oddX = [];
+["7C", "9"].forEach(function (mv) {
+  [null, {}, { bars: "x" }, { bars: [null, 5, { date: "x", close: "y" }] }].forEach(function (inp) {
+    try { var i2 = inp ? Object.assign({ model: mv }, inp) : inp; var r = M.badgeOf(i2), m = M.markersOf(i2); oddX.push((r === null ? "null" : "kind:" + r.kind) + "/" + (Array.isArray(m) && !m.length ? "[]" : "x")); } catch (e) { oddX.push("threw " + e.message); }
+  });
+});
+t("7C / 9 with odd input → null / [] — never a throw", oddX.every(function (x) { return x === "null/[]"; }), oddX);
+
 console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed");
 process.exit(fail ? 1 : 0);

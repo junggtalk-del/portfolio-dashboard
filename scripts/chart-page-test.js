@@ -8,6 +8,8 @@
 //   · no bars (unknown name / price source down) → one message + "ลองใหม่" · not kept in "เปิดล่าสุด"
 //   · only the newest pick draws (Review Focus 1) · the symbol box sits inside the chart card (full screen, Review Focus 2)
 //   · a short history still draws (Review Focus 3) · no snapshot / no BigCache never throws
+//   · cp-2 (2027-01-02) the model picker 7C · 8 · 9: a new symbol starts on the system's model (none → 8), the same symbol
+//     keeps the pick, a failed open changes nothing, a press → AssetChart.setModel with no fetch (the real AssetChartModel)
 "use strict";
 var fs = require("fs");
 var path = require("path");
@@ -93,7 +95,7 @@ var IDS = { tf: "cpTf", readout: "cpReadout", lines: "cpLines", note: "cpNote", 
 //   o.bigCache: undefined → BigCache missing · a function(key) → its answer (a value, a Promise, or throws)
 function boot(o) {
   o = o || {};
-  var log = { fetches: [], pending: [], mounts: [], disposes: 0, replace: [], bc: [] };
+  var log = { fetches: [], pending: [], mounts: [], disposes: 0, replace: [], bc: [], setModel: [] };
   var body = new El("body"), main = new El("main", { id: "chartPage", class: "asset-360 chart-page" });
   body.appendChild(main);
   var winL = {};
@@ -116,6 +118,7 @@ function boot(o) {
     AssetChart: o.noAssetChart ? undefined : {
       mount: function (host, opts) { log.mounts.push({ host: host, opts: opts }); },
       dispose: function () { log.disposes++; },
+      setModel: o.noSetModel ? undefined : function (m) { log.setModel.push(m); },
       isFullscreen: function () { return false; },
       data: { loadPrefs: function () { return { tf: "D", hidden: [] }; } }
     },
@@ -132,7 +135,8 @@ function boot(o) {
   if (typeof o.bigCache === "function") win.BigCache = { get: function (k) { log.bc.push(k); return o.bigCache(k); } };
   win.window = win; win.self = win;
   var ctx = vm.createContext(win), ok = true;
-  ["foreign-sleeve.js", "asset-chart-picker.js", "chart-symbols.js", "chart-page.js"].forEach(function (f) {
+  // the real AssetChartModel (its modelFor picks the default model) unless o.noModel — the page without it
+  ["foreign-sleeve.js", "asset-chart-picker.js", "chart-symbols.js"].concat(o.noModel ? [] : ["asset-chart-model.js"]).concat(["chart-page.js"]).forEach(function (f) {
     try { vm.runInContext(read(f), ctx, { filename: f }); } catch (e) { ok = false; console.log("   could not run " + f + ": " + e.message); }
   });
   function $(id) { return document.getElementById(id); }
@@ -154,7 +158,7 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
 (async function () {
   console.log("== start symbol + mount ==");
   var P = boot({ path: "/chart/DDOG" });
-  t("the page scripts run (ChartPage VERSION cp-1)", P.ok && P.win.ChartPage && P.win.ChartPage.VERSION === "cp-1", P.ok);
+  t("the page scripts run (ChartPage VERSION cp-2)", P.ok && P.win.ChartPage && P.win.ChartPage.VERSION === "cp-2", P.ok);
   if (!P.ok || !P.win.ChartPage) { console.log("\n" + (pass + fail) + " checks · " + pass + " passed · " + fail + " failed"); process.exit(1); }
   var askD = P.ohlc("DDOG");
   t("/chart/DDOG asks the daily OHLC of DDOG once, not cached (cache: no-store)", askD.length === 1 && P.log.fetches.filter(function (f) { return /\/api\/ohlc/.test(f.url); }).length === 1 &&
@@ -381,9 +385,111 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
   await flush();
   t("no AssetChart on the page → a Thai message in the chart box, no throw", /โหลดตัววาดกราฟไม่สำเร็จ/.test(PA.$("cpChart").textContent) && unhandled.length === 0, PA.$("cpChart").textContent);
 
+  console.log("== the model picker (2027-01-02 · cp-2) ==");
+  // the user: "เลือกสินทรัพย์มา แล้วก็จะมี model ที่สินทรัพย์นั้นใช้อยู่ … ถ้าไปเลือกสินทรัพย์ที่ยังไม่มี model ก็ให้ default model8 ไป
+  // แล้วให้สามารถลองเปลี่ยน model เองได้ ซึ่งกราฟกับสัญญาณก็จะเป็นของ model นั้นไป"
+  function mpBox(X) { return X.$("cpModel"); }
+  function mpBtn(X, m) { return mpBox(X) ? mpBox(X).querySelector("[data-model=\"" + m + "\"]") : null; }
+  function mpAll(X) { return mpBox(X) ? mpBox(X).querySelectorAll("[data-model]") : []; }
+  function mpPressed(X) { return mpAll(X).filter(function (b) { return b.getAttribute("aria-pressed") === "true"; }).map(function (b) { return b.getAttribute("data-model"); }).join(","); }
+  function mpSys(X) { return mpAll(X).filter(function (b) { return b.classList.contains("is-system"); }).map(function (b) { return b.getAttribute("data-model"); }).join(","); }
+  function mpDots(X) { return mpAll(X).filter(function (b) { return !!b.querySelector(".cp-model-dot"); }).map(function (b) { return b.getAttribute("data-model"); }).join(","); }
+  function mpState(X) { return { pressed: mpPressed(X), sys: mpSys(X), dots: mpDots(X), model: X.win.ChartPage && X.win.ChartPage.model && X.win.ChartPage.model(), set: X.log.setModel }; }
+  function answer(X, sym, n) { X.ohlc(sym)[X.ohlc(sym).length - 1].answer({ bars: bars(n || 300), fetchedAt: "2027-01-01T23:00:00.000Z" }); }
+
+  var M = boot({ path: "/chart/NVDA" });
+  var headIds = [];
+  walkAll(M.$("cpChartCard").querySelector(".cp-head") || new El("div"), function (n) { if (n.id) headIds.push(n.id); });
+  t("#cpModel: role group · aria-label เลือก Model · inside the card header, between the symbol box and the full-screen button",
+    mpBox(M) && mpBox(M).getAttribute("role") === "group" && mpBox(M).getAttribute("aria-label") === "เลือก Model" &&
+    headIds.indexOf("cpSym") >= 0 && headIds.indexOf("cpSym") < headIds.indexOf("cpModel") && headIds.indexOf("cpModel") < headIds.indexOf("cpFs"), headIds);
+  t("…three buttons 7C · 8 · 9 (data-model, type button, gc-btn gc-btn-ghost, aria-pressed)",
+    mpAll(M).map(function (b) { return b.getAttribute("data-model"); }).join(",") === "7C,8,9" &&
+    mpAll(M).every(function (b) { return b.getAttribute("type") === "button" && b.classList.contains("gc-btn") && b.classList.contains("gc-btn-ghost") && b.hasAttribute("aria-pressed"); }));
+  t("before the first chart mounts: no button pressed · the buttons wait (disabled) · ChartPage.model() null",
+    mpPressed(M) === "" && mpAll(M).length === 3 && mpAll(M).every(function (b) { return b.disabled === true; }) && M.win.ChartPage.model() === null, mpState(M));
+  answer(M, "NVDA");
+  await flush();
+  t("/chart/NVDA mounts with model 8 (what the system uses for NVDA) · 8 pressed · ChartPage.model() 8 · the buttons work",
+    M.lastMount() && M.lastMount().opts.model === "8" && mpPressed(M) === "8" && M.win.ChartPage.model() === "8" && mpAll(M).every(function (b) { return b.disabled === false; }), mpState(M));
+  var dot8 = mpBtn(M, "8") && mpBtn(M, "8").querySelector(".cp-model-dot");
+  t("…8 is the system's: class is-system · a dot (i.cp-model-dot, aria-hidden) · title Model 8 · ระบบใช้ตัวนี้กับ NVDA · the other two have none",
+    mpSys(M) === "8" && mpDots(M) === "8" && dot8 && dot8.tagName === "I" && dot8.getAttribute("aria-hidden") === "true" &&
+    mpBtn(M, "8").getAttribute("title") === "Model 8 · ระบบใช้ตัวนี้กับ NVDA" && mpBtn(M, "7C").getAttribute("title") === "Model 7C" && mpBtn(M, "9").getAttribute("title") === "Model 9",
+    [mpSys(M), mpDots(M), mpBtn(M, "8") && mpBtn(M, "8").getAttribute("title"), mpBtn(M, "7C") && mpBtn(M, "7C").getAttribute("title")]);
+  var nFm = M.log.fetches.length, nMm = M.log.mounts.length;
+  if (mpBtn(M, "9")) fire(mpBtn(M, "9"), "click");
+  t("click 9 → AssetChart.setModel(\"9\") once · nothing asked · nothing mounted again · 9 pressed · is-system stays on 8",
+    M.log.setModel.join(",") === "9" && M.log.fetches.length === nFm && M.log.mounts.length === nMm && mpPressed(M) === "9" && mpSys(M) === "8" && M.win.ChartPage.model() === "9", mpState(M));
+  if (mpBtn(M, "9")) fire(mpBtn(M, "9").querySelector("span") || mpBtn(M, "9"), "click");
+  t("…a press on 9 again (on its label) → no second setModel", M.log.setModel.length === 1, mpState(M));
+  M.type("btc"); M.key("Enter");
+  answer(M, "BTC-USD", 400);
+  await flush();
+  t("open BTC → mounts with model 9 · 9 pressed · is-system + dot on 9 · title Model 9 · ระบบใช้ตัวนี้กับ BTC",
+    M.lastMount().opts.symbol === "BTC" && M.lastMount().opts.model === "9" && mpPressed(M) === "9" && mpSys(M) === "9" && mpDots(M) === "9" &&
+    mpBtn(M, "9").getAttribute("title") === "Model 9 · ระบบใช้ตัวนี้กับ BTC" && mpBtn(M, "8").getAttribute("title") === "Model 8", mpState(M));
+  M.type("SOL-USD"); M.key("Enter");
+  answer(M, "SOL-USD", 400);
+  await flush();
+  t("open SOL-USD (the system has no model for it) → mounts with model 8 · 8 pressed · no button is-system · no dot",
+    M.lastMount().opts.symbol === "SOL-USD" && M.lastMount().opts.model === "8" && mpPressed(M) === "8" && mpSys(M) === "" && mpDots(M) === "" &&
+    mpBtn(M, "8").getAttribute("title") === "Model 8", mpState(M));
+
+  // Review Focus 2 · a click while another symbol loads goes to the chart on screen; the new symbol then starts on its own model
+  var R = boot({ path: "/chart/NVDA" });
+  answer(R, "NVDA");
+  await flush();
+  fire(mpBtn(R, "7C"), "click");
+  R.type("AAPL"); R.key("Enter");
+  fire(mpBtn(R, "9"), "click");
+  t("while AAPL loads, the clicks go to the chart on screen (NVDA): setModel 7C then 9", R.log.setModel.join(",") === "7C,9" && R.log.mounts.length === 1, mpState(R));
+  answer(R, "AAPL");
+  await flush();
+  t("…AAPL answers → mounts with AAPL's own model 8 (a new asset starts on its model) · 8 pressed",
+    R.lastMount().opts.symbol === "AAPL" && R.lastMount().opts.model === "8" && mpPressed(R) === "8" && R.win.ChartPage.model() === "8", mpState(R));
+  var R2 = boot({ path: "/chart/NVDA" });
+  answer(R2, "NVDA");
+  await flush();
+  fire(mpBtn(R2, "7C"), "click");
+  R2.type("NVDA"); R2.key("Enter");
+  answer(R2, "NVDA");
+  await flush();
+  t("re-opening NVDA while NVDA shows with 7C picked keeps 7C (the mount carries model 7C · 7C pressed)",
+    R2.log.mounts.length === 2 && R2.lastMount().opts.model === "7C" && mpPressed(R2) === "7C", mpState(R2));
+  R2.type("ZZZZ"); R2.key("Enter");
+  R2.ohlc("ZZZZ")[0].answer({ error: "no data" }, 502);
+  await flush();
+  t("a failed open (ZZZZ, no bars) keeps the pick (7C pressed) · NVDA's mark stays (is-system 8) · nothing mounted",
+    mpPressed(R2) === "7C" && mpSys(R2) === "8" && R2.win.ChartPage.model() === "7C" && R2.log.mounts.length === 2, mpState(R2));
+  fire(mpBtn(R2, "9"), "click");
+  t("…a click after it still goes to NVDA's chart (setModel 9)", R2.log.setModel.join(",") === "7C,9" && mpPressed(R2) === "9", mpState(R2));
+
+  var R3 = boot({ path: "/chart/NVDA" });
+  R3.ohlc("NVDA")[0].answer({ error: "no data" }, 502);
+  await flush();
+  t("the first symbol failing (nothing on screen) leaves the buttons waiting · no button pressed",
+    mpAll(R3).length === 3 && mpAll(R3).every(function (b) { return b.disabled === true; }) && mpPressed(R3) === "", mpState(R3));
+  fire(R3.$("cpRetry"), "click");
+  answer(R3, "NVDA");
+  await flush();
+  t("…ลองใหม่ that loads mounts with NVDA's model 8 · the buttons work", R3.lastMount().opts.model === "8" && mpPressed(R3) === "8" && mpAll(R3).every(function (b) { return !b.disabled; }), mpState(R3));
+
+  var NM = boot({ path: "/chart/NVDA", noModel: true });
+  answer(NM, "NVDA");
+  await flush();
+  t("no AssetChartModel on the page → #cpModel hidden (or absent) · the mount carries no model (the chart's automatic answer) · no throw",
+    NM.ok && (!NM.$("cpModel") || NM.$("cpModel").hidden === true) && NM.lastMount() && !("model" in NM.lastMount().opts) && unhandled.length === 0,
+    NM.lastMount() && Object.keys(NM.lastMount().opts));
+  var NS = boot({ path: "/chart/NVDA", noSetModel: true });
+  answer(NS, "NVDA");
+  await flush();
+  t("an AssetChart without setModel (an older cached file, it cannot switch) → #cpModel hidden too · the mount carries no model",
+    NS.ok && (!NS.$("cpModel") || NS.$("cpModel").hidden === true) && NS.lastMount() && !("model" in NS.lastMount().opts), NS.lastMount() && Object.keys(NS.lastMount().opts));
+
   console.log("== no money ==");
   var bad = [];
-  [P, PL, PZ].forEach(function (X) {
+  [P, PL, PZ, M, R2].forEach(function (X) {
     walkAll(X.doc.body, function (n) {
       ["title", "aria-label", "placeholder"].forEach(function (a) { var v = a === "title" ? (n.title || n.getAttribute("title") || "") : (n.getAttribute(a) || ""); if (/฿/.test(v)) bad.push(a + ": " + v); });
     });
@@ -395,15 +501,20 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
   function at(s) { return H.indexOf(s); }
   t("chart.html exists · lang th · UTF-8 · title Price Chart", /<html lang="th">/.test(H) && /<meta charset="UTF-8" \/>/.test(H) && /<title>Price Chart · AI Investment Mission Control<\/title>/.test(H));
   t("the root: <main id=\"chartPage\" class=\"asset-360 chart-page\"> (the chart card's .asset-360 rules apply)", H.indexOf('<main id="chartPage" class="asset-360 chart-page">') > 0);
-  t("api-auth.js (the app password) in head, before the page script", at('src="/api-auth.js?v=20260620-auth-1"') > 0 && at('src="/api-auth.js?v=20260620-auth-1"') < at("</head>") && at('src="/api-auth.js?v=20260620-auth-1"') < at('src="/chart-page.js?v=20270101-cp-1"'));
-  t("head: mission-control.css → glass-cards.css → asset.css (asset-6) → chart.css (cp-1) · big-cache + data-snapshot + foreign-sleeve",
+  t("api-auth.js (the app password) in head, before the page script", at('src="/api-auth.js?v=20260620-auth-1"') > 0 && at('src="/api-auth.js?v=20260620-auth-1"') < at("</head>") && at('src="/api-auth.js?v=20260620-auth-1"') < at('src="/chart-page.js?v=20270102-cp-2"'));
+  t("head: mission-control.css → glass-cards.css → asset.css (asset-6) → chart.css (cp-2) · big-cache + data-snapshot + foreign-sleeve",
     at("/mission-control.css?v=") > 0 && at("/mission-control.css?v=") < at("/glass-cards.css?v=") && at("/glass-cards.css?v=") < at("/asset.css?v=20270101-asset-6") &&
-    at("/asset.css?v=20270101-asset-6") < at("/chart.css?v=20270101-cp-1") && at('src="/big-cache.js?v=') > 0 && at('src="/data-snapshot.js?v=') > 0 && at('src="/foreign-sleeve.js?v=') > 0);
-  var order = ['src="/technical-indicators.js?v=20260617-action-priority"', 'src="/model8-rules.js?v=20270101-r18-sdt-8"', 'src="/system-trading-engine.js?v=20270101-r18-sdt-8"',
-    'src="/system-trading-crypto.js?v=20270101-r18-sdt-8"', 'src="/asset-chart-model.js?v=20270101-acm-3"', 'src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"',
-    'src="/asset-chart.js?v=20270101-ac-3"', 'src="/asset-chart-picker.js?v=20270101-acp-1"', 'src="/chart-symbols.js?v=20270101-cs-1"', 'src="/chart-page.js?v=20270101-cp-1"', 'src="/app-navigation.js?v=20270101-nav-58"'];
-  t("body scripts in order: indicators → model8-rules → engine → crypto (r18-sdt-8) → acm-3 → LW 5.4.0 (vendored) → ac-3 → picker → cs-1 → cp-1 → nav-58",
+    at("/asset.css?v=20270101-asset-6") < at("/chart.css?v=20270102-cp-2") && at('src="/big-cache.js?v=') > 0 && at('src="/data-snapshot.js?v=') > 0 && at('src="/foreign-sleeve.js?v=') > 0);
+  var order = ['src="/technical-indicators.js?v=20260617-action-priority"', 'src="/model8-rules.js?v=20270102-r19-sdt-8"', 'src="/system-trading-engine.js?v=20270102-r19-sdt-8"',
+    'src="/system-trading-crypto.js?v=20270102-r19-sdt-8"', 'src="/asset-chart-model.js?v=20270102-acm-4"', 'src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"',
+    'src="/asset-chart.js?v=20270102-ac-4"', 'src="/asset-chart-picker.js?v=20270101-acp-1"', 'src="/chart-symbols.js?v=20270101-cs-1"', 'src="/chart-page.js?v=20270102-cp-2"', 'src="/app-navigation.js?v=20270102-nav-59"'];
+  t("body scripts in order: indicators → model8-rules → engine → crypto (r19-sdt-8) → acm-4 → LW 5.4.0 (vendored) → ac-4 → picker → cs-1 → cp-2 → nav-59",
     order.every(function (s, i) { return at(s) > at("<body") && (i === 0 || at(s) > at(order[i - 1])); }) && !/<script[^>]+src="https?:/i.test(H), order.filter(function (s) { return at(s) < 0; }));
+  // 2027-01-02: the model picker moved acm / ac / cp on together — no page may keep an older copy (a cached old file
+  // would not know opts.model / setModel)
+  var OLD_TAGS = ["20270101-acm-3", "20270101-acm-2", "20270101-ac-3", "20270101-ac-2", "20270101-cp-1"];
+  var oldHits = fs.readdirSync(PUB).filter(function (f) { return /\.html$/.test(f); }).filter(function (f) { var s = read(f); return OLD_TAGS.some(function (o) { return s.indexOf("?v=" + o + "\"") >= 0; }); });
+  t("no html still loads acm-3 / acm-2 / ac-3 / ac-2 / cp-1 (asset.html and chart.html moved on together)", oldHits.length === 0, oldHits);
   var vj = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8")), rw = (vj.rewrites || []), src = rw.map(function (r) { return r.source; });
   t("vercel.json: /chart and /chart/(.*) → /chart.html, before the catch-all (which stays last)",
     rw.some(function (r) { return r.source === "/chart" && r.destination === "/chart.html"; }) && rw.some(function (r) { return r.source === "/chart/(.*)" && r.destination === "/chart.html"; }) &&
@@ -414,7 +525,7 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
   var mc = NAV.slice(NAV.indexOf('{ label: "Mission Control"'), NAV.indexOf('{ label: "Portfolio"'));
   t("menu: Mission Control ends with 🕯️ Price Chart right after Macro Dashboard", /\{ p: "\/market-risk", i: "🌐", t: "Macro Dashboard" \},\s*\n(?:\s*\/\/[^\n]*\n)*\s*\{ p: "\/chart", i: "🕯️", t: "Price Chart" \}\s*\n\s*\] \},/.test(mc) && (NAV.match(/\{ p: "\/chart"/g) || []).length === 1, mc);
   t("PAGE_META[\"/chart\"]: Mission Control · 🕯️ Price Chart · its subtitle",
-    NAV.indexOf('"/chart": { category: "Mission Control", title: "🕯️ Price Chart", subtitle: "กราฟราคา · พิมพ์ชื่อหุ้นตัวไหนก็ได้ · ลูกศรสัญญาณ Model 8 / 9" }') > 0);
+    NAV.indexOf('"/chart": { category: "Mission Control", title: "🕯️ Price Chart", subtitle: "กราฟราคา · พิมพ์ชื่อหุ้นตัวไหนก็ได้ · เลือก Model 7C / 8 / 9 · ลูกศรสัญญาณตาม Model" }') > 0);
   var np = /function normalizePath\(pathname\) \{[\s\S]*?\n {2}\}/.exec(NAV), normalizePath = null;
   try { normalizePath = vm.runInNewContext("(" + np[0] + ")"); } catch (e) { normalizePath = null; }
   t("normalizePath: /chart/DDOG → /chart · /chart/ → /chart · /chart → /chart · /charts and /asset/DDOG unchanged · / stays /",
@@ -425,6 +536,14 @@ function walkAll(n, fn) { fn(n); n.children.forEach(function (c) { walkAll(c, fn
     /\.chart-page \.a360-chart-wrap \{[^}]*height: calc\(100vh - 300px\);[^}]*min-height: 420px/.test(CSS) && /\.cp-suggest \{/.test(CSS) && /\.cp-opt/.test(CSS) && /@media \(max-width: 480px\)/.test(CSS));
   t("chart.css: a message over a kept chart floats above it (absolute · z-index · its own background) · the close button has a face",
     /\.cp-fail\.is-over \{[^}]*position: absolute;[^}]*z-index:[^}]*background:/.test(CSS) && /\.cp-fail-x \{/.test(CSS));
+  t("chart.css (cp-2): the model picker is an inline group (.cp-model, [hidden] hides it) · the pick takes the white face (aria-pressed) · the system dot · the ลองดู tag of the chip · the phone row wraps",
+    /\.cp-model \{[^}]*display: inline-flex/.test(CSS) && /\.cp-model\[hidden\] \{[^}]*display: none/.test(CSS) &&
+    /\.cp-model \.gc-btn\[aria-pressed="true"\] \{[^}]*background: #fff/.test(CSS) && /\.cp-model-dot \{/.test(CSS) && /\.a360-mz-try \{/.test(CSS) &&
+    /@media \(max-width: 480px\) \{[\s\S]*\.cp-head \.a360-head-tools \{[^}]*flex-wrap: wrap/.test(CSS));
+  // found in the real page (Task 6 shots): asset.css gives .a360-line display: inline-flex, which beats the hidden
+  // attribute — the other model's line button stayed on screen (SMA200 under Model 8) though its line was gone
+  t("chart.css: a line button of another model is really gone (.a360-line[hidden] → display: none beats asset.css inline-flex)",
+    /\.a360-line\[hidden\] \{[^}]*display: none/.test(CSS));
   t("chart.css: an open list stays above the chart (z-index) · the full-screen card keeps its own height (no calc override)",
     /\.cp-suggest \{[^}]*z-index:/.test(CSS) && /\.chart-page \.a360-chart-card:fullscreen \.a360-chart-wrap,\s*\.chart-page \.a360-chart-card\.a360-fs-on \.a360-chart-wrap \{[^}]*height: auto/.test(CSS));
 

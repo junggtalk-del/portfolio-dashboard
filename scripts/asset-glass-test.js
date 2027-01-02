@@ -359,8 +359,8 @@ var at = function (s) { return HTML.indexOf(s); };
 t("asset.html: technical-indicators.js → lightweight-charts 5.4.0 (vendored) → asset-chart.js → asset-page.js",
   at('src="/technical-indicators.js?v=20260617-action-priority"') > 0 &&
   at('src="/technical-indicators.js?v=20260617-action-priority"') < at('src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"') &&
-  at('src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"') < at('src="/asset-chart.js?v=20270101-ac-3"') &&
-  at('src="/asset-chart.js?v=20270101-ac-3"') < at('src="/asset-page.js?v=' + V.js + '"') && !/cdn|unpkg|jsdelivr/i.test(HTML.match(/<script[^>]*lightweight[^>]*>/i) ? HTML.match(/<script[^>]*lightweight[^>]*>/i)[0] : "cdn"));
+  at('src="/vendor/lightweight-charts/lightweight-charts.standalone.production.js?v=5.4.0"') < at('src="/asset-chart.js?v=20270102-ac-4"') &&
+  at('src="/asset-chart.js?v=20270102-ac-4"') < at('src="/asset-page.js?v=' + V.js + '"') && !/cdn|unpkg|jsdelivr/i.test(HTML.match(/<script[^>]*lightweight[^>]*>/i) ? HTML.match(/<script[^>]*lightweight[^>]*>/i)[0] : "cdn"));
 var CSS = read("asset.css"), CSSB = CSS.replace(/\/\*[\s\S]*?\*\//g, "");
 // ผิวเก่าใต้การ์ดแก้วปิดที่ไฟล์กลาง mission-control.css แล้ว (2026-11-22 integration) — asset.css ไม่ต้องมีสำเนา
 var MCB = read("mission-control.css").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -387,12 +387,12 @@ t("asset.html: foreign-sleeve.js → asset-chart-picker.js (20270101-acp-1) → 
 // ป้าย Model 8 / 7C บนกราฟ (2027-01-01): ชิปเดียวต่อท้าย "SYM · TF" — 6 โทน (ซื้อ · ถือ · ลด 50% · ขาย · ครึ่งไม้ · ไม่ครบ)
 t("asset.css: ชิป .a360-mz มีครบ 6 โทน (is-buy · is-hold · is-reduce · is-sell · is-half · is-none) · ตัวชิปไม่ตัดบรรทัด",
   /\.a360-mz \{[^}]*white-space: nowrap/.test(CSSB) && ["buy", "hold", "reduce", "sell", "half", "none"].every(function (k) { return new RegExp("\\.a360-mz\\.is-" + k + " \\{[^}]*color:").test(CSSB); }));
-t("asset.html: technical-indicators → model8-rules → system-trading-engine → system-trading-crypto (20270101-r18-sdt-8) → asset-chart-model (20270101-acm-3) → asset-chart.js",
-  at('src="/technical-indicators.js?v=') > 0 && at('src="/technical-indicators.js?v=') < at('src="/model8-rules.js?v=20270101-r18-sdt-8"') &&
-  at('src="/model8-rules.js?v=20270101-r18-sdt-8"') < at('src="/system-trading-engine.js?v=20270101-r18-sdt-8"') &&
-  at('src="/system-trading-engine.js?v=20270101-r18-sdt-8"') < at('src="/system-trading-crypto.js?v=20270101-r18-sdt-8"') &&
-  at('src="/system-trading-crypto.js?v=20270101-r18-sdt-8"') < at('src="/asset-chart-model.js?v=20270101-acm-3"') &&
-  at('src="/asset-chart-model.js?v=20270101-acm-3"') < at('src="/asset-chart.js?v='));
+t("asset.html: technical-indicators → model8-rules → system-trading-engine → system-trading-crypto (20270102-r19-sdt-8) → asset-chart-model (20270102-acm-4) → asset-chart.js",
+  at('src="/technical-indicators.js?v=') > 0 && at('src="/technical-indicators.js?v=') < at('src="/model8-rules.js?v=20270102-r19-sdt-8"') &&
+  at('src="/model8-rules.js?v=20270102-r19-sdt-8"') < at('src="/system-trading-engine.js?v=20270102-r19-sdt-8"') &&
+  at('src="/system-trading-engine.js?v=20270102-r19-sdt-8"') < at('src="/system-trading-crypto.js?v=20270102-r19-sdt-8"') &&
+  at('src="/system-trading-crypto.js?v=20270102-r19-sdt-8"') < at('src="/asset-chart-model.js?v=20270102-acm-4"') &&
+  at('src="/asset-chart-model.js?v=20270102-acm-4"') < at('src="/asset-chart.js?v='));
 // ลูกศรสัญญาณ (2027-01-01): ป้ายใน readout ใช้ 4 โทนเดียวกับชิป (ซื้อ · ครึ่งไม้ · ลด 50% · ขาย) · ไม่ตัดบรรทัด · ปุ่มลูกศรมี rule ของตัวเอง
 t("asset.css: ป้ายลูกศร .a360-rd-mark ครบ 4 โทน (is-buy · is-half · is-reduce · is-sell) · ไม่ตัดบรรทัด · .a360-arrow-btn มี rule",
   /\.a360-rd-mark \{[^}]*white-space: nowrap/.test(CSSB) && ["buy", "half", "reduce", "sell"].every(function (k) { return new RegExp("\\.a360-rd-mark\\.is-" + k + " \\{[^}]*color:").test(CSSB); }) &&

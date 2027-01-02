@@ -11,6 +11,10 @@
   // 2027-01-01 ac-2 (/chart): arrows on the candles — AssetChartModel.markersOf (the day each /model8 event or crypto-card
   // zone started), placed by marksFor on D (its day bar) and W / M (the bar holding that day), none on 15m … 12h;
   // a toggle "ลูกศร" (pref hidden "arrows") and the readout names the arrow under the cursor.
+  // 2027-01-02 ac-4 (/chart model picker · spec 2027-01-02-chart-model-picker-design.md): opts.model "7C" | "8" | "9" +
+  // AssetChart.setModel(m) — only that model's lines are drawn (MODEL_LINES · the user's hidden lines still apply), the
+  // chip / arrows / notes are that model's, "ลองดู" when it is not the asset's own model · no request · no opts.model =
+  // the /asset chart, unchanged (all four lines, the asset's own model).
   // ============================================================
   var root = typeof window !== "undefined" ? window : null;
 
@@ -28,6 +32,9 @@
   var INTRADAY = { "15m": true, "1h": true, "4h": true, "12h": true };
   var LINE_KEYS = ["ema12", "ema26", "sma200", "sma225"];
   var PREF_KEYS = LINE_KEYS.concat(["arrows"]);   // what the prefs' hidden list may hold
+  var MODELS = ["7C", "8", "9"];
+  var MODEL_LINES = { "7C": ["ema12", "ema26", "sma200"], "8": ["ema12", "ema26", "sma225"], "9": ["ema12", "ema26", "sma200"] };
+  var ARROW_SRC = { "7C": "แบบหน้า /model7c", "8": "แบบหน้า /model8", "9": "แบบการ์ดคริปโต" };
   var PREFS_KEY = "assetChart_v1";
   var MARK_COLOR = { buy: "#10b981", half: "#6ee7b7", reduce: "#f59e0b", sell: "#f43f5e" };
 
@@ -255,8 +262,12 @@
   function fresh() {
     return { symbol: null, opts: null, dataKey: null, node: null, msg: null, chart: null, series: {}, tf: "D", hidden: [],
       hasOhlc: false, closesMode: false, allDay: false, daily: null, dailyAsked: null, dayFinal: [], forming: [], bars: [], L: null, cursor: null, fsFallback: false,
-      badge: null, marks: [], marksKey: null, markerApi: null, shown: [], marksPending: false };
+      badge: null, marks: [], marksKey: null, markerApi: null, shown: [], marksPending: false, model: null };
   }
+  function modelOf(v) { return MODELS.indexOf(v) >= 0 ? v : null; }
+  // a line is part of the model on screen (no model picked = all four, the /asset chart) · drawn = that and not hidden
+  function inModel(k) { return !S.model || MODEL_LINES[S.model].indexOf(k) >= 0; }
+  function lineOn(k) { return inModel(k) && S.hidden.indexOf(k) < 0; }
   function doc() { return root && root.document; }
   function el(id) { return id && doc() ? doc().getElementById(id) : null; }
   function ids() { return (S.opts && S.opts.ids) || {}; }
@@ -362,14 +373,14 @@
     if (!M || !S.opts) return;
     try {
       S.badge = M.badgeOf({ symbol: S.opts.symbol, provider: S.opts.providerSymbol, bars: S.daily ? S.daily.bars : null, asOf: S.daily ? S.daily.asOf : null,
-        closesOnly: S.closesMode ? S.opts.closesOnly : null, qqq: QQQ.data });
+        closesOnly: S.closesMode ? S.opts.closesOnly : null, qqq: QQQ.data, model: S.model });
     } catch (e) { S.badge = null; }
   }
-  // Model 8 only (BTC / ETH = Model 9: no QQQ) · loadQqq decides whether its copy is still good · the chip follows its answer
-  // unless the chart moved on (another symbol / torn down)
+  // Model 8 only (7C / 9: no QQQ) — the model on screen, any asset · loadQqq decides whether its copy is still good · the
+  // chip follows its answer unless the chart moved on (another symbol / torn down)
   function refreshQqq(chart) {
     var M = model();
-    if (!M || !S.opts || M.modelFor(S.opts.symbol, S.opts.providerSymbol) !== "8") return;
+    if (!M || !S.opts || signalModel() !== "8") return;
     loadQqq().then(function () {
       if (S.chart !== chart) return;
       computeBadge();
@@ -386,24 +397,27 @@
 
   // ---------- the arrows (2027-01-01 · /chart): markersOf once per data + QQQ copy (a timeframe switch or a re-mount of
   // the same data reuses them) · drawn with the library's series markers plugin — an older build without it: no arrows
-  function isCoin9() {   // BTC / ETH = Model 9 (since 2027-01-01, was 7C)
-    var M = model();
-    return !!(M && S.opts && M.modelFor(S.opts.symbol, S.opts.providerSymbol) === "9");
-  }
-  // "8" · "9" · null = this asset has no model here (a 24-hour pair other than BTC / ETH · final review 2027-01-01)
+  // the model on screen: the one picked (/chart) or the asset's own — "7C" · "8" · "9" · null = this asset has no model
+  // here and none was picked (a 24-hour pair other than BTC / ETH on /asset · final review 2027-01-01)
   function signalModel() {
     var M = model();
-    return M && S.opts ? M.modelFor(S.opts.symbol, S.opts.providerSymbol) : null;
+    return S.model || (M && S.opts ? M.modelFor(S.opts.symbol, S.opts.providerSymbol) : null);
+  }
+  // a 24-hour market (BTC / ETH / another …-USD pair) — exactly the assets whose own model is not Model 8
+  function allDayAsset() {
+    var M = model();
+    return !!(M && S.opts && M.modelFor(S.opts.symbol, S.opts.providerSymbol) !== "8");
   }
   function computeMarks() {
     var M = model();
     if (!M || typeof M.markersOf !== "function" || !S.opts) { S.marks = []; S.marksKey = null; return; }
-    var key = S.dataKey + "|" + (S.daily ? S.daily.asOf : "-") + "|" + (isCoin9() ? "9" : QQQ.data ? QQQ.data.asOf : "none");
+    var eff = signalModel();
+    var key = S.dataKey + "|" + (S.daily ? S.daily.asOf : "-") + "|" + eff + "|" + (eff === "8" ? (QQQ.data ? QQQ.data.asOf : "none") : "-");
     if (key === S.marksKey) return;
     S.marksKey = key;
     try {
       var m = M.markersOf({ symbol: S.opts.symbol, provider: S.opts.providerSymbol, bars: S.daily ? S.daily.bars : null, asOf: S.daily ? S.daily.asOf : null,
-        closesOnly: S.closesMode ? S.opts.closesOnly : null, qqq: QQQ.data });
+        closesOnly: S.closesMode ? S.opts.closesOnly : null, qqq: QQQ.data, model: S.model });
       S.marks = Array.isArray(m) ? m : [];
     } catch (e) { S.marks = []; }
   }
@@ -416,10 +430,12 @@
   function arrowsTitle() {
     var M = model(), off = S.hidden.indexOf("arrows") >= 0;
     if (!M) return "ไม่มีลูกศรสัญญาณบนหน้านี้";
-    if (S.opts && !signalModel()) return "ไม่มีสัญญาณสำหรับสินทรัพย์นี้ — Model 8 ใช้กับหุ้น · Model 9 ใช้กับ BTC / ETH";
+    var eff = signalModel();
+    if (S.opts && !eff) return "ไม่มีสัญญาณสำหรับสินทรัพย์นี้ — Model 8 ใช้กับหุ้น · Model 9 ใช้กับ BTC / ETH";
     if (INTRADAY[S.tf]) return "ลูกศรแสดงบนกราฟรายวัน สัปดาห์ และเดือน";
-    var t = "ลูกศรสัญญาณ " + (isCoin9() ? "Model 9 แบบการ์ดคริปโต" : "Model 8 แบบหน้า /model8") + " · กดเพื่อ" + (off ? "แสดง" : "ซ่อน");
-    if (!isCoin9() && !QQQ.data) t += "\nQQQ: ยังไม่รู้ราคา — ยังไม่แสดงลูกศรครึ่งไม้";
+    var t = "ลูกศรสัญญาณ Model " + eff + " " + ARROW_SRC[eff] + " · กดเพื่อ" + (off ? "แสดง" : "ซ่อน");
+    if (eff === "8" && !QQQ.data) t += "\nQQQ: ยังไม่รู้ราคา — ยังไม่แสดงลูกศรครึ่งไม้";
+    if (eff === "8" && allDayAsset()) t += "\nครึ่งไม้ไม่นับวันที่ EMA ตัดขึ้นวันเสาร์-อาทิตย์หรือวันหยุดตลาดหุ้นสหรัฐ";
     return t;
   }
   function refreshArrowBtn() {
@@ -462,7 +478,9 @@
   function chipHtml() {
     var b = S.badge;
     if (!b) return "";
-    return '<span class="a360-mz is-' + esc(b.tone) + '" title="' + esc(b.title).replace(/\n/g, "&#10;") + '"><b>' + (b.model === "9" ? "M9" : "M8") + "</b> " + esc(b.icon + " " + b.label) + "</span>";
+    var tag = b.model === "7C" ? "7C" : b.model === "9" ? "M9" : "M8";
+    return '<span class="a360-mz is-' + esc(b.tone) + '" title="' + esc(b.title).replace(/\n/g, "&#10;") + '"><b>' + tag + "</b> " + esc(b.icon + " " + b.label) +
+      (b.trial ? '<i class="a360-mz-try">ลองดู</i>' : "") + "</span>";
   }
 
   // ---------- message box over the chart (loading · no bars · no data)
@@ -521,7 +539,7 @@
     LINE_KEYS.forEach(function (k) {
       var arr = S.L[k];
       S.series[k].setData(bars.map(function (b, i) { return finite(arr[i]) ? { time: b.time, value: arr[i] } : { time: b.time }; }));
-      S.series[k].applyOptions({ visible: S.hidden.indexOf(k) < 0 });
+      S.series[k].applyOptions({ visible: lineOn(k) });
     });
     applyMarks();
     var ts = S.chart.timeScale();
@@ -611,15 +629,17 @@
   function renderNote() {
     var box = el(ids().note);
     if (!box) return;
+    function dailyModels() { return S.model ? "Model " + S.model : "Model 8 / 9"; }
     var last = S.bars.length ? S.bars[S.bars.length - 1] : null, partial = !!(last && last.partial), txt = "";
     if (!last) txt = "";
     else if (S.tf === "D" && S.closesMode) txt = "ราคาปิดรายวัน (ไม่มีแท่งเทียนและวอลุ่มของสินทรัพย์นี้) · ล่าสุด " + thaiDate(last.time);
     else if (S.tf === "D") {
       var lf = S.dayFinal.length ? S.dayFinal[S.dayFinal.length - 1].date : null;
       txt = (lf ? "แท่งปิดล่าสุดที่ระบบใช้ตัดสิน " + thaiDate(lf) : "ยังไม่มีแท่งที่ปิดแล้ว") + (partial ? " · แท่งสุดท้ายยังไม่ปิด" : "");
-    } else if (INTRADAY[S.tf]) txt = "เวลาไทย · เส้นคิดจากแท่ง " + TF_LABEL[S.tf] + " (สัญญาณ Model 8 / 9 ใช้แท่งรายวัน)" + (partial ? " · แท่งล่าสุดยังไม่ปิด" : "");
-    else txt = "เส้นคิดจากแท่งราย" + TF_LABEL[S.tf] + " (สัญญาณ Model 8 / 9 ใช้แท่งรายวัน)" + (partial ? " · แท่งล่าสุดยังไม่ปิด" : "");
-    if (txt && S.tf === "D" && signalModel()) txt +=" · ลูกศร = สัญญาณวันแรกแบบ" + (isCoin9() ? "การ์ดคริปโต" : "หน้า /model8") + " (ช่วงต้นกราฟอาจต่างเล็กน้อย)";
+    } else if (INTRADAY[S.tf]) txt = "เวลาไทย · เส้นคิดจากแท่ง " + TF_LABEL[S.tf] + " (สัญญาณ " + dailyModels() + " ใช้แท่งรายวัน)" + (partial ? " · แท่งล่าสุดยังไม่ปิด" : "");
+    else txt = "เส้นคิดจากแท่งราย" + TF_LABEL[S.tf] + " (สัญญาณ " + dailyModels() + " ใช้แท่งรายวัน)" + (partial ? " · แท่งล่าสุดยังไม่ปิด" : "");
+    var eff = signalModel();
+    if (txt && S.tf === "D" && eff) txt += " · ลูกศร = สัญญาณวันแรก" + ARROW_SRC[eff] + " (ช่วงต้นกราฟอาจต่างเล็กน้อย)";
     box.textContent = txt;
   }
   function refreshControls() {
@@ -632,9 +652,10 @@
       b.title = avail[k] ? "" : "สินทรัพย์นี้มีแต่ราคาปิดรายวัน — ดูได้เฉพาะรายวัน";
     });
     if (lnBox) each(lnBox.querySelectorAll("[data-line]"), function (b) {
-      var off = S.hidden.indexOf(b.getAttribute("data-line")) >= 0;
+      var k = b.getAttribute("data-line"), off = S.hidden.indexOf(k) >= 0;
       b.setAttribute("aria-pressed", off ? "false" : "true");
       b.classList.toggle("is-off", off);
+      if (LINE_KEYS.indexOf(k) >= 0) b.hidden = !inModel(k);   // a line of another model: no button (2027-01-02)
     });
     // a closes-only price line has no up / down candles: the candle key would describe nothing on the chart
     var ck = lnBox && lnBox.querySelector(".a360-candle-key");
@@ -681,7 +702,7 @@
     var i = S.hidden.indexOf(k);
     if (i >= 0) S.hidden.splice(i, 1); else S.hidden.push(k);
     if (k === "arrows") applyMarks();
-    else if (S.series[k]) S.series[k].applyOptions({ visible: S.hidden.indexOf(k) < 0 });
+    else if (S.series[k]) S.series[k].applyOptions({ visible: lineOn(k) });
     savePrefs(storage(), { tf: S.tf, hidden: S.hidden });
     refreshControls();
   }
@@ -750,6 +771,22 @@
     });
   }
 
+  // the /chart picker (2027-01-02): "7C" · "8" · "9" — this model's lines, chip and arrows, no request · the same model or
+  // anything else → nothing · before a mount → nothing (the mount's opts.model decides)
+  function setModel(m) {
+    m = modelOf(m);
+    if (!m || !S.opts || m === S.model) return;
+    S.model = m;
+    applyModel();
+  }
+  function applyModel() {
+    LINE_KEYS.forEach(function (k) { if (S.series[k]) S.series[k].applyOptions({ visible: lineOn(k) }); });
+    computeBadge();
+    scheduleMarks();   // a frame still pending works out the model on screen when it runs
+    refreshQqq(S.chart);
+    refreshControls();
+  }
+
   function mount(host, opts) {
     if (!host || !opts) return;
     var key = dataKeyOf(opts);
@@ -757,7 +794,8 @@
       if (S.node.parentNode !== host) { host.textContent = ""; host.appendChild(S.node); } // fresh markup: its placeholder goes
       S.opts = opts;
       bindControls();
-      refreshControls();
+      if (modelOf(opts.model) !== S.model) { S.model = modelOf(opts.model); applyModel(); }
+      else refreshControls();
       return;
     }
     // another symbol (the 2027-01-01 menu) or another data source rebuilds inside the same card: the fallback full-screen
@@ -768,6 +806,7 @@
     var d = doc(), lw = root && root.LightweightCharts;
     S.symbol = opts.symbol;
     S.opts = opts;
+    S.model = modelOf(opts.model);
     S.dataKey = key;
     S.hasOhlc = !!(opts.dailyBars && opts.dailyBars.length);
     S.closesMode = !S.hasOhlc && key !== "none";
@@ -824,7 +863,7 @@
       S.series[k] = S.chart.addSeries(lw.LineSeries, {
         color: COLORS[k], lineWidth: k.indexOf("ema") === 0 ? 2 : 1, lineStyle: k === "sma200" ? dashed : solid,
         priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, title: "",
-        visible: S.hidden.indexOf(k) < 0
+        visible: lineOn(k)
       }, 0);
     });
     S.chart.subscribeCrosshairMove(function (param) {
@@ -852,6 +891,7 @@
 
   var AssetChart = {
     mount: mount,
+    setModel: setModel,
     setTimeframe: setTimeframe,
     isFullscreen: isFullscreen,
     dispose: dispose,
@@ -860,6 +900,7 @@
       API_INTERVAL: API_INTERVAL,
       LINE_KEYS: LINE_KEYS,
       PREF_KEYS: PREF_KEYS,
+      MODEL_LINES: MODEL_LINES,
       marksFor: marksFor,
       finalDaily: finalDaily,
       dailyAsOf: dailyAsOf,

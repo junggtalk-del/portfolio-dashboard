@@ -607,12 +607,12 @@
   //    and refuses to run without it).
   const SDT_SCRIPTS = [
     ["AITechnicalIndicators", "/technical-indicators.js?v=20260617-action-priority"],
-    ["Model8Rules", "/model8-rules.js?v=20270101-r18-sdt-8"],
-    ["SystemTrading", "/system-trading-engine.js?v=20270101-r18-sdt-8"],
-    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20270101-r18-sdt-8"],
+    ["Model8Rules", "/model8-rules.js?v=20270102-r19-sdt-8"],
+    ["SystemTrading", "/system-trading-engine.js?v=20270102-r19-sdt-8"],
+    ["SystemTradingCrypto", "/system-trading-crypto.js?v=20270102-r19-sdt-8"],
     ["ForeignSleeve", "/foreign-sleeve.js?v=20261109-fs-4"],
-    ["SystemTradingPM", "/system-trading-pm.js?v=20270101-r18-sdt-8"],
-    ["SystemTradingStore", "/system-trading-store.js?v=20270101-r18-sdt-8"]
+    ["SystemTradingPM", "/system-trading-pm.js?v=20270102-r19-sdt-8"],
+    ["SystemTradingStore", "/system-trading-store.js?v=20270102-r19-sdt-8"]
   ];
   //  · 2026-12-18 · บันทึกว่าไม่ทำ: a signal the user chose not to act on (sdtSkips_v1 — the same stock · kind · run as
   //    the alert) is not counted. The alert itself is kept as found. The same run = the same first day, or a first day no
@@ -749,7 +749,7 @@
     "/market-risk": { category: "Risk Monitor", title: "Market Risk", subtitle: "VIX / VVIX / VIXEQ และระดับความเสี่ยงของตลาด" },
     "/wave3": { category: "Opportunity Radar", title: "🌊 Wave 3 Setup", subtitle: "สินทรัพย์ที่ใกล้เข้าสู่ Major Wave 3 — Portfolio · AI Boom · ไทย · Crypto (Readiness / Quality / Confidence)" },
     "/smart-dca": { category: "Bitcoin", title: "🪙 Smart DCA", subtitle: "DCA บิทคอยน์ตามโซน MVRV — ซื้อมากตอนถูก ซื้อน้อยตอนแพง พร้อม backtest เทียบ DCA ปกติ" },
-    "/chart": { category: "Mission Control", title: "🕯️ Price Chart", subtitle: "กราฟราคา · พิมพ์ชื่อหุ้นตัวไหนก็ได้ · ลูกศรสัญญาณ Model 8 / 9" },
+    "/chart": { category: "Mission Control", title: "🕯️ Price Chart", subtitle: "กราฟราคา · พิมพ์ชื่อหุ้นตัวไหนก็ได้ · เลือก Model 7C / 8 / 9 · ลูกศรสัญญาณตาม Model" },
     "/nasdaq-trend": { category: "Mission Control", title: "📈 Nasdaq Trend", subtitle: "NDX กับเส้น 50 / 200 วัน และตัววัดความกลัว เป็นเส้นย้อนหลัง · กดกราฟความกลัวเพื่อเทียบกับ NDX · ข้อมูลอย่างเดียว ไม่มีคำแนะนำ" },
     "/system-daily-trading": { category: "Portfolio", title: "🚦 System Daily Trading", subtitle: "Model 8 · สแกนสัญญาณรายวันจากราคาปิด (EOD) ของหุ้นที่ติดตาม — EMA 12/26 · SMA 225 · ROC · ครึ่งไม้ · Scale Out 50% · จัดน้ำหนักตามเกรด A → B → C" },
     "/thai-dr-monitor": { category: "Thai Market", title: "🌏 Thai DR Monitor", subtitle: "DR ที่จดทะเบียนในไทยมีอะไรบ้าง — ยุบรวมตามสินทรัพย์อ้างอิง · แยกตลาด/ประเภท · ตัวไหนเพิ่งจดทะเบียน · ข้อมูลไหนยังต้องตรวจ" },

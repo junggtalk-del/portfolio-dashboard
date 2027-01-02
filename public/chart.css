@@ -26,6 +26,19 @@
 .cp-opt { padding: 7px 10px; border-radius: 8px; font-size: 13.5px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer; }
 .cp-opt:hover, .cp-opt.is-active { background: rgba(255, 255, 255, 0.12); }
 
+/* the model picker (cp-2 · 2027-01-02): "Model" + 7C · 8 · 9 pills like the timeframes · the pick takes the white face ·
+   the model the system uses for the symbol carries a small dot in the text colour · waits (gc-btn-ghost :disabled) until a
+   chart is on screen. The chip's "ลองดู" tag (a model the system does not use for this symbol) — only /chart shows it. */
+.cp-model { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cp-model[hidden] { display: none; }
+.cp-model-k { margin-right: 2px; font-size: 12px; font-weight: 600; color: var(--gc-ink-2, var(--app-text-2)); }
+.asset-360 .cp-model .gc-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 40px; padding: 6px 12px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.asset-360 .cp-model .gc-btn[aria-pressed="true"] { background: #fff; box-shadow: none; color: #0b0b12; font-weight: 700; }
+.cp-model-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+/* a line of another model has no button (asset-chart.js sets hidden) — asset.css's .a360-line inline-flex would keep it */
+.a360-line[hidden] { display: none; }
+.a360-mz-try { margin-left: 2px; padding: 0 6px; border-radius: 999px; background: rgba(255, 217, 138, 0.16); color: #ffd98a; font-size: 10.5px; font-style: normal; font-weight: 700; }
+
 /* no price for the symbol: the message in the chart box + "ลองใหม่" */
 .cp-fail { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100%; padding: 16px; box-sizing: border-box; text-align: center; font-size: 13.5px; color: var(--mc-text); }
 .cp-fail p { margin: 0; max-width: 32rem; }
@@ -37,6 +50,7 @@
 
 @media (max-width: 480px) {
   .cp-sym-box { flex: 1 1 100%; min-width: 0; }
-  .cp-head .a360-head-tools { width: 100%; justify-content: flex-end; }
+  /* the picker left, full screen right; the row wraps rather than scroll sideways at 390 px */
+  .cp-head .a360-head-tools { width: 100%; flex-wrap: wrap; justify-content: space-between; }
   .chart-page .a360-chart-wrap { min-height: 360px; }
 }

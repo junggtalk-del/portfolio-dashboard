@@ -15,13 +15,22 @@
   //   Closed daily bars only, judged at the payload's fetchedAt (SystemTrading.cleanSeries — a stock's bar from 22:00 UTC,
   //   a coin's from 00:00 UTC next day). The label knows nothing of what the user holds: their orders are on System Daily
   //   Trading. No rule of Model 8 / 9 lives here — this only reads the rule modules' answers.
+  // 2027-01-02 acm-4 — the /chart model picker (spec 2027-01-02-chart-model-picker-design.md · the user: "เลือกสินทรัพย์มา
+  //   แล้วก็จะมี model ที่สินทรัพย์นั้นใช้อยู่ … ให้สามารถลองเปลี่ยน model เองได้ ซึ่งกราฟกับสัญญาณก็จะเป็นของ model นั้นไป"):
+  //   input.model "7C" | "8" | "9" answers that model for ANY asset (no model = the automatic answer above, unchanged) —
+  //   7C: /model7c's zones (zones7C, a copy of lib/public-7c-signals.js zonesOf pinned equal by the test) + its walk ·
+  //   9: SystemTradingCrypto.zonesOf (the card's own rule) · 8: as above. A 24-hour asset (a Yahoo …-USD pair) is read on
+  //   its 00:00 UTC close under every model; under Model 8 its half lot does not count when EMA 12 crossed on a Saturday /
+  //   Sunday (QQQ has no close that day). trial = the model picked is not the one the system uses for the asset.
   // Pure: no DOM, no network, no storage. Browser: window.AssetChartModel · Node: module.exports. ES5 only.
   // Needs: technical-indicators.js · model8-rules.js · system-trading-engine.js · system-trading-crypto.js
   // ============================================================
 
-  var VERSION = "acm-3";   // 2027-01-01 acm-3: BTC / ETH on Model 9 (was 7C) · acm-2: markersOf — the arrows of /chart (and the asset chart)
+  var VERSION = "acm-4";   // 2027-01-02 acm-4: input.model 7C / 8 / 9 (the /chart picker) · acm-3: BTC / ETH on Model 9 (was 7C) · acm-2: markersOf — the arrows of /chart (and the asset chart)
+  var MODELS = ["7C", "8", "9"];
   var DAY_MS = 86400000;
   var HALF_DAYS = 3;
+  var ROC_BARS = 63;
   var COIN_OF = { "BTC-USD": "BTC-USD", BTCUSD: "BTC-USD", BTC: "BTC-USD", "ETH-USD": "ETH-USD", ETHUSD: "ETH-USD", ETH: "ETH-USD" };
   var LOOK = {
     BUY: { icon: "▲", label: "ซื้อ", tone: "buy" },
@@ -44,6 +53,7 @@
   function engine() { return need("SystemTrading", "./system-trading-engine.js"); }
   function rules8() { return need("Model8Rules", "./model8-rules.js"); }
   function crypto() { return need("SystemTradingCrypto", "./system-trading-crypto.js"); }
+  function ti() { return need("AITechnicalIndicators", "./technical-indicators.js"); }
   function time(v) { return typeof v === "number" && isFinite(v) ? v : null; }
   function key(v) { return typeof v === "string" ? v.replace(/^\s+|\s+$/g, "").toUpperCase() : ""; }
   function coinOf(symbol, provider) { return COIN_OF[key(provider)] || COIN_OF[key(symbol)] || null; }
@@ -57,6 +67,71 @@
   // close, so an arrow could land on a day still open) and Model 9 covers BTC / ETH only (final review 2027-01-01)
   function otherPair(symbol, provider) { return !coinOf(symbol, provider) && (/-USD$/.test(key(provider)) || /-USD$/.test(key(symbol))); }
   function modelFor(symbol, provider) { return coinOf(symbol, provider) ? "9" : otherPair(symbol, provider) ? null : "8"; }
+  // a 24-hour market (BTC / ETH or another …-USD pair): its day closes 00:00 UTC next day, under every model (2027-01-02)
+  function allDayOf(symbol, provider) { return !!coinOf(symbol, provider) || otherPair(symbol, provider); }
+  function pickModel(v) { return MODELS.indexOf(v) >= 0 ? v : null; }
+  // the symbol as the hover may name it — ticker characters only (a URL never puts markup in the text)
+  function nameOf(symbol) {
+    var s = typeof symbol === "string" ? symbol.toUpperCase().replace(/[^A-Z0-9.^=\-]/g, "").slice(0, 20) : "";
+    return s || "สินทรัพย์นี้";
+  }
+  function tryLine(sys, symbol) {
+    return sys ? "ระบบใช้ Model " + sys + " กับ " + nameOf(symbol) + " — นี่คือการลองดู ไม่ใช่สัญญาณที่ระบบใช้"
+      : "ระบบยังไม่ใช้ model กับ " + nameOf(symbol) + " — นี่คือการลองดู";
+  }
+  function weekendDay(d) { var w = new Date(Date.parse(String(d).slice(0, 10) + "T00:00:00Z")).getUTCDay(); return w === 0 || w === 6; }
+  // a weekday the US market was closed (a holiday): QQQ's cleaned closes ([[date, close]] oldest first) have no close on d
+  // but do have one after it — QQQ simply ending before d is "not known yet", not closed
+  function qqqClosedOn(q, d) {
+    var day = String(d).slice(0, 10), after = false;
+    for (var i = (Array.isArray(q) ? q.length : 0) - 1; i >= 0; i--) {
+      var qd = String(q[i][0]).slice(0, 10);
+      if (qd === day) return false;
+      if (qd < day) break;
+      after = true;
+    }
+    return after;
+  }
+
+  // /model7c's zones (lib/public-7c-signals.js zonesOf) — copied for the browser; scripts/asset-chart-model-test.js pins it
+  // equal (the same finite tests, the same odd-input answers):
+  //   SELL close <= SMA 200 · REDUCE EMA 12 <= EMA 26 · BUY + close above its close 63 bars back · HOLD otherwise
+  function zones7C(closes) {
+    if (!Array.isArray(closes)) return [];
+    var T = ti(), e12 = T.calculateEMA(closes, 12), e26 = T.calculateEMA(closes, 26), s200 = T.calculateSMA(closes, 200);
+    function finite(v) { return typeof v === "number" && isFinite(v) ? v : null; }
+    return closes.map(function (c, i) {
+      var a = finite(e12[i]), b = finite(e26[i]), m = finite(s200[i]);
+      if (a == null || b == null || m == null) return null;
+      if (c <= m) return "SELL";
+      if (a <= b) return "REDUCE";
+      return i >= ROC_BARS && c / closes[i - ROC_BARS] > 1 ? "BUY" : "HOLD";
+    });
+  }
+  // cleaned closes + their zones → [{ date, zone, i }] for the bars that have one
+  function daysOf(s, zones) {
+    var days = [];
+    for (var i = 0; i < s.length; i++) if (zones[i]) days.push({ date: s[i][0], zone: zones[i], i: i });
+    return days;
+  }
+  // the engine's latest EMA / SMA 200 / ROC 63 → the three ✓ / ✗ of 7C and Model 9
+  function conds200(s) {
+    var ind = engine().indicatorsOf(s) || {};
+    return {
+      ema: ind.ema12 != null && ind.ema26 != null ? ind.ema12 > ind.ema26 : null,
+      sma: ind.sma200 != null ? ind.close > ind.sma200 : null,
+      roc: ind.roc63 != null ? ind.roc63 > 0 : null
+    };
+  }
+  // the newest zone's unbroken run → b.zone / kind / since / day (day = bars · calendar days when `byDate`)
+  function runInto(b, days, byDate) {
+    if (!days.length) return b;
+    var zone = days[days.length - 1].zone, k = days.length - 1;
+    while (k > 0 && days[k - 1].zone === zone) k--;
+    b.zone = zone; b.kind = zone; b.since = days[k].date;
+    b.day = byDate ? Math.round((Date.parse(b.date + "T00:00:00Z") - Date.parse(b.since + "T00:00:00Z")) / DAY_MS) + 1 : days.length - k;
+    return b;
+  }
 
   // /model7c's walk (lib/public-7c-signals.js) — copied for the browser; scripts/asset-chart-model-test.js pins it equal
   function walk(days) {
@@ -82,9 +157,9 @@
     return E.cleanSeries(c.dates.map(function (d, i) { return [d, c.closes[i]]; }), at, opts);
   }
 
-  function titleOf(b, coinLabel) {
+  function titleOf(b, utc, tryText) {
     var line = "SMA" + b.smaN, lines = [];
-    lines.push((b.model === "9" ? "Model 9" : "Model 8") + " · " + (b.kind ? LOOK[b.kind].label : LOOK.none.label));
+    lines.push("Model " + b.model + " · " + (b.kind ? LOOK[b.kind].label : LOOK.none.label));
     if (!b.kind) {
       lines.push("ต้องมีราคาปิดรายวันอย่างน้อย " + b.smaN + " วันก่อนจะบอกโซนได้");
     } else {
@@ -95,17 +170,40 @@
       else if (b.kind === "HALFSELL") lines.push("ครึ่งไม้: EMA12 ตัดลง " + thaiDate(b.since) + " · วันที่ " + b.day + " จาก " + HALF_DAYS);
       else if (b.since) lines.push("อยู่โซนนี้ตั้งแต่ " + thaiDate(b.since) + (b.day ? " (วันที่ " + b.day + ")" : ""));
     }
+    if (b.model === "8" && b.weekendCut) {
+      lines.push(b.holidayCross ? "EMA12 ตัดขึ้น " + thaiDate(b.holidayCross) + " วันที่ตลาดหุ้นสหรัฐปิด — QQQ ไม่มีราคาปิดวันนั้น ไม่นับครึ่งไม้"
+        : "EMA12 ตัดขึ้นวันเสาร์-อาทิตย์ — QQQ ไม่มีราคาปิดวันนั้น ไม่นับครึ่งไม้");
+    }
     if (b.model === "8" && b.qqq === "unknown") lines.push("QQQ: ยังไม่รู้ราคา — ยังบอกครึ่งไม้ไม่ได้");
-    lines.push("ตัดสินจากราคาปิด " + thaiDate(b.date) + (coinLabel ? " (UTC)" : ""));
+    lines.push("ตัดสินจากราคาปิด " + thaiDate(b.date) + (utc ? " (UTC)" : ""));
+    if (tryText) lines.push(tryText);
     lines.push("ป้ายนี้ไม่รู้ว่าคุณถืออยู่หรือไม่ — คำสั่งของคุณดูที่ System Daily Trading");
     return lines.join("\n");
   }
 
-  function finish(b, coinLabel) {
+  function finish(b, utc, tryText) {
     var look = LOOK[b.kind || "none"];
     b.icon = look.icon; b.label = look.label; b.tone = look.tone;
-    b.title = titleOf(b, coinLabel);
+    b.title = titleOf(b, utc, tryText);
     return b;
+  }
+
+  // 7C on any asset (2027-01-02): /model7c's zone run · the engine's SMA 200 conditions
+  function badge7C(input, allDay) {
+    var s = seriesOf(input, allDay);
+    if (!s.length) return null;
+    var closes = s.map(function (p) { return p[1]; });
+    var b = { model: "7C", kind: null, zone: null, date: s[s.length - 1][0], since: null, day: null, conds: conds200(s), smaN: 200, qqq: "na" };
+    return runInto(b, daysOf(s, zones7C(closes)), false);
+  }
+  // Model 9 on an asset other than BTC / ETH (2027-01-02): the card's rule (SystemTradingCrypto.zonesOf) · day counted by
+  // date on a 24-hour asset (as the card), by bars on a stock
+  function badge9any(input, allDay) {
+    var s = seriesOf(input, allDay);
+    if (!s.length) return null;
+    var closes = s.map(function (p) { return p[1]; });
+    var b = { model: "9", kind: null, zone: null, date: s[s.length - 1][0], since: null, day: null, conds: conds200(s), smaN: 200, qqq: "na" };
+    return runInto(b, daysOf(s, crypto().zonesOf(closes)), allDay);
   }
 
   function badge9(input, coin) {
@@ -120,8 +218,8 @@
     var row = null;
     (res.rows || []).forEach(function (r) { if (r.ticker === coin) row = r; });
     if (!row || !row.date) return null;
-    return finish({ model: "9", kind: row.zone || null, zone: row.zone || null, date: row.date, since: row.since || null, day: row.day != null ? row.day : null,
-      conds: { ema: row.conds.ema, sma: row.conds.sma, roc: row.conds.roc }, smaN: 200, qqq: "na" }, row.label || coin);
+    return { model: "9", kind: row.zone || null, zone: row.zone || null, date: row.date, since: row.since || null, day: row.day != null ? row.day : null,
+      conds: { ema: row.conds.ema, sma: row.conds.sma, roc: row.conds.roc }, smaN: 200, qqq: "na" };
   }
 
   function halfEventOf(ep) {
@@ -130,9 +228,22 @@
     if (ep.state === "broken" && typeof ep.since === "string") return { date: ep.since, kind: "HALFSELL" };
     return null;
   }
+  // Model8Rules.halfEpisode, and on a 24-hour asset an episode whose EMA 12 cross fell on a day the US market was closed is
+  // dropped — a Saturday / Sunday (UTC), or a weekday QQQ has no close on though it has closes after it (a US holiday ·
+  // final review 2027-01-02) — QQQ has no close that day (spec §5 · chip and arrows alike) → { state: "us-closed" } (no
+  // half event) · `cut` = it would have counted otherwise (open / broken / QQQ unknown — a graduated one shows nothing
+  // anyway) · `holiday` = a weekday (the hover names the date)
+  function half8(s, q, allDay) {
+    var ep = rules8().halfEpisode(s, q);
+    if (allDay && isObj(ep) && typeof ep.cross === "string") {
+      var wk = weekendDay(ep.cross);
+      if (wk || qqqClosedOn(q, ep.cross)) return { state: "us-closed", cross: ep.cross, cut: ep.state !== "graduated", holiday: !wk };
+    }
+    return ep;
+  }
 
-  function badge8(input) {
-    var s = seriesOf(input, false);
+  function badge8(input, allDay) {
+    var s = seriesOf(input, !!allDay);
     if (!s.length) return null;
     var R8 = rules8(), n = s.length, closes = s.map(function (p) { return p[1]; });
     var zones = R8.zonesOf(closes), days = [];
@@ -146,15 +257,16 @@
     var qIn = isObj(input.qqq) && Array.isArray(input.qqq.bars) && input.qqq.bars.length ? input.qqq : null;
     var qSeries = qIn ? engine().cleanSeries(qIn.bars, time(qIn.asOf) != null ? qIn.asOf : Date.now()) : [];
     var b = { model: "8", kind: null, zone: null, date: s[n - 1][0], since: null, day: null, conds: conds, smaN: R8.SMA_N, qqq: qSeries.length ? "ok" : "unknown" };
-    if (!days.length) return finish(b);
+    if (!days.length) return b;
     var zone = days[days.length - 1].zone;
     b.zone = zone; b.kind = zone;
     var k = days.length - 1;
     while (k > 0 && days[k - 1].zone === zone) k--;
     b.since = days[k].date;
     b.day = days.length - k;
-    var ep = R8.halfEpisode(s, qSeries);
+    var ep = half8(s, qSeries, allDay);
     if (isObj(ep) && ep.state === "qqq-unknown") b.qqq = "unknown";
+    if (isObj(ep) && ep.state === "us-closed" && ep.cut) { b.weekendCut = true; if (ep.holiday) b.holidayCross = ep.cross; }
     var hev = halfEventOf(ep);
     if (hev && hev.kind === "HALFSELL" && zone === "SELL") hev = { date: days[k].date > hev.date ? days[k].date : hev.date, kind: "SELL" };
     var w = walk(days), we = w.events.length ? w.events[w.events.length - 1] : null;
@@ -163,16 +275,24 @@
       for (var j = n - 1; j >= 0; j--) if (s[j][0] === hev.date) { bars = n - j; break; }
       if (bars != null && bars >= 1 && bars <= HALF_DAYS) { b.kind = hev.kind; b.since = hev.date; b.day = bars; }
     }
-    return finish(b);
+    return b;
   }
 
   // { symbol, provider, bars ([{ date, close, … }] daily), asOf (ms — the payload's fetchedAt), closesOnly ({ dates,
-  // closes } when there are no bars), qqq ({ bars, asOf } or null) } → null (no daily close at all) or the label
+  // closes } when there are no bars), qqq ({ bars, asOf } or null), model ("7C" | "8" | "9" — the /chart picker; left
+  // out = the asset's own model) } → null (no daily close at all) or the label · trial / systemModel on every label
   function badgeOf(input) {
-    if (!isObj(input) || otherPair(input.symbol, input.provider)) return null;
-    var coin = coinOf(input.symbol, input.provider);
-    try { return coin ? badge9(input, coin) : badge8(input); }
-    catch (e) { return null; }
+    if (!isObj(input)) return null;
+    var want = pickModel(input.model);
+    if (!want && otherPair(input.symbol, input.provider)) return null;
+    var sys = modelFor(input.symbol, input.provider), use = want || sys, coin = coinOf(input.symbol, input.provider), allDay = allDayOf(input.symbol, input.provider);
+    try {
+      var b = use === "9" ? (coin ? badge9(input, coin) : badge9any(input, allDay)) : use === "7C" ? badge7C(input, allDay) : badge8(input, allDay);
+      if (!b) return null;
+      b.trial = !!want && want !== sys;
+      b.systemModel = sys;
+      return finish(b, allDay, b.trial ? tryLine(sys, input.symbol) : null);
+    } catch (e) { return null; }
   }
 
   // ---------- the arrows (2027-01-01 · /chart, spec 2027-01-01-price-chart-page-design.md): an arrow on close d = the
@@ -190,8 +310,8 @@
   // Model 8: the zones and the walk only look back (EMA / SMA / ROC and a left-to-right walk), so they are worked out
   // once; the half lot (Model8Rules.halfEpisode) answers for the closes it is given, so it runs on each prefix — with
   // QQQ's closes up to the same day, as /model8 would have had them that day
-  function markers8(input) {
-    var s = seriesOf(input, false), out = [];
+  function markers8(input, allDay) {
+    var s = seriesOf(input, !!allDay), out = [];
     if (!s.length) return out;
     var R8 = rules8(), n = s.length, closes = s.map(function (p) { return p[1]; }), zones = R8.zonesOf(closes);
     var qIn = isObj(input.qqq) && Array.isArray(input.qqq.bars) && input.qqq.bars.length ? input.qqq : null;
@@ -204,34 +324,42 @@
       while (e < events.length && events[e].date <= d) lastWalk = events[e++];
       while (q < qSeries.length && qSeries[q][0] <= d) q++;
       if (k === 0 || days[k - 1].zone !== days[k].zone) runStart = k;
-      var hev = halfEventOf(R8.halfEpisode(s.slice(0, days[k].i + 1), qSeries.slice(0, q)));
+      var hev = halfEventOf(half8(s.slice(0, days[k].i + 1), qSeries.slice(0, q), allDay));
       if (hev && hev.kind === "HALFSELL" && days[k].zone === "SELL") hev = { date: days[runStart].date > hev.date ? days[runStart].date : hev.date, kind: "SELL" };
       var ev = !lastWalk ? hev : !hev ? lastWalk : lastWalk.date > hev.date ? lastWalk : hev;   // a tie → the half event
       if (ev && ev.date === d) out.push({ date: d, kind: ev.kind, model: "8" });
     }
     return out;
   }
-  function markers9(input, coin) {
-    var s = seriesOf(input, true), out = [], at = time(input.asOf) != null ? input.asOf : Date.now(), C = crypto();
+  // Model 9: the first close of each BUY / SELL run of the card's rule (SystemTradingCrypto.zonesOf — it only looks back,
+  // so one pass equals the card replayed day by day · pinned by the test) · any asset (2027-01-02 · BTC / ETH included)
+  function markers9(input, allDay) {
+    var s = seriesOf(input, !!allDay), out = [];
+    if (!s.length) return out;
+    var zones = crypto().zonesOf(s.map(function (p) { return p[1]; }));
     for (var i = 0; i < s.length; i++) {
-      var series = {}, ats = {};
-      series[coin] = s.slice(0, i + 1); ats[coin] = at;
-      var row = null;
-      (C.scan({ series: series, ats: ats, now: at }).rows || []).forEach(function (r) { if (r.ticker === coin) row = r; });
-      if (row && row.since === s[i][0] && (row.zone === "BUY" || row.zone === "SELL")) out.push({ date: s[i][0], kind: row.zone, model: "9" });
+      if ((zones[i] === "BUY" || zones[i] === "SELL") && (i === 0 || zones[i - 1] !== zones[i])) out.push({ date: s[i][0], kind: zones[i], model: "9" });
     }
     return out;
   }
+  // 7C (2027-01-02): /model7c's walk on its zones — ซื้อ · ลด 50% · เติมกลับ · ขาย on the day the page showed them
+  function markers7C(input, allDay) {
+    var s = seriesOf(input, !!allDay);
+    if (!s.length) return [];
+    return walk(daysOf(s, zones7C(s.map(function (p) { return p[1]; })))).events.map(function (e) { return { date: e.date, kind: e.kind, model: "7C" }; });
+  }
   // badgeOf's input → [{ date, kind, model }] oldest first, at most one a day · [] for anything it cannot read
   function markersOf(input) {
-    if (!isObj(input) || otherPair(input.symbol, input.provider)) return [];
+    if (!isObj(input)) return [];
+    var want = pickModel(input.model);
+    if (!want && otherPair(input.symbol, input.provider)) return [];
     try {
-      var coin = coinOf(input.symbol, input.provider);
-      return coin ? markers9(input, coin) : markers8(input);
+      var use = want || modelFor(input.symbol, input.provider), allDay = allDayOf(input.symbol, input.provider);
+      return use === "9" ? markers9(input, allDay) : use === "7C" ? markers7C(input, allDay) : markers8(input, allDay);
     } catch (e) { return []; }
   }
 
-  var api = { VERSION: VERSION, LOOK: LOOK, ARROW: ARROW, modelFor: modelFor, badgeOf: badgeOf, markersOf: markersOf, walk: walk };
+  var api = { VERSION: VERSION, MODELS: MODELS, LOOK: LOOK, ARROW: ARROW, modelFor: modelFor, badgeOf: badgeOf, markersOf: markersOf, walk: walk, zones7C: zones7C };
   if (root) root.AssetChartModel = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : this);

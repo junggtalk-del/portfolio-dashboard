@@ -28,7 +28,7 @@
   // Needs: technical-indicators.js (AITechnicalIndicators) · system-trading-engine.js (SystemTrading).
   // ============================================================
 
-  var VERSION = "sdtc-2";   // 2027-01-01 sdtc-2: Model 9 (EMA 12 <= EMA 26 = SELL · no REDUCE)
+  var VERSION = "sdtc-3";   // 2027-01-02 sdtc-3: zonesOf exported (the /chart model picker reads the card's own rule) · 2027-01-01 sdtc-2: Model 9 (EMA 12 <= EMA 26 = SELL · no REDUCE)
   var MODEL = "9";
   var COINS = [{ ticker: "BTC-USD", label: "BTC" }, { ticker: "ETH-USD", label: "ETH" }];
   // what a coin may be typed as — none of these is a stock of the watchlist (system-trading-store.js turns them away)
@@ -55,6 +55,23 @@
   function isoDay(ms) { return new Date(ms).toISOString().slice(0, 10); }
   function isCrypto(v) { return typeof v === "string" && ALIASES.indexOf(v.replace(/^\s+|\s+$/g, "").toUpperCase()) >= 0; }
 
+  function fin(v) { return typeof v === "number" && isFinite(v) ? v : null; }
+
+  // closes (numbers, oldest first) → Model 9's zone on each bar — either test failing sells, all three buy, the rest
+  // holds · null while EMA 12 / EMA 26 / SMA 200 are missing, or on a close that is not a number (never a zone from 0) ·
+  // the one place the rule lives: the card's rows below and the /chart model picker (asset-chart-model.js, 2027-01-02)
+  function zonesOf(closes) {
+    if (!Array.isArray(closes)) return [];
+    var T = indicators();
+    var e12 = T.calculateEMA(closes, 12), e26 = T.calculateEMA(closes, 26), s200 = T.calculateSMA(closes, 200);
+    return closes.map(function (c, i) {
+      var a = fin(e12[i]), b = fin(e26[i]), s = fin(s200[i]);
+      if (s == null || a == null || b == null || fin(c) == null) return null;
+      if (c <= s || a <= b) return "SELL";
+      return i >= 63 && fin(closes[i - 63]) != null && c / closes[i - 63] > 1 ? "BUY" : "HOLD";
+    });
+  }
+
   // one coin's closes ([[date, close]] oldest first, final bars only) → its row · `expectedAt` (ms): the moment the
   // close that should be there is judged at — when this computer asked, never before the fetch
   function rowOf(coin, series, expectedAt) {
@@ -63,14 +80,9 @@
     if (!series.length) { r.note = "no-data"; return r; }
     var T = indicators(), closes = series.map(function (p) { return p[1]; }), n = closes.length;
     var e12 = T.calculateEMA(closes, 12), e26 = T.calculateEMA(closes, 26), s200 = T.calculateSMA(closes, 200);
-    function at_(arr, i) { var v = arr[i]; return typeof v === "number" && isFinite(v) ? v : null; }
-    // the zone on bar i — Model 9: either test failing sells, all three buy, the rest holds
-    function zoneAt(i) {
-      var a = at_(e12, i), b = at_(e26, i), s = at_(s200, i);
-      if (s == null || a == null || b == null) return null;
-      if (closes[i] <= s || a <= b) return "SELL";
-      return i >= 63 && closes[i] / closes[i - 63] > 1 ? "BUY" : "HOLD";
-    }
+    function at_(arr, i) { return fin(arr[i]); }
+    var zones = zonesOf(closes);
+    function zoneAt(i) { return zones[i]; }
     r.date = series[n - 1][0]; r.close = closes[n - 1];
     r.ema12 = at_(e12, n - 1); r.ema26 = at_(e26, n - 1); r.sma200 = at_(s200, n - 1);
     r.roc63 = n > 63 ? (closes[n - 1] / closes[n - 64] - 1) * 100 : null;
@@ -118,7 +130,7 @@
   }
 
   var SystemTradingCrypto = { VERSION: VERSION, MODEL: MODEL, COINS: COINS, TICKERS: COINS.map(function (c) { return c.ticker; }), ALIASES: ALIASES, CAL: CAL, ALERT_DAYS: ALERT_DAYS,
-    isCrypto: isCrypto, scan: scan, alertsOf: alertsOf };
+    isCrypto: isCrypto, zonesOf: zonesOf, scan: scan, alertsOf: alertsOf };
   if (typeof window !== "undefined") window.SystemTradingCrypto = SystemTradingCrypto;
   if (typeof module !== "undefined" && module.exports) module.exports = SystemTradingCrypto;
 })(typeof window !== "undefined" ? window : this);
